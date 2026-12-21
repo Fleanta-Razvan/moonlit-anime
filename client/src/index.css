@@ -1,0 +1,177 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #07090D;
+    color: #F4F6FB;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari / PWA auto-zoom when focusing inputs */
+  @media (max-width: 639px) {
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    input[type="search"],
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #07090D;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.25);
+  }
+}
+
+/* === Refined Motion System (transform & opacity only, < 300ms crisp ease-out) === */
+@keyframes ac-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ac-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ac-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ac-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ac-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.ac-view-enter {
+  animation: ac-view-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@keyframes ac-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ac-modal-enter {
+  animation: ac-sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 640px) {
+  .ac-modal-enter {
+    animation: ac-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.ac-sheet-enter {
+  animation: ac-sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ac-backdrop-enter {
+  animation: ac-backdrop-in 160ms ease-out both;
+}
+
+.ac-toast-enter {
+  animation: ac-toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ac-bar-fill {
+  transform-origin: left center;
+  animation: ac-bar-grow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ac-press {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease;
+}
+.ac-press:active {
+  transform: scale(0.97);
+}
+
+/* Safe-area spacing for installed mobile PWAs (Dynamic Island, notch, home indicator) */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-page-pb {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-above-nav {
+  bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.modal-max-h {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 1.25rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ac-view-enter,
+  .ac-modal-enter,
+  .ac-sheet-enter,
+  .ac-backdrop-enter,
+  .ac-toast-enter,
+  .ac-bar-fill {
+    animation: none !important;
+  }
+  .ac-press:active {
+    transform: none !important;
+  }
+}

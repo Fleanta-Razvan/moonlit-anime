@@ -1,0 +1,12 @@
+node_modules
+server/node_modules
+client/node_modules
+client/dist
+data
+backups
+*.ps1
+homelab.config.json
+*.log
+.env
+.git
+server/test_verify.mjs
