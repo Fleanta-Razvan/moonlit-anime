@@ -32,22 +32,32 @@ export async function refreshAiringSchedule(userId) {
   );
   if (tracked.length === 0) return { checked: 0, newlyAiring: 0, upcoming: 0 };
 
-  const ids = [...new Set(tracked.map((a) => Number(a.anilist_id)))].slice(0, 50);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  let mediaList = [];
-  try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ query: AIRING_BATCH_QUERY, variables: { ids } }),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
-    const json = await res.json();
-    mediaList = json?.data?.Page?.media || [];
-  } finally {
-    clearTimeout(timer);
+  const allIds = [...new Set(tracked.map((a) => Number(a.anilist_id)))];
+  const mediaList = [];
+  for (let offset = 0; offset < allIds.length; offset += 50) {
+    const batchIds = allIds.slice(offset, offset + 50);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'MoonlitAnime/3.3',
+        },
+        body: JSON.stringify({ query: AIRING_BATCH_QUERY, variables: { ids: batchIds } }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
+      const json = await res.json();
+      mediaList.push(...(json?.data?.Page?.media || []));
+    } finally {
+      clearTimeout(timer);
+    }
+    if (offset + 50 < allIds.length) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
   }
 
   const byAniListId = new Map(mediaList.map((m) => [m.id, m]));

@@ -1,18 +1,18 @@
 services:
-  anime-compass:
+  anime-compass-redesign:
     build:
       context: .
       dockerfile: Dockerfile
       args:
         BUILD_TIME: ${BUILD_TIME:-local}
-    image: anime-compass:latest
-    container_name: anime-compass
+    image: anime-compass-redesign:latest
+    container_name: anime-compass-redesign
     restart: unless-stopped
     ports:
-      - "${PORT:-3001}:3001"
+      - "${PORT:-3003}:3003"
     environment:
       - NODE_ENV=production
-      - PORT=3001
+      - PORT=3003
       - DATA_DIR=/app/data
       # Set to "true" if serving over HTTPS (e.g. behind Nginx Proxy Manager, Caddy, Traefik, or Cloudflare Tunnel)
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
@@ -20,10 +20,10 @@ services:
       - REGISTRATION_OPEN=${REGISTRATION_OPEN:-true}
       - TZ=${TZ:-Europe/Bucharest}
     volumes:
-      # Persistent SQLite database (users, sessions, tier list, library, drop feedback, AniList cache)
+      # Isolated persistent SQLite database for port 3003 streaming preview
       - ./data:/app/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3003/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3

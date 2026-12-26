@@ -16,6 +16,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { api } from '../api';
+import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
 import type { TierBoardResponse, TierKey, ScoredAnime, AuthUser } from '../types';
 import { TasteFitBars } from '../components/TierBadges';
 import { TierExportModal } from '../components/TierExportModal';
@@ -41,27 +42,27 @@ interface UndoAction {
 interface TouchDragState {
   anime: ScoredAnime;
   fromTier: TierKey | null;
-  x: number;
-  y: number;
 }
 
 interface Props {
   user: AuthUser;
   refreshKey: number;
+  exportPngTrigger?: number;
   onOpenDetail: (anime: ScoredAnime) => void;
   onOpenTasteExport: () => void;
-  onTierChanged: (msg?: string) => void;
+  onTierChanged: (msg?: string, undoFn?: () => Promise<void>) => void;
 }
 
 export function TierListPage({
   user,
   refreshKey,
+  exportPngTrigger = 0,
   onOpenDetail,
   onOpenTasteExport,
   onTierChanged,
 }: Props) {
-  const [data, setData] = useState<TierBoardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<TierBoardResponse | null>(() => getCachedValue<TierBoardResponse>('tiers') ?? null);
+  const [loading, setLoading] = useState(() => !getCachedValue('tiers'));
 
   // Desktop HTML5 drag state
   const [dragItem, setDragItem] = useState<{ anime: ScoredAnime; fromTier: TierKey | null } | null>(null);
@@ -69,7 +70,17 @@ export function TierListPage({
   const [dragOverAnimeId, setDragOverAnimeId] = useState<number | null>(null);
 
   // iOS / Touch Hold-and-Drag state (native touch events, works on iOS Safari & PWA!)
+  // Position and hit-testing stay in refs/rAF so a touchmove never triggers a React render.
   const [touchDrag, setTouchDrag] = useState<TouchDragState | null>(null);
+  const touchDragRef = useRef<TouchDragState | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const lastPointerRef = useRef({ x: 0, y: 0 });
+  const currentTargetRef = useRef<{ tier: TierKey | 'TRAY' | null; animeId: number | null }>({
+    tier: null,
+    animeId: null,
+  });
+  const hitTestFrameRef = useRef<number | null>(null);
+  const hitTestPendingRef = useRef(false);
   const holdTimerRef = useRef<number | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const touchDragActiveRef = useRef(false);
@@ -90,15 +101,39 @@ export function TierListPage({
   // Modals
   const [exportPngOpen, setExportPngOpen] = useState(false);
   const [duelOpen, setDuelOpen] = useState(false);
+  const [dnaGenre, setDnaGenre] = useState('romance');
+
+  // Synchronous mirror of data so rapid drops never build on a stale React closure
+  const dataRef = useRef<TierBoardResponse | null>(data);
+  const updateData = useCallback(
+    (next: TierBoardResponse | ((prev: TierBoardResponse | null) => TierBoardResponse | null)) => {
+      const resolved = typeof next === 'function' ? next(dataRef.current) : next;
+      dataRef.current = resolved;
+      if (resolved) setCachedValue('tiers', resolved);
+      setData(resolved);
+    },
+    []
+  );
+  const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const moveSeqRef = useRef(0);
 
   const load = useCallback(async () => {
     try {
       const res = await api.getTiers();
-      setData(res);
+      updateData(res);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [updateData]);
+
+  // Open PNG export when triggered from Command Menu
+  const lastExportTriggerRef = useRef(exportPngTrigger);
+  useEffect(() => {
+    if (exportPngTrigger > lastExportTriggerRef.current) {
+      lastExportTriggerRef.current = exportPngTrigger;
+      setExportPngOpen(true);
+    }
+  }, [exportPngTrigger]);
 
   useEffect(() => {
     load();
@@ -112,11 +147,12 @@ export function TierListPage({
       beforeAnimeId?: number | null,
       skipUndo = false
     ) => {
-      if (!data) return;
+      const currentData = dataRef.current;
+      if (!currentData) return;
 
-      const prevOrder = fromTier ? (data.board[fromTier] || []).map((a) => a.id) : [];
+      const prevOrder = fromTier ? (currentData.board[fromTier] || []).map((a) => a.id) : [];
 
-      const nextBoard = { ...data.board };
+      const nextBoard = { ...currentData.board };
       if (fromTier) {
         nextBoard[fromTier] = (nextBoard[fromTier] || []).filter((a) => a.id !== anime.id);
       } else {
@@ -144,7 +180,7 @@ export function TierListPage({
         }
       }
 
-      setData({ ...data, board: nextBoard });
+      updateData({ ...currentData, board: nextBoard });
       setSelected(null);
 
       if (!skipUndo) {
@@ -154,24 +190,41 @@ export function TierListPage({
         ]);
       }
 
-      try {
-        if (targetTier) {
-          await api.reorderTier(targetTier, nextBoard[targetTier].map((a) => a.id));
-          if (fromTier && fromTier !== targetTier) {
-            await api.reorderTier(fromTier, nextBoard[fromTier].map((a) => a.id));
+      // One API call + one board rebuild per drop; serialize rapid drops so server state
+      // never lags behind optimistic UI order.
+      const seq = ++moveSeqRef.current;
+      const normalizedBeforeId = beforeAnimeId && beforeAnimeId !== anime.id ? beforeAnimeId : null;
+      const send = async () => {
+        try {
+          const res = await api.moveTier(anime.id, targetTier, normalizedBeforeId);
+          if (seq === moveSeqRef.current) {
+            updateData((prev) => (prev ? { ...prev, board: res.board, summary: res.summary } : prev));
+            const undoMove = skipUndo
+              ? undefined
+              : async () => {
+                  let restored = await api.moveTier(anime.id, fromTier);
+                  if (fromTier && prevOrder.length > 0) {
+                    restored = await api.reorderTier(fromTier, prevOrder);
+                  }
+                  updateData((prev) =>
+                    prev ? { ...prev, board: restored.board, summary: restored.summary } : prev
+                  );
+                };
+            onTierChanged(
+              targetTier ? `Placed "${anime.title}" in ${targetTier}` : `Moved "${anime.title}" back to Tray`,
+              undoMove
+            );
           }
-        } else {
-          await api.setAnimeTier(anime.id, { tier: null });
+        } catch {
+          if (seq === moveSeqRef.current) {
+            await load();
+            onTierChanged();
+          }
         }
-        onTierChanged(
-          targetTier ? `Placed "${anime.title}" in ${targetTier}` : `Moved "${anime.title}" back to Tray`
-        );
-        await load();
-      } catch {
-        await load();
-      }
+      };
+      moveQueueRef.current = moveQueueRef.current.then(send, send);
     },
-    [data, onTierChanged, load]
+    [onTierChanged, load, updateData]
   );
 
   // === Native iOS/Touch Hold-and-Drag Handlers ===
@@ -202,44 +255,73 @@ export function TierListPage({
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         try { navigator.vibrate(15); } catch {}
       }
-      setTouchDrag({ anime, fromTier, x: t.clientX, y: t.clientY });
-    }, 200);
+      const nextDrag = { anime, fromTier };
+      touchDragRef.current = nextDrag;
+      lastPointerRef.current = { x: t.clientX, y: t.clientY };
+      currentTargetRef.current = { tier: null, animeId: null };
+      setTouchDrag(nextDrag);
+    }, 170);
   };
 
-  // Global non-passive touchmove/touchend while dragging on iOS (prevents page scroll while dragging poster!)
+  const runHitTest = useCallback(() => {
+    hitTestPendingRef.current = false;
+    hitTestFrameRef.current = null;
+    const { x, y } = lastPointerRef.current;
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const posterEl = el?.closest('[data-drop-anime-id]') as HTMLElement | null;
+    const tierEl = el?.closest('[data-drop-tier]') as HTMLElement | null;
+    const tierVal = (tierEl?.getAttribute('data-drop-tier') as TierKey | 'TRAY' | null) || null;
+    const animeId = posterEl ? Number(posterEl.getAttribute('data-drop-anime-id')) : null;
+    if (tierVal !== currentTargetRef.current.tier) {
+      currentTargetRef.current.tier = tierVal;
+      setDragOverTier(tierVal);
+    }
+    if (animeId !== currentTargetRef.current.animeId) {
+      currentTargetRef.current.animeId = animeId;
+      setDragOverAnimeId(animeId);
+    }
+  }, []);
+
+  const isTouchDragging = touchDrag !== null;
+
+  // Global non-passive touchmove/touchend while dragging on iOS (prevents page scroll while dragging poster!).
+  // Registered once per drag; the ghost moves via a direct GPU transform and hit-testing is rAF-throttled,
+  // so a touchmove never triggers a full board React render or listener teardown.
   useEffect(() => {
-    if (!touchDrag) return;
+    if (!isTouchDragging) return;
 
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       e.preventDefault();
       const t = e.touches[0];
-      setTouchDrag((prev) => (prev ? { ...prev, x: t.clientX, y: t.clientY } : null));
+      lastPointerRef.current = { x: t.clientX, y: t.clientY };
+      if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${t.clientX}px, ${t.clientY}px, 0) translate(-50%, -60%)`;
+      }
+      if (!hitTestPendingRef.current) {
+        hitTestPendingRef.current = true;
+        hitTestFrameRef.current = window.requestAnimationFrame(runHitTest);
+      }
 
       // Auto-scroll near top/bottom edges of viewport
       if (t.clientY < 90) window.scrollBy(0, -10);
       else if (t.clientY > window.innerHeight - 110) window.scrollBy(0, 10);
-
-      // Hit-test drop target under finger
-      const el = document.elementFromPoint(t.clientX, t.clientY) as HTMLElement | null;
-      const posterEl = el?.closest('[data-drop-anime-id]') as HTMLElement | null;
-      const tierEl = el?.closest('[data-drop-tier]') as HTMLElement | null;
-
-      if (tierEl) {
-        const tierVal = tierEl.getAttribute('data-drop-tier') as TierKey | 'TRAY';
-        setDragOverTier(tierVal);
-        setDragOverAnimeId(posterEl ? Number(posterEl.getAttribute('data-drop-anime-id')) : null);
-      } else {
-        setDragOverTier(null);
-        setDragOverAnimeId(null);
-      }
     };
 
     const onTouchEnd = () => {
-      const currentDrag = touchDrag;
-      const target = dragOverTier;
-      const beforeId = dragOverAnimeId;
+      // Ensure a quick flick is hit-tested even if its rAF hasn't fired yet
+      if (hitTestPendingRef.current) runHitTest();
+      const currentDrag = touchDragRef.current;
+      const target = currentTargetRef.current.tier;
+      const beforeId = currentTargetRef.current.animeId;
 
+      if (hitTestFrameRef.current !== null) {
+        window.cancelAnimationFrame(hitTestFrameRef.current);
+        hitTestFrameRef.current = null;
+      }
+      hitTestPendingRef.current = false;
+      currentTargetRef.current = { tier: null, animeId: null };
+      touchDragRef.current = null;
       setTouchDrag(null);
       setDragOverTier(null);
       setDragOverAnimeId(null);
@@ -254,7 +336,7 @@ export function TierListPage({
           placeAnime(currentDrag.anime, currentDrag.fromTier, target, beforeId);
         }
       }
-      setTimeout(() => {
+      window.setTimeout(() => {
         suppressNextClickRef.current = false;
       }, 80);
     };
@@ -266,8 +348,13 @@ export function TierListPage({
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
+      if (hitTestFrameRef.current !== null) {
+        window.cancelAnimationFrame(hitTestFrameRef.current);
+        hitTestFrameRef.current = null;
+      }
+      hitTestPendingRef.current = false;
     };
-  }, [touchDrag, dragOverTier, dragOverAnimeId, placeAnime]);
+  }, [isTouchDragging, placeAnime, runHitTest]);
 
   const handleTouchMoveBeforeLift = (e: React.TouchEvent) => {
     if (touchDragActiveRef.current || !touchOriginRef.current || e.touches.length !== 1) return;
@@ -280,21 +367,22 @@ export function TierListPage({
   };
 
   const handleUndo = useCallback(async () => {
-    if (!undoStack.length || !data) return;
+    if (!undoStack.length || !dataRef.current) return;
     const last = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
 
-    if (last.prevTier) {
-      await api.setAnimeTier(last.animeId, { tier: last.prevTier });
-      if (last.prevOrder.length > 0) {
-        await api.reorderTier(last.prevTier, last.prevOrder);
+    try {
+      let res = await api.moveTier(last.animeId, last.prevTier);
+      if (last.prevTier && last.prevOrder.length > 0) {
+        res = await api.reorderTier(last.prevTier, last.prevOrder);
       }
-    } else {
-      await api.setAnimeTier(last.animeId, { tier: null });
+      updateData((prev) => (prev ? { ...prev, board: res.board, summary: res.summary } : prev));
+      onTierChanged(`Undid move for "${last.title}"`);
+    } catch {
+      await load();
+      onTierChanged();
     }
-    onTierChanged(`Undid move for "${last.title}"`);
-    await load();
-  }, [undoStack, data, onTierChanged, load]);
+  }, [undoStack, onTierChanged, load, updateData]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -309,16 +397,23 @@ export function TierListPage({
   }, [undoStack.length, handleUndo]);
 
   const nudgeSelected = async (dir: -1 | 1) => {
-    if (!selected || !selected.currentTier || !data) return;
+    const currentData = dataRef.current;
+    if (!selected || !selected.currentTier || !currentData) return;
     const tier = selected.currentTier;
-    const list = [...(data.board[tier] || [])];
+    const list = [...(currentData.board[tier] || [])];
     const idx = list.findIndex((a) => a.id === selected.anime.id);
     const targetIdx = idx + dir;
     if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
     [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
-    setData({ ...data, board: { ...data.board, [tier]: list } });
-    await api.reorderTier(tier, list.map((a) => a.id));
-    onTierChanged();
+    updateData({ ...currentData, board: { ...currentData.board, [tier]: list } });
+    try {
+      const res = await api.reorderTier(tier, list.map((a) => a.id));
+      updateData((prev) => (prev ? { ...prev, board: res.board, summary: res.summary } : prev));
+      onTierChanged();
+    } catch {
+      await load();
+      onTierChanged();
+    }
   };
 
   const totalUnranked =
@@ -340,28 +435,58 @@ export function TierListPage({
   }, [data, trayTab, traySearch]);
 
   if (loading || !data) {
-    return <div className="h-96 animate-pulse rounded-3xl bg-white/[0.04]" />;
+    return (
+      <div className="pt-nav-safe mx-auto max-w-6xl space-y-4 px-4 sm:px-6">
+        <div className="ac-skeleton h-10 w-60 rounded-2xl" />
+        <div className="ac-skeleton h-28 rounded-2xl" />
+        <div className="ac-skeleton h-28 rounded-2xl" />
+        <div className="ac-skeleton h-28 rounded-2xl" />
+      </div>
+    );
   }
 
-  const idealBars = [
-    { key: 'romance_pacing', label: 'Romance Pacing', value: data.summary.idealDims.romance_pacing ?? 8.5, inverted: false },
-    { key: 'post_confession', label: 'Post-Confession', value: data.summary.idealDims.post_confession ?? 8.0, inverted: false },
-    { key: 'chemistry', label: 'Chemistry', value: data.summary.idealDims.chemistry ?? 9.2, inverted: false },
-    { key: 'atmosphere', label: 'Atmosphere', value: data.summary.idealDims.atmosphere ?? 8.6, inverted: false },
-    { key: 'emotional_payoff', label: 'Emotional Payoff', value: data.summary.idealDims.emotional_payoff ?? 9.0, inverted: false },
-    { key: 'cringe_risk', label: 'Max Cringe Tolerance', value: data.summary.idealDims.cringe_risk ?? 2.2, inverted: true },
-  ];
+  const romanceFallback: Record<string, number> = {
+    romance_pacing: 9.0,
+    post_confession: 8.5,
+    chemistry: 9.4,
+    atmosphere: 8.8,
+    emotional_payoff: 9.2,
+    cringe_risk: 2.0,
+  };
+  const dnaProfile = data.genreProfiles?.find((p) => p.key === dnaGenre);
+  const dnaDims = data.summary.idealDimsByGenre?.[dnaGenre] || {};
+  const idealBars = dnaProfile?.dimDefs?.length
+    ? dnaProfile.dimDefs.map((def) => ({
+        key: def.key,
+        label: dnaGenre === 'romance' && def.key === 'cringe_risk' ? 'Max Cringe Tolerance' : def.label,
+        value:
+          dnaDims[def.key] ??
+          (dnaGenre === 'romance'
+            ? romanceFallback[def.key] ?? 8.2
+            : def.inverted
+            ? 2.0
+            : 8.2),
+        inverted: def.inverted,
+      }))
+    : [
+        { key: 'romance_pacing', label: 'Romance Pacing', value: dnaDims.romance_pacing ?? 8.5, inverted: false },
+        { key: 'post_confession', label: 'Post-Confession', value: dnaDims.post_confession ?? 8.0, inverted: false },
+        { key: 'chemistry', label: 'Chemistry', value: dnaDims.chemistry ?? 9.2, inverted: false },
+        { key: 'atmosphere', label: 'Atmosphere', value: dnaDims.atmosphere ?? 8.6, inverted: false },
+        { key: 'emotional_payoff', label: 'Emotional Payoff', value: dnaDims.emotional_payoff ?? 9.0, inverted: false },
+        { key: 'cringe_risk', label: 'Max Cringe Tolerance', value: dnaDims.cringe_risk ?? 2.2, inverted: true },
+      ];
 
   return (
-    <div className="ac-view-enter space-y-5 pb-28 sm:pb-44 sm:space-y-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 px-4 pb-32 sm:space-y-6 sm:px-6 sm:pb-48">
       {/* Header & Power Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            Tier List Builder
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            Tier List
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            <span className="sm:hidden">Hold & drag any poster to move it anywhere — or tap to quick-place.</span>
+            <span className="sm:hidden">Hold &amp; drag any poster to move it anywhere — or tap to quick-place.</span>
             <span className="hidden sm:inline">Drag posters across rows or left-to-right to rank — or click any poster to quick-place.</span>
           </p>
         </div>
@@ -372,7 +497,7 @@ export function TierListPage({
               type="button"
               onClick={handleUndo}
               title="Undo last tier move (Ctrl+Z)"
-              className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/15"
+              className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/[0.10] hover:bg-white/[0.12]"
             >
               <Undo2 className="h-3.5 w-3.5" /> Undo
             </button>
@@ -380,21 +505,21 @@ export function TierListPage({
           <button
             type="button"
             onClick={() => setDuelOpen(true)}
-            className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-2 text-xs font-bold text-indigo-200 ring-1 ring-inset ring-indigo-400/25 hover:bg-indigo-500/20"
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-violet-200 ring-1 ring-inset ring-violet-400/25 hover:bg-violet-500/20"
           >
             <Swords className="h-3.5 w-3.5" /> Settle Ties
           </button>
           <button
             type="button"
             onClick={onOpenTasteExport}
-            className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/15"
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-slate-200 ring-1 ring-inset ring-white/[0.10] hover:bg-white/[0.12]"
           >
             <Download className="h-3.5 w-3.5" /> Export Taste
           </button>
           <button
             type="button"
             onClick={() => setExportPngOpen(true)}
-            className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-[#07090D] shadow-lg shadow-white/10 hover:bg-slate-200"
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-[#060711] hover:bg-slate-200"
           >
             <ImageIcon className="h-3.5 w-3.5" /> Export PNG
           </button>
@@ -402,17 +527,80 @@ export function TierListPage({
       </div>
 
       {/* Collapsible S-Tier Taste DNA */}
-      <details className="group rounded-2xl border border-white/[0.08] bg-[#0D111A] px-4 py-3.5 sm:px-5">
-        <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-bold text-white">
+      <details className="group rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] px-4 py-3.5 sm:px-5">
+        <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between text-xs font-bold text-white">
           <span className="inline-flex items-center gap-2">
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            Target S-Tier Taste DNA ({data.summary.counts.S} S · {data.summary.counts['A+']} A+)
+            Target S-Tier Taste DNA · {dnaProfile?.label || 'Romance'} ({data.summary.counts.S} S · {data.summary.counts['A+']} A+)
           </span>
           <span className="text-[11px] font-medium text-slate-400 group-open:hidden">Show ↓</span>
           <span className="hidden text-[11px] font-medium text-slate-400 group-open:inline">Hide ↑</span>
         </summary>
-        <div className="mt-4">
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Profile</span>
+            {(data.genreProfiles || []).map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setDnaGenre(p.key)}
+                className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-3 text-[10px] font-bold transition ${
+                  dnaGenre === p.key
+                    ? 'bg-violet-600 text-white'
+                    : 'bg-white/[0.05] text-slate-400 ring-1 ring-inset ring-white/10 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           <TasteFitBars bars={idealBars} />
+          {data.summary.signalSummary && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px] text-slate-400">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  <strong className="text-white tabular-nums">
+                    {data.summary.signalSummary.totalRatedEpisodes ?? 0}
+                  </strong>{' '}
+                  {(data.summary.signalSummary.totalRatedEpisodes ?? 0) === 1 ? 'episode' : 'episodes'} rated
+                  {data.summary.signalSummary.avgEpisodeScore != null
+                    ? ` (${data.summary.signalSummary.avgEpisodeScore}/10 avg)`
+                    : ''}
+                </span>
+                <span>
+                  <strong className="text-white tabular-nums">
+                    {data.summary.signalSummary.activeSignalCount ?? 0}
+                  </strong>{' '}
+                  learned {(data.summary.signalSummary.activeSignalCount ?? 0) === 1 ? 'note signal' : 'note signals'}
+                </span>
+                {(() => {
+                  const topDrop = Object.entries(data.summary.dropReasonCounts || {})
+                    .filter(([, c]) => c > 0)
+                    .sort((a, b) => b[1] - a[1])[0];
+                  if (!topDrop) return null;
+                  const label = data.dropReasonChips.find((c) => c.id === topDrop[0])?.label || topDrop[0];
+                  return (
+                    <span>
+                      Top drop trigger: <strong className="text-rose-300">{label}</strong> ({topDrop[1]}×)
+                    </span>
+                  );
+                })()}
+              </div>
+              {Object.values(data.summary.signalSummary.calibration || {}).some((c) => c.dismissed_count > 0) && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.resetSignalCalibration().catch(() => {});
+                    onTierChanged('Restored dismissed note-signal calibrations');
+                    load();
+                  }}
+                  className="ac-press inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 text-[11px] font-semibold text-violet-300 hover:bg-white/[0.12]"
+                >
+                  <Undo2 className="h-3 w-3" /> Reset Signal Calibrations
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </details>
 
@@ -443,10 +631,10 @@ export function TierListPage({
                   setDragItem(null);
                 }
               }}
-              className={`flex flex-col overflow-hidden rounded-2xl border transition-all duration-150 sm:min-h-[118px] sm:flex-row ${
+              className={`flex flex-col overflow-hidden rounded-[22px] border transition-colors duration-100 sm:min-h-[118px] sm:flex-row ${
                 isDropTarget
-                  ? `border-indigo-400 bg-indigo-500/15 ring-2 ${meta.ring}`
-                  : 'border-white/[0.08] bg-[#0D111A]'
+                  ? `border-violet-400 bg-violet-500/15 ring-2 ${meta.ring}`
+                  : 'border-white/[0.08] bg-[#0B0D1C]'
               }`}
             >
               {/* Tier Header */}
@@ -533,19 +721,20 @@ export function TierListPage({
                             setSelected(isSelected ? null : { anime, currentTier: tierKey });
                           }}
                           onDoubleClick={() => onOpenDetail(anime)}
-                          className={`group relative aspect-[2/3] w-full select-none cursor-grab overflow-hidden rounded-xl bg-slate-900 transition-transform duration-150 active:cursor-grabbing sm:h-[120px] sm:w-[84px] sm:aspect-auto ${
+                          className={`group relative aspect-[2/3] w-full select-none cursor-grab overflow-hidden rounded-xl bg-slate-900 transition-colors duration-100 active:cursor-grabbing sm:h-[120px] sm:w-[84px] sm:aspect-auto ${
                             isBeingTouchDragged
-                              ? 'opacity-30 scale-95'
+                              ? 'opacity-40'
                               : isSelected
-                              ? 'scale-[1.03] ring-2 ring-white shadow-xl shadow-indigo-500/30 z-10'
-                              : 'ring-1 ring-white/10 hover:scale-[1.04] hover:ring-white/35'
-                          } ${isInsertBefore ? 'ring-2 ring-indigo-400 border-l-4 border-indigo-400' : ''}`}
+                              ? 'ring-2 ring-white z-10'
+                              : 'ring-1 ring-white/10 hover:ring-white/35'
+                          } ${isInsertBefore ? 'ring-2 ring-violet-400 border-l-4 border-violet-400' : ''}`}
                         >
                           {anime.poster_url ? (
                             <img
                               src={anime.poster_url}
                               alt={anime.title}
                               loading="lazy"
+                              decoding="async"
                               draggable={false}
                               className="pointer-events-none h-full w-full object-cover"
                             />
@@ -570,18 +759,17 @@ export function TierListPage({
         })}
       </div>
 
-      {/* MOBILE FLOATING GHOST POSTER WHILE TOUCH-DRAGGING */}
+      {/* MOBILE FLOATING GHOST POSTER WHILE TOUCH-DRAGGING (positioned via GPU transform ref) */}
       {touchDrag && (
         <div
+          ref={ghostRef}
           style={{
-            left: touchDrag.x,
-            top: touchDrag.y,
-            transform: 'translate(-50%, -60%) scale(1.08)',
+            transform: `translate3d(${lastPointerRef.current.x}px, ${lastPointerRef.current.y}px, 0) translate(-50%, -60%)`,
           }}
-          className="pointer-events-none fixed z-[70] h-32 w-24 overflow-hidden rounded-2xl bg-slate-900 shadow-2xl shadow-indigo-500/40 ring-2 ring-white"
+          className="pointer-events-none fixed left-0 top-0 z-[70] h-32 w-24 overflow-hidden rounded-2xl bg-slate-900 shadow-2xl shadow-violet-500/40 ring-2 ring-white will-change-transform"
         >
           {touchDrag.anime.poster_url && (
-            <img src={touchDrag.anime.poster_url} alt="" className="h-full w-full object-cover" />
+            <img src={touchDrag.anime.poster_url} alt="" decoding="async" className="h-full w-full object-cover" />
           )}
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 to-transparent px-1.5 pb-1 pt-5">
             <p className="line-clamp-1 text-[10px] font-bold text-white">{touchDrag.anime.title}</p>
@@ -593,10 +781,10 @@ export function TierListPage({
       {touchDrag && touchDrag.fromTier && (
         <div
           data-drop-tier="TRAY"
-          className={`mobile-above-nav fixed left-4 right-4 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed py-3.5 text-xs font-extrabold backdrop-blur-xl transition sm:hidden ${
+          className={`mobile-above-nav fixed left-4 right-4 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed py-3.5 text-xs font-extrabold transition-colors duration-100 sm:hidden ${
             dragOverTier === 'TRAY'
-              ? 'border-rose-400 bg-rose-500/35 text-white scale-[1.02]'
-              : 'border-white/25 bg-[#121726]/90 text-slate-200'
+              ? 'border-rose-400 bg-rose-500/35 text-white'
+              : 'border-white/25 bg-[#121726]/95 text-slate-200'
           }`}
         >
           Drop here to move back to Unranked Tray
@@ -609,11 +797,11 @@ export function TierListPage({
           <button
             type="button"
             onClick={() => setMobileTrayOpen(true)}
-            className="ac-press inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#121726]/95 px-5 py-3 text-xs font-bold text-white shadow-2xl shadow-black/70 backdrop-blur-xl"
+            className="ac-press inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#121726]/96 px-5 py-3 text-xs font-bold text-white shadow-2xl shadow-black/70"
           >
-            <Layers className="h-4 w-4 text-indigo-400" />
+            <Layers className="h-4 w-4 text-violet-400" />
             <span>Unranked Tray</span>
-            <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[11px] font-extrabold text-indigo-200">
+            <span className="rounded-full bg-violet-500/25 px-2 py-0.5 text-[11px] font-extrabold text-violet-200">
               {totalUnranked}
             </span>
           </button>
@@ -645,7 +833,7 @@ export function TierListPage({
               <button
                 type="button"
                 onClick={() => setMobileTrayOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.08] text-slate-200"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.08] text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -662,7 +850,7 @@ export function TierListPage({
                     key={t.id}
                     type="button"
                     onClick={() => setTrayTab(t.id as typeof trayTab)}
-                    className={`rounded-full py-1.5 font-bold transition ${
+                    className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-bold transition ${
                       trayTab === t.id ? 'bg-white text-[#07090D]' : 'text-slate-400'
                     }`}
                   >
@@ -678,7 +866,7 @@ export function TierListPage({
                   value={traySearch}
                   onChange={(e) => setTraySearch(e.target.value)}
                   placeholder="Search unranked shows..."
-                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] h-10 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
                 />
               </div>
             </div>
@@ -711,6 +899,7 @@ export function TierListPage({
                           src={anime.poster_url}
                           alt={anime.title}
                           loading="lazy"
+                          decoding="async"
                           draggable={false}
                           className="pointer-events-none h-full w-full object-cover"
                         />
@@ -731,7 +920,7 @@ export function TierListPage({
 
       {/* FLOATING QUICK-PLACE DOCK (Zero scrolling needed!) */}
       {selected && (
-        <div className="ac-sheet-enter mobile-above-nav fixed left-3 right-3 z-40 mx-auto max-w-2xl rounded-2xl border border-indigo-400/45 bg-[#121725]/95 p-3.5 shadow-2xl backdrop-blur-xl sm:bottom-6">
+        <div className="ac-sheet-enter mobile-above-nav fixed left-3 right-3 z-40 mx-auto max-w-2xl rounded-2xl border border-violet-400/45 bg-[#121725]/95 p-3.5 shadow-2xl backdrop-blur-xl sm:bottom-6">
           <div className="flex items-center justify-between gap-2 pb-3">
             <div className="flex min-w-0 items-center gap-3">
               {selected.anime.poster_url && (
@@ -754,7 +943,7 @@ export function TierListPage({
                   <button
                     type="button"
                     onClick={() => nudgeSelected(-1)}
-                    className="rounded-xl bg-white/[0.08] p-2 text-slate-200 hover:bg-white/20"
+                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 hover:bg-white/20"
                     title="Move earlier"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -762,7 +951,7 @@ export function TierListPage({
                   <button
                     type="button"
                     onClick={() => nudgeSelected(1)}
-                    className="rounded-xl bg-white/[0.08] p-2 text-slate-200 hover:bg-white/20"
+                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 hover:bg-white/20"
                     title="Move later"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -776,14 +965,14 @@ export function TierListPage({
                   setSelected(null);
                   onOpenDetail(a);
                 }}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-white/[0.08] px-3 text-xs font-semibold text-slate-200 hover:bg-white/20"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/[0.08] px-3 text-xs font-semibold text-slate-200 hover:bg-white/20"
               >
                 <Info className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="rounded-xl p-2 text-slate-400 hover:text-white"
+                className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -836,18 +1025,18 @@ export function TierListPage({
             setDragItem(null);
           }
         }}
-        className={`fixed bottom-0 left-0 right-0 z-30 hidden border-t transition-colors sm:block ${
+        className={`ac-glass-heavy fixed bottom-0 left-0 right-0 z-30 hidden border-t transition-colors sm:block ${
           dragOverTier === 'TRAY'
             ? 'border-rose-400 bg-rose-950/80'
-            : 'border-white/10 bg-[#0A0E16]/95'
-        } backdrop-blur-xl`}
+            : 'border-white/[0.10]'
+        }`}
       >
         <div className="mx-auto max-w-6xl px-6 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <GripVertical className="h-4 w-4 text-slate-500" />
               <span className="text-xs font-bold text-white">Unranked Tray</span>
-              <div className="flex items-center gap-1 rounded-full bg-white/[0.05] p-0.5 text-[11px]">
+              <div className="flex items-center gap-1 rounded-full bg-white/[0.05] p-1 text-xs">
                 {[
                   { id: 'watchlist', label: `Watchlist (${data.board.UNRANKED_WATCHLIST?.length || 0})` },
                   { id: 'watched', label: `Watched (${data.board.UNRANKED_WATCHED?.length || 0})` },
@@ -860,7 +1049,7 @@ export function TierListPage({
                       setTrayTab(t.id as typeof trayTab);
                       setTrayCollapsed(false);
                     }}
-                    className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
+                    className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-2.5 text-xs font-semibold transition ${
                       trayTab === t.id ? 'bg-white text-[#07090D]' : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -879,14 +1068,15 @@ export function TierListPage({
                     value={traySearch}
                     onChange={(e) => setTraySearch(e.target.value)}
                     placeholder="Filter tray..."
-                    className="w-40 rounded-full border border-white/10 bg-white/[0.04] py-1 pl-7 pr-2.5 text-[11px] text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none"
+                    className="w-40 rounded-full border border-white/10 bg-white/[0.04] h-10 pl-7 pr-2.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
                   />
                 </div>
               )}
               <button
                 type="button"
                 onClick={() => setTrayCollapsed((c) => !c)}
-                className="rounded-full bg-white/[0.06] p-1.5 text-slate-300 hover:bg-white/15"
+                aria-label={trayCollapsed ? 'Expand unranked tray' : 'Collapse unranked tray'}
+                className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/15"
               >
                 {trayCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </button>
@@ -918,7 +1108,7 @@ export function TierListPage({
                       onDoubleClick={() => onOpenDetail(anime)}
                       className={`group relative h-[96px] w-[68px] shrink-0 cursor-grab overflow-hidden rounded-lg bg-slate-900 transition-transform active:cursor-grabbing ${
                         isSelected
-                          ? 'scale-105 ring-2 ring-indigo-400'
+                          ? 'scale-105 ring-2 ring-violet-400'
                           : 'ring-1 ring-white/10 hover:scale-105 hover:ring-white/40'
                       }`}
                     >

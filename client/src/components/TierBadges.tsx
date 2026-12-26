@@ -86,12 +86,12 @@ export function WarningPills({ warnings }: { warnings: DealbreakerWarning[] }) {
   );
 }
 
-export function TasteFitBars({ bars, compact = false }: { bars: FitBar[]; compact?: boolean }) {
+export function TasteFitBars({ bars = [], compact = false }: { bars?: FitBar[]; compact?: boolean }) {
   return (
     <div className={`grid gap-x-5 gap-y-2.5 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
       {bars.map((bar) => {
         const pct = Math.max(8, Math.min(100, Math.round(bar.value * 10)));
-        let fill = 'bg-indigo-400';
+        let fill = 'bg-violet-400';
         let valueColor = 'text-slate-200';
         if (bar.inverted) {
           // Cringe risk: low is great (emerald), high is danger (rose)
@@ -110,8 +110,8 @@ export function TasteFitBars({ bars, compact = false }: { bars: FitBar[]; compac
             fill = 'bg-emerald-400';
             valueColor = 'text-emerald-300';
           } else if (bar.value >= 6.5) {
-            fill = 'bg-indigo-400';
-            valueColor = 'text-indigo-200';
+            fill = 'bg-violet-400';
+            valueColor = 'text-violet-200';
           } else if (bar.value >= 4.8) {
             fill = 'bg-amber-400';
             valueColor = 'text-amber-200';
@@ -132,7 +132,7 @@ export function TasteFitBars({ bars, compact = false }: { bars: FitBar[]; compac
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
               <div
-                className={`ac-bar-fill h-full rounded-full transition-all duration-300 ${fill}`}
+                className={`ac-bar-fill h-full rounded-full ${fill}`}
                 style={{ width: `${pct}%` }}
               />
             </div>

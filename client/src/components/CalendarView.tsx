@@ -1,21 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar as CalendarIcon, RefreshCw, Copy, Check, Tv, Clock } from 'lucide-react';
 import { api } from '../api';
+import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
+import { copyToClipboard } from '../utils/clipboard';
 import type { CalendarEpisodeItem } from '../types';
 
-export function CalendarView() {
-  const [items, setItems] = useState<CalendarEpisodeItem[]>([]);
-  const [token, setToken] = useState('');
-  const [loading, setLoading] = useState(true);
+interface Props {
+  onOpenAnimeById?: (animeId: number) => void;
+}
+
+export function CalendarView({ onOpenAnimeById }: Props) {
+  type Cached = { items: CalendarEpisodeItem[]; calendarToken: string };
+  const cached = getCachedValue<Cached>('calendar');
+  const [items, setItems] = useState<CalendarEpisodeItem[]>(cached?.items ?? []);
+  const [token, setToken] = useState(cached?.calendarToken ?? '');
+  const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    setLoading(true);
+    setError(null);
     try {
       const res = await api.getCalendar();
       setItems(res.items);
       setToken(res.calendarToken);
+      setCachedValue('calendar', res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load calendar');
     } finally {
       setLoading(false);
     }
@@ -27,20 +39,28 @@ export function CalendarView() {
 
   async function handleRefresh() {
     setRefreshing(true);
+    setError(null);
     try {
       const res = await api.refreshCalendar();
       setItems(res.items);
+      setCachedValue('calendar', { items: res.items, calendarToken: token });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh airing schedule');
     } finally {
       setRefreshing(false);
     }
   }
 
-  function handleCopyIcs() {
+  async function handleCopyIcs() {
     if (!token) return;
     const url = `${window.location.origin}/api/calendar/ics?token=${encodeURIComponent(token)}`;
-    navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2200);
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+    } else {
+      setError(`Copy blocked by browser. Your .ics URL: ${url}`);
+    }
   }
 
   const upcoming = items.filter((i) => i.next_airing_at);
@@ -48,7 +68,7 @@ export function CalendarView() {
 
   return (
     <div className="ac-view-enter space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0D111A] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] p-4">
         <div>
           <div className="flex items-center gap-2">
             <CalendarIcon className="h-4 w-4 text-violet-400" />
@@ -63,7 +83,7 @@ export function CalendarView() {
             type="button"
             onClick={handleCopyIcs}
             disabled={!token}
-            className="ac-press inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15"
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/15"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             {copied ? 'Copied .ics URL!' : 'Subscribe (.ics)'}
@@ -72,13 +92,19 @@ export function CalendarView() {
             type="button"
             disabled={refreshing}
             onClick={handleRefresh}
-            className="ac-press inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-50"
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             Check Airing
           </button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
 
       {loading ? (
         <div className="space-y-2.5">
@@ -87,7 +113,7 @@ export function CalendarView() {
           ))}
         </div>
       ) : upcoming.length === 0 && tba.length === 0 ? (
-        <div className="rounded-3xl border border-white/[0.08] bg-[#0D111A] p-8 text-center">
+        <div className="rounded-[26px] border border-white/[0.08] bg-[#0B0D1C] p-10 text-center">
           <Clock className="mx-auto h-8 w-8 text-slate-500" />
           <h3 className="mt-3 text-base font-bold text-white">No airing episodes scheduled</h3>
           <p className="mt-1 text-xs text-slate-400">
@@ -111,9 +137,11 @@ export function CalendarView() {
                     })
                   : 'Soon';
                 return (
-                  <div
+                  <button
                     key={ep.id}
-                    className="flex items-center gap-3.5 rounded-2xl border border-white/[0.08] bg-[#0D111A] p-3"
+                    type="button"
+                    onClick={() => onOpenAnimeById?.(ep.id)}
+                    className="ac-press flex w-full items-center gap-3.5 rounded-[20px] border border-white/[0.08] bg-[#0B0D1C] p-3 text-left hover:border-violet-400/40"
                   >
                     {ep.poster_url ? (
                       <img src={ep.poster_url} alt={ep.title} className="h-16 w-12 rounded-xl object-cover" />
@@ -134,7 +162,7 @@ export function CalendarView() {
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -147,9 +175,11 @@ export function CalendarView() {
               </h3>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {tba.map((item) => (
-                  <div
+                  <button
                     key={item.id}
-                    className="flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-[#0D111A]/80 p-3"
+                    type="button"
+                    onClick={() => onOpenAnimeById?.(item.id)}
+                    className="ac-press flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-[#0D111A]/80 p-3 text-left hover:border-violet-400/40"
                   >
                     {item.poster_url ? (
                       <img src={item.poster_url} alt={item.title} className="h-14 w-10 rounded-lg object-cover" />
@@ -162,7 +192,7 @@ export function CalendarView() {
                         {item.airing_status === 'NOT_YET_RELEASED' ? 'Not Yet Aired (Monitored)' : item.airing_status}
                       </p>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

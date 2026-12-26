@@ -55,27 +55,35 @@ export const api = {
     }),
 
   // Discover
-  getDiscover: (mood?: string) =>
-    request<DiscoverResponse>(mood ? `/api/discover?mood=${encodeURIComponent(mood)}` : '/api/discover'),
-  skipPick: (id: number) =>
-    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(`/api/discover/skip/${id}`, {
-      method: 'POST',
-    }),
-  unskipPick: (id: number) =>
-    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(`/api/discover/unskip/${id}`, {
-      method: 'POST',
-    }),
-  resetSkips: () =>
-    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>('/api/discover/reset-skips', {
-      method: 'POST',
-    }),
+  getDiscover: (mood?: string, genre?: string) => {
+    const qs = new URLSearchParams();
+    if (mood) qs.set('mood', mood);
+    if (genre && genre !== 'all') qs.set('genre', genre);
+    return request<DiscoverResponse>(`/api/discover${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+  skipPick: (id: number, genre?: string) =>
+    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(
+      `/api/discover/skip/${id}${genre && genre !== 'all' ? `?genre=${encodeURIComponent(genre)}` : ''}`,
+      { method: 'POST' }
+    ),
+  unskipPick: (id: number, genre?: string) =>
+    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(
+      `/api/discover/unskip/${id}${genre && genre !== 'all' ? `?genre=${encodeURIComponent(genre)}` : ''}`,
+      { method: 'POST' }
+    ),
+  resetSkips: (genre?: string) =>
+    request<{ tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(
+      `/api/discover/reset-skips${genre && genre !== 'all' ? `?genre=${encodeURIComponent(genre)}` : ''}`,
+      { method: 'POST' }
+    ),
 
   // Watchlist
-  getWatchlist: (params?: { filter?: string; search?: string; predicted_tier?: string }) => {
+  getWatchlist: (params?: { filter?: string; search?: string; predicted_tier?: string; genre_key?: string }) => {
     const qs = new URLSearchParams();
     if (params?.filter) qs.set('filter', params.filter);
     if (params?.search) qs.set('search', params.search);
     if (params?.predicted_tier && params.predicted_tier !== 'all') qs.set('predicted_tier', params.predicted_tier);
+    if (params?.genre_key && params.genre_key !== 'all') qs.set('genre_key', params.genre_key);
     return request<WatchlistResponse>(`/api/watchlist?${qs.toString()}`);
   },
 
@@ -102,6 +110,11 @@ export const api = {
       '/api/tiers/reorder',
       { method: 'PUT', body: JSON.stringify({ tier, orderedIds }) }
     ),
+  moveTier: (animeId: number, targetTier: TierKey | null, beforeAnimeId?: number | null) =>
+    request<{ ok: boolean; board: TierBoardResponse['board']; summary: TierBoardResponse['summary'] }>(
+      '/api/tiers/move',
+      { method: 'PUT', body: JSON.stringify({ animeId, targetTier, beforeAnimeId: beforeAnimeId ?? null }) }
+    ),
   compareInTier: (winnerId: number, loserId: number, tier: TierKey) =>
     request<{ ok: boolean; board: TierBoardResponse['board']; summary: TierBoardResponse['summary'] }>(
       '/api/tiers/compare',
@@ -109,12 +122,40 @@ export const api = {
     ),
   getTasteMarkdownRaw: () =>
     request<{ format: string; content: string }>('/api/export/preferences?format=md&raw=1'),
+  rateEpisode: (
+    id: number,
+    payload: { season_number: number; episode_number: number; rating: number | null }
+  ) =>
+    request<{
+      ok: boolean;
+      anime: ScoredAnime;
+      episodes: import('./types').EpisodeProgress[];
+      prediction: import('./types').LivePrediction;
+    }>(`/api/anime/${id}/episode-rating`, { method: 'PUT', body: JSON.stringify(payload) }),
+  dismissSignal: (id: number, signalId: number) =>
+    request<{ ok: boolean; prediction: import('./types').LivePrediction }>(
+      `/api/anime/${id}/signals/dismiss`,
+      { method: 'POST', body: JSON.stringify({ signal_id: signalId }) }
+    ),
+  getLivePrediction: (id: number) =>
+    request<import('./types').LivePrediction>(`/api/anime/${id}/prediction`),
+  analyzeLibrarySignals: () =>
+    request<{ ok: boolean; analyzed: number; llmCount: number; source: string; activeSignals: number }>(
+      '/api/signals/analyze-library',
+      { method: 'POST' }
+    ),
+  resetSignalCalibration: (phraseKey?: string) =>
+    request<{ ok: boolean; calibration: Record<string, unknown> }>('/api/signals/calibration/reset', {
+      method: 'POST',
+      body: JSON.stringify(phraseKey ? { phrase_key: phraseKey } : {}),
+    }),
   dropAnime: (
     id: number,
-    payload: { reasons: string[]; dropped_at_episode?: number | null; note?: string }
+    payload: { reasons: string[]; dropped_at_episode?: number | null; note?: string },
+    genre?: string
   ) =>
     request<{ dropped: boolean; tonightsPick: ScoredAnime | null; alternatives: ScoredAnime[] }>(
-      `/api/anime/${id}/drop`,
+      `/api/anime/${id}/drop${genre && genre !== 'all' ? `?genre=${encodeURIComponent(genre)}` : ''}`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
@@ -128,7 +169,12 @@ export const api = {
     request<{ deleted: boolean; id: number }>(`/api/anime/${id}`, { method: 'DELETE' }),
 
   // Dealbreakers
-  getDealbreakers: () => request<DealbreakerSettings>('/api/dealbreakers'),
+  getDealbreakers: () =>
+    request<{
+      settings: DealbreakerSettings;
+      defs: import('./types').DealbreakerDef[];
+      genreProfiles: import('./types').GenreProfileMeta[];
+    }>('/api/dealbreakers'),
   updateDealbreakers: (patch: Partial<DealbreakerSettings>) =>
     request<DealbreakerSettings>('/api/dealbreakers', { method: 'PUT', body: JSON.stringify(patch) }),
 
@@ -199,6 +245,11 @@ export const api = {
     }),
   dismissAiringBanner: (id: number) =>
     request<{ ok: boolean }>(`/api/anime/${id}/dismiss-airing-banner`, { method: 'POST' }),
+  testLlm: (payload: { provider?: string; base_url?: string; model?: string; api_key?: string; timeout_ms?: number }) =>
+    request<{ ok: boolean; signalCount: number; latencyMs: number; error: string | null }>(
+      '/api/integrations/llm/test',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   // V3: Weekly Discovery
   getDiscovery: () => request<{ items: DiscoveryCandidate[] }>('/api/discovery'),

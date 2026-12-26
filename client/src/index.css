@@ -2,14 +2,37 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Deep Midnight Indigo Streaming Palette */
+  --bg-canvas: #060711;
+  --bg-surface: #0C0E1D;
+  --bg-elevated: #121528;
+  --bg-glass: rgba(12, 14, 29, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #8B5CF6;
+  --accent-soft: #A78BFA;
+
+  /* Emil Kowalski Precision Motion Curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 @layer base {
+  /* Reserve the scrollbar so short and tall tabs don't shift sideways on desktop */
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html,
   body {
-    background-color: #07090D;
-    color: #F4F6FB;
+    background-color: #060711;
+    color: #F5F7FF;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
+    color-scheme: dark;
   }
 
   /* Prevent iOS Safari / PWA auto-zoom when focusing inputs */
@@ -18,6 +41,8 @@
     input[type="password"],
     input[type="number"],
     input[type="search"],
+    input[type="url"],
+    input[type="email"],
     textarea,
     select {
       font-size: 16px !important;
@@ -26,152 +51,237 @@
 
   h1, h2, h3, .font-display {
     font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  /* Consistent keyboard focus indicator */
+  :is(button, a, input, select, textarea, [tabindex]:not([tabindex="-1"])):not([data-no-focus-ring]):focus-visible {
+    outline: 2px solid #A78BFA;
+    outline-offset: 2px;
+  }
+
+  /* Custom styled native selects (Chromium 135+ picker-icon fix + dark surface options) */
+  select.ac-select {
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    line-height: 38px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    padding-right: 2.25rem;
+  }
+  select.ac-select::picker-icon {
+    display: none;
+  }
+  select option {
+    background-color: #0C0E1D;
+    color: #F5F7FF;
   }
 
   ::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #07090D;
+    background: transparent;
   }
   ::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.14);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.26);
   }
 }
 
-/* === Refined Motion System (transform & opacity only, < 300ms crisp ease-out) === */
-@keyframes ac-view-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+/* Continuous squircle corner enhancement where supported */
+.ac-squircle {
+  corner-shape: squircle;
+}
+
+/* Hide scrollbars cleanly on horizontal cinema carousels */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* === Precision Motion System === */
+/* Press feedback: 0.97 tactile press, explicit properties only (never transition: all) */
+.ac-press {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 130ms, 150ms, 150ms, 150ms, 150ms;
+  transition-timing-function: var(--ease-out), ease, ease, ease, ease;
+}
+.ac-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Hit slop expansion for small icon buttons without inflating layout */
+.ac-hit-slop {
+  position: relative;
+}
+.ac-hit-slop::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+/* Hover lift strictly gated behind fine hover pointers (zero phantom mobile hovers) */
+@media (hover: hover) and (pointer: fine) {
+  .ac-poster-card {
+    transition-property: transform, box-shadow;
+    transition-duration: 240ms, 240ms;
+    transition-timing-function: var(--ease-out), var(--ease-out);
   }
-  to {
+  .ac-poster-card:hover {
+    transform: translateY(-4px) scale(1.02);
+  }
+  .ac-poster-card .ac-poster-img {
+    transition: transform 420ms var(--ease-out);
+  }
+  .ac-poster-card:hover .ac-poster-img {
+    transform: scale(1.05);
+  }
+  .ac-poster-card .ac-poster-overlay {
+    opacity: 0;
+    transform: translateY(6px);
+    transition-property: opacity, transform;
+    transition-duration: 200ms, 220ms;
+    transition-timing-function: var(--ease-out), var(--ease-out);
+  }
+  .ac-poster-card:hover .ac-poster-overlay,
+  .ac-poster-card:focus-within .ac-poster-overlay {
     opacity: 1;
     transform: translateY(0);
   }
 }
 
-@keyframes ac-modal-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96) translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
+/* Confirmation success pulse (brief, purposeful, single shot) */
+@keyframes ac-confirm-pulse {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.045); }
+  100% { transform: scale(1); }
+}
+.ac-pulse-confirm {
+  animation: ac-confirm-pulse 280ms var(--ease-out) 1;
 }
 
-@keyframes ac-backdrop-in {
+/* View transition — MUST stay backwards fill-mode so fixed portals & modals never clip on iOS */
+@keyframes ac-view-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-
-@keyframes ac-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes ac-bar-grow {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
 .ac-view-enter {
-  animation: ac-view-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: ac-view-in 160ms var(--ease-out) backwards;
 }
 
-@keyframes ac-sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(28px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+/* Smooth horizontal mask reveal for hero text & fit bars */
+@keyframes ac-bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
-
-.ac-modal-enter {
-  animation: ac-sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@media (min-width: 640px) {
-  .ac-modal-enter {
-    animation: ac-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-}
-
-.ac-sheet-enter {
-  animation: ac-sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.ac-backdrop-enter {
-  animation: ac-backdrop-in 160ms ease-out both;
-}
-
-.ac-toast-enter {
-  animation: ac-toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
 .ac-bar-fill {
   transform-origin: left center;
-  animation: ac-bar-grow 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ac-bar-grow 320ms var(--ease-out) both;
 }
 
-.ac-press {
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, box-shadow 180ms ease;
+/* Skeleton shimmer using GPU translate (no background-position repaint) */
+@keyframes ac-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
 }
-.ac-press:active {
-  transform: scale(0.97);
+.ac-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+}
+.ac-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 100%
+  );
+  animation: ac-shimmer 1.5s linear infinite;
+}
+
+/* Keep backdrop-blur crisp on desktop, lightweight on coarse touch pointers during scroll */
+/* Solid tints instead of backdrop blur: blurring behind fixed bars repaints on every scroll frame */
+.ac-glass {
+  background: rgba(10, 12, 24, 0.94);
+}
+.ac-glass-heavy {
+  background: rgba(9, 11, 22, 0.97);
+}
+/* Skip layout and paint for posters that are off screen (hover/focus lifts containment for menus) */
+.ac-offscreen:not(:hover):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }
 
 /* Safe-area spacing for installed mobile PWAs (Dynamic Island, notch, home indicator) */
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
 }
-
+.pt-nav-bar {
+  padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
+}
+.pt-nav-safe {
+  /* Fixed nav = pt-nav-bar (0.5rem + safe-area) + bar h-[52px] + breathing room.
+     Extra-generous to avoid overlap on iOS standalone webapp (Dynamic Island / notch). */
+  padding-top: calc(6.75rem + env(safe-area-inset-top, 0px));
+}
+/* Pulls the Discover hero up behind the sub-view tabs (nav offset + 2.75rem tab row) */
+.ac-under-subnav {
+  margin-top: calc(-9.5rem - env(safe-area-inset-top, 0px));
+}
+.top-filter-drawer {
+  top: calc(4.75rem + env(safe-area-inset-top, 0px));
+}
+@media (min-width: 640px) {
+  .pt-nav-bar {
+    padding-top: calc(0.875rem + env(safe-area-inset-top, 0px));
+  }
+  .pt-nav-safe {
+    padding-top: calc(7.25rem + env(safe-area-inset-top, 0px));
+  }
+  .ac-under-subnav {
+    margin-top: calc(-10rem - env(safe-area-inset-top, 0px));
+  }
+  .top-filter-drawer {
+    top: calc(5.75rem + env(safe-area-inset-top, 0px));
+  }
+}
 .pb-safe {
-  padding-bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
 }
-
 .mobile-page-pb {
-  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
 }
-
 .mobile-above-nav {
-  bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
 }
-
 .modal-max-h {
-  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 1.25rem);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 1rem);
 }
 
+/* Reduced motion: keep gentle opacity cues, collapse displacement/stagger/shimmer */
 @media (prefers-reduced-motion: reduce) {
   .ac-view-enter,
-  .ac-modal-enter,
-  .ac-sheet-enter,
-  .ac-backdrop-enter,
-  .ac-toast-enter,
-  .ac-bar-fill {
+  .ac-bar-fill,
+  .ac-pulse-confirm,
+  .ac-skeleton::after {
     animation: none !important;
   }
-  .ac-press:active {
+  .ac-press:active:not(:disabled),
+  .ac-poster-card:hover,
+  .ac-poster-card:hover .ac-poster-img {
     transform: none !important;
   }
 }

@@ -91,7 +91,7 @@ export async function refreshWeeklyDiscovery(userId, { force = false } = {}) {
 
   const allAnime = getAllAnimeForUser(userId);
   const dealbreakers = getUserDealbreakers(userId);
-  const model = buildTierAnchorModel(allAnime);
+  const model = buildTierAnchorModel(allAnime, userId);
 
   const anchors = allAnime
     .filter((a) => (a.tier === 'S' || a.tier === 'A+') && a.anilist_id)
@@ -141,10 +141,11 @@ export async function refreshWeeklyDiscovery(userId, { force = false } = {}) {
       };
 
       const scored = scoreCandidateWithTierAnchors(synthetic, model, dealbreakers, 'any');
-      if (scored.hiddenByDubRule) continue;
+      if (scored.hidden_by_dub_rule) continue;
 
+      const scoreNum = Number(scored.match_score || 0);
       const prev = candidateMap.get(media.id);
-      if (!prev || scored.matchScore > prev.matchScore) {
+      if (!prev || scoreNum > prev.match_score) {
         candidateMap.set(media.id, {
           anilist_id: media.id,
           title,
@@ -153,9 +154,9 @@ export async function refreshWeeklyDiscovery(userId, { force = false } = {}) {
           episodes: media.episodes || null,
           year: media.seasonYear || null,
           genres: media.genres || [],
-          match_score: scored.matchScore,
+          match_score: scoreNum,
           source_anchor_title: anchor.title,
-          reason: scored.reasons?.[0] || `Recommended from your ${anchor.tier}-tier pick ${anchor.title}`,
+          reason: scored.why_it_fits || `Recommended from your ${anchor.tier}-tier pick ${anchor.title}`,
           dub_confidence: dubConfidence,
         });
       }

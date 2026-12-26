@@ -25,16 +25,59 @@ function hashToken(rawToken) {
 
 export function parseCookies(cookieHeader) {
   const cookies = {};
-  if (!cookieHeader) return cookies;
+  if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
   for (const part of cookieHeader.split(';')) {
     const idx = part.indexOf('=');
     if (idx > 0) {
       const k = part.slice(0, idx).trim();
       const v = part.slice(idx + 1).trim();
-      cookies[k] = decodeURIComponent(v);
+      if (!k) continue;
+      try {
+        cookies[k] = decodeURIComponent(v);
+      } catch {
+        cookies[k] = v;
+      }
     }
   }
   return cookies;
+}
+
+export function revokeOtherUserSessions(req, userId) {
+  const cookies = parseCookies(req?.headers?.cookie);
+  const rawToken = cookies[SESSION_COOKIE];
+  if (rawToken) {
+    const currentHash = hashToken(rawToken);
+    db.prepare('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?').run(userId, currentHash);
+  } else {
+    db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+  }
+}
+
+export function createAuthRateLimiter({ windowMs = 15 * 60 * 1000, maxAttempts = 25 } = {}) {
+  const buckets = new Map();
+  return function authRateLimiter(req, res, next) {
+    if (process.env.DISABLE_AUTH_RATE_LIMIT === 'true') return next();
+    const key = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const prev = buckets.get(key) || [];
+    const recent = prev.filter((ts) => ts > cutoff);
+    if (recent.length >= maxAttempts) {
+      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        error: 'Too many authentication attempts. Please try again shortly.',
+      });
+    }
+    recent.push(now);
+    buckets.set(key, recent);
+    if (buckets.size > 500) {
+      for (const [k, list] of buckets.entries()) {
+        if (!list.some((ts) => ts > cutoff)) buckets.delete(k);
+      }
+    }
+    return next();
+  };
 }
 
 export function createSessionCookie(res, userId, req) {

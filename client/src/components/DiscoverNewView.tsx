@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, RefreshCw, Plus, X, Check, Headphones, Loader2 } from 'lucide-react';
 import { api } from '../api';
+import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
 import type { DiscoveryCandidate } from '../types';
 
 interface Props {
@@ -8,18 +9,20 @@ interface Props {
 }
 
 export function DiscoverNewView({ onAddedToWatchlist }: Props) {
-  const [items, setItems] = useState<DiscoveryCandidate[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<DiscoveryCandidate[]>(() => getCachedValue<DiscoveryCandidate[]>('discovery') ?? []);
+  const [loading, setLoading] = useState(() => !getCachedValue('discovery'));
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   async function load() {
-    setLoading(true);
     try {
       const res = await api.getDiscovery();
       setItems(res.items);
+      setCachedValue('discovery', res.items);
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : 'Failed to load weekly picks');
     } finally {
       setLoading(false);
     }
@@ -35,6 +38,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
     try {
       const res = await api.refreshDiscovery();
       setItems(res.items);
+      setCachedValue('discovery', res.items);
       setStatusMsg(
         res.items.length > 0
           ? `Refreshed ${res.items.length} weekly picks (${res.weekKey}) from your S & A+ tiers.`
@@ -53,6 +57,8 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
       await api.addDiscoveryCandidate(cand.id);
       setAddedIds((prev) => new Set(prev).add(cand.id));
       onAddedToWatchlist();
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : 'Could not add show to watchlist');
     } finally {
       setBusyId(null);
     }
@@ -62,7 +68,11 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
     setBusyId(cand.id);
     try {
       await api.dismissDiscoveryCandidate(cand.id);
-      setItems((prev) => prev.filter((x) => x.id !== cand.id));
+      const next = items.filter((x) => x.id !== cand.id);
+      setItems(next);
+      setCachedValue('discovery', next);
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : 'Could not dismiss recommendation');
     } finally {
       setBusyId(null);
     }
@@ -70,7 +80,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
 
   return (
     <div className="ac-view-enter space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0D111A] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] p-4">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-violet-400" />
@@ -84,7 +94,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
           type="button"
           disabled={refreshing}
           onClick={handleRefresh}
-          className="ac-press inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-violet-600/20 hover:bg-violet-500 disabled:opacity-50"
+          className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-600 px-4 text-xs font-bold text-white shadow-lg shadow-violet-600/20 hover:bg-violet-500 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           {refreshing ? 'Scanning AniList...' : 'Refresh Weekly Picks'}
@@ -104,7 +114,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-3xl border border-white/[0.08] bg-[#0D111A] p-8 text-center">
+        <div className="rounded-[26px] border border-white/[0.08] bg-[#0B0D1C] p-10 text-center">
           <Sparkles className="mx-auto h-8 w-8 text-violet-400/70" />
           <h3 className="mt-3 text-base font-bold text-white">No weekly picks generated yet</h3>
           <p className="mt-1 text-xs text-slate-400">
@@ -118,7 +128,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
             return (
               <div
                 key={cand.id}
-                className="flex gap-3.5 rounded-2xl border border-white/[0.08] bg-[#0D111A] p-3.5 transition hover:border-white/15"
+                className="flex gap-3.5 rounded-[20px] border border-white/[0.08] bg-[#0B0D1C] p-3.5 transition-colors hover:border-white/[0.16]"
               >
                 {cand.cover_image ? (
                   <img
@@ -149,6 +159,11 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                     <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
                       Because you loved <span className="font-semibold text-violet-300">{cand.source_anchor_title}</span>
                     </p>
+                    {cand.reason && (
+                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-400">
+                        {cand.reason}
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -162,7 +177,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                         disabled={busyId === cand.id}
                         onClick={() => handleDismiss(cand)}
                         aria-label="Not interested"
-                        className="ac-press rounded-lg bg-white/[0.05] p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                        className="ac-press inline-flex h-10 w-10 items-center justify-center rounded-lg bg-white/[0.05] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -170,7 +185,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                         type="button"
                         disabled={busyId === cand.id || added}
                         onClick={() => handleAdd(cand)}
-                        className={`ac-press inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                        className={`ac-press inline-flex min-h-[36px] items-center gap-1 rounded-lg px-3 text-[11px] font-bold transition ${
                           added
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : 'bg-white text-[#07090D] hover:bg-slate-200'

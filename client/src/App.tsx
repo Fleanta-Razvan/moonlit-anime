@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Sparkles, Bookmark, Trophy, Plus, User } from 'lucide-react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { api } from './api';
-import type { AuthStatus, DiscoverResponse, ScoredAnime } from './types';
+import type { AuthStatus, DiscoverResponse, ScoredAnime, TierKey, WatchStatus, WatchlistResponse } from './types';
+import { useSwrCache, invalidateCache } from './hooks/useSwrCache';
 import { AuthScreen } from './components/AuthScreen';
-import { DiscoverPage } from './pages/DiscoverPage';
+import { FloatingNav, type NavTab } from './components/FloatingNav';
+import { FilterDrawer } from './components/FilterDrawer';
+import { CommandMenu } from './components/CommandMenu';
+import { ToastHost, type ToastItem } from './components/ToastHost';
+import { DiscoverPage, type DiscoverSubView } from './pages/DiscoverPage';
 import { WatchlistPage } from './pages/WatchlistPage';
 import { TierListPage } from './pages/TierListPage';
 import { AddAnimePage } from './pages/AddAnimePage';
@@ -12,47 +16,124 @@ import { AnimeDetailModal } from './components/AnimeDetailModal';
 import { AccountModal } from './components/AccountModal';
 import { TasteExportModal } from './components/TasteExportModal';
 
-type Tab = 'discover' | 'watchlist' | 'tiers' | 'add';
-
-const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'discover', label: 'Discover', icon: Sparkles },
-  { id: 'watchlist', label: 'Watchlist', icon: Bookmark },
-  { id: 'tiers', label: 'Tier List', icon: Trophy },
-  { id: 'add', label: 'Add', icon: Plus },
-];
+function readInitialTab(): NavTab {
+  if (typeof window === 'undefined') return 'discover';
+  const hash = window.location.hash.replace('#', '');
+  if (hash === 'watchlist' || hash === 'tiers' || hash === 'add' || hash === 'discover') {
+    return hash;
+  }
+  return 'discover';
+}
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>('discover');
-  const [discover, setDiscover] = useState<DiscoverResponse | null>(null);
-  const [loadingDiscover, setLoadingDiscover] = useState(true);
+  const [activeTab, setActiveTabState] = useState<NavTab>(readInitialTab);
+  const [discoverSubView, setDiscoverSubView] = useState<DiscoverSubView>('for_you');
+  const [genreFocus, setGenreFocus] = useState('all');
+  const [moodFocus, setMoodFocus] = useState<string | undefined>(undefined);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [discoverRefreshKey, setDiscoverRefreshKey] = useState(0);
+  const [addInitialQuery, setAddInitialQuery] = useState('');
+  const [exportPngTrigger, setExportPngTrigger] = useState(0);
 
-  // Undo stack for Discover Skips
-  const [skipHistory, setSkipHistory] = useState<ScoredAnime[]>([]);
-
-  // Modals
+  // Overlays & Modals
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<ScoredAnime | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [tasteExportOpen, setTasteExportOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState<string>('2.3.1');
+
+  // Actionable Undo Toast Stack (up to 3 simultaneous)
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const discoverRefreshTimerRef = useRef<number | null>(null);
+
+  const setActiveTab = useCallback((tab: NavTab) => {
+    setActiveTabState(tab);
+    setFiltersOpen(false);
+    if (typeof window !== 'undefined' && window.location.hash !== `#${tab}`) {
+      window.history.replaceState(null, '', `#${tab}`);
+    }
+  }, []);
+
+  // Every tab (and Discover sub-view) opens at the top, without an animated scroll
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeTab, discoverSubView]);
+
+  // Sync browser back/forward hash navigation
+  useEffect(() => {
+    const onHash = () => setActiveTabState(readInitialTab());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (
+      message: string,
+      opts?: {
+        tone?: 'info' | 'success' | 'error';
+        undoLabel?: string;
+        onUndo?: () => Promise<void> | void;
+        durationMs?: number;
+      }
+    ) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const durationMs = opts?.durationMs ?? (opts?.onUndo ? 5000 : 3000);
+      const item: ToastItem = {
+        id,
+        message,
+        tone: opts?.tone ?? 'info',
+        undoLabel: opts?.undoLabel,
+        onUndo: opts?.onUndo,
+        durationMs,
+        createdAt: Date.now(),
+      };
+      setToasts((prev) => [...prev.slice(-2), item]);
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, durationMs);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
+  const handleTriggerUndo = useCallback(
+    async (toast: ToastItem) => {
+      dismissToast(toast.id);
+      if (!toast.onUndo) return;
+      try {
+        await toast.onUndo();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not undo action', { tone: 'error' });
+      }
+    },
+    [dismissToast, pushToast]
+  );
 
   useEffect(() => {
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then((h) => {
-        if (h?.version) setAppVersion(h.version);
-      })
-      .catch(() => {});
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+      if (discoverRefreshTimerRef.current !== null) {
+        window.clearTimeout(discoverRefreshTimerRef.current);
+      }
+    };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2600);
-  }, []);
-
+  // Auth status
   const checkAuth = useCallback(async () => {
     try {
       const s = await api.getAuthStatus();
@@ -66,113 +147,372 @@ export default function App() {
     checkAuth();
   }, [checkAuth]);
 
-  const loadDiscover = useCallback(async (mood?: string) => {
-    setLoadingDiscover(true);
-    try {
-      const res = await api.getDiscover(mood);
-      setDiscover(res);
-    } finally {
-      setLoadingDiscover(false);
-    }
-  }, []);
+  // SWR-cached Discover feed (keeps stale content visible while revalidating!)
+  const discoverKey = auth?.authenticated
+    ? `discover:${moodFocus || 'default'}:${genreFocus}`
+    : null;
+  const {
+    data: discover,
+    isLoading: loadingDiscover,
+    isValidating: validatingDiscover,
+    mutate: mutateDiscover,
+  } = useSwrCache<DiscoverResponse>(
+    discoverKey,
+    () => api.getDiscover(moodFocus, genreFocus),
+    { enabled: Boolean(auth?.authenticated), refreshToken: discoverRefreshKey }
+  );
 
-  useEffect(() => {
-    if (auth?.authenticated) {
-      loadDiscover();
-    }
-  }, [auth?.authenticated, refreshKey, loadDiscover]);
+  // SWR-cached background Watchlist for instant Spotlight Command search
+  const { data: cachedWatchlist } = useSwrCache<WatchlistResponse>(
+    auth?.authenticated ? 'watchlist:all:all:all' : null,
+    () => api.getWatchlist({ filter: 'all', predicted_tier: 'all', genre_key: 'all' }),
+    { enabled: Boolean(auth?.authenticated), staleMs: 30_000, refreshToken: refreshKey }
+  );
 
   const triggerRefresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
+    setDiscoverRefreshKey((k) => k + 1);
   }, []);
 
+  const scheduleDiscoverRefresh = useCallback(() => {
+    if (discoverRefreshTimerRef.current !== null) {
+      window.clearTimeout(discoverRefreshTimerRef.current);
+    }
+    discoverRefreshTimerRef.current = window.setTimeout(() => {
+      discoverRefreshTimerRef.current = null;
+      setDiscoverRefreshKey((k) => k + 1);
+    }, 650);
+  }, []);
+
+  const handleTierChanged = useCallback(
+    (msg?: string, undoFn?: () => Promise<void>) => {
+      if (msg) {
+        pushToast(msg, {
+          tone: 'success',
+          onUndo: undoFn
+            ? async () => {
+                await undoFn();
+                scheduleDiscoverRefresh();
+                pushToast('Undid tier move', { tone: 'info' });
+              }
+            : undefined,
+        });
+      }
+      scheduleDiscoverRefresh();
+    },
+    [pushToast, scheduleDiscoverRefresh]
+  );
+
   const handleLogout = async () => {
-    await api.logout();
+    try {
+      await api.logout();
+    } catch {
+      // Clear local state even if already expired
+    }
+    invalidateCache();
     setAccountOpen(false);
-    setDiscover(null);
-    setSkipHistory([]);
+    setFiltersOpen(false);
+    setCommandOpen(false);
     await checkAuth();
   };
 
+  // === Optimistic Actions + 5-Second Actionable Undo Toasts ===
+
   const handleWatchNow = useCallback(
     async (anime: ScoredAnime) => {
-      if (anime.watch_status === 'wishlist') {
-        await api.updateAnime(anime.id, { watch_status: 'watching', episodes_watched: 1 });
-        showToast(`Started watching "${anime.title}"!`);
-        triggerRefresh();
-      } else {
+      if (anime.watch_status !== 'wishlist') {
         setDetailId(anime.id);
+        return;
+      }
+      const prevStatus = anime.watch_status;
+      const prevWatched = anime.episodes_watched;
+      try {
+        await api.updateAnime(anime.id, { watch_status: 'watching', episodes_watched: 1 });
+        triggerRefresh();
+        pushToast(`Started watching "${anime.title}"`, {
+          tone: 'success',
+          onUndo: async () => {
+            await api.updateAnime(anime.id, { watch_status: prevStatus, episodes_watched: prevWatched });
+            triggerRefresh();
+            pushToast(`Moved "${anime.title}" back to Wishlist`);
+          },
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not update watch status', { tone: 'error' });
       }
     },
-    [showToast, triggerRefresh]
+    [pushToast, triggerRefresh]
+  );
+
+  const handleQuickIncrementEp = useCallback(
+    async (anime: ScoredAnime) => {
+      const prevWatched = anime.episodes_watched || 0;
+      const prevStatus = anime.watch_status;
+      const nextEp = prevWatched + 1;
+      const completed = Boolean(anime.episodes_total && nextEp >= anime.episodes_total);
+      const clampedEp = anime.episodes_total ? Math.min(anime.episodes_total, nextEp) : nextEp;
+
+      // Optimistic SWR update on Discover continueWatching
+      const prevDiscover = discover;
+      mutateDiscover((curr) =>
+        curr
+          ? {
+              ...curr,
+              continueWatching: (curr.continueWatching || [])
+                .map((c) =>
+                  c.id === anime.id
+                    ? {
+                        ...c,
+                        episodes_watched: clampedEp,
+                        watch_status: (completed ? 'completed' : 'watching') as WatchStatus,
+                      }
+                    : c
+                )
+                .filter((c) => c.watch_status === 'watching'),
+            }
+          : curr
+      );
+
+      try {
+        await api.updateAnime(anime.id, {
+          episodes_watched: clampedEp,
+          watch_status: completed ? 'completed' : 'watching',
+        });
+        triggerRefresh();
+        pushToast(
+          completed
+            ? `Finished "${anime.title}"! Ready for your Tier List.`
+            : `"${anime.title}" — logged Ep ${clampedEp}`,
+          {
+            tone: 'success',
+            onUndo: async () => {
+              await api.updateAnime(anime.id, {
+                episodes_watched: prevWatched,
+                watch_status: prevStatus,
+              });
+              triggerRefresh();
+              pushToast(`Reverted "${anime.title}" to Ep ${prevWatched}`);
+            },
+          }
+        );
+      } catch (err) {
+        if (prevDiscover) mutateDiscover(prevDiscover);
+        pushToast(err instanceof Error ? err.message : 'Could not log episode', { tone: 'error' });
+      }
+    },
+    [discover, mutateDiscover, pushToast, triggerRefresh]
+  );
+
+  const handleQuickMoveTier = useCallback(
+    async (anime: ScoredAnime, tier: TierKey) => {
+      const prevTier = anime.tier;
+      try {
+        await api.moveTier(anime.id, tier);
+        triggerRefresh();
+        pushToast(`Moved "${anime.title}" to ${tier} Tier`, {
+          tone: 'success',
+          onUndo: async () => {
+            await api.moveTier(anime.id, prevTier);
+            triggerRefresh();
+            pushToast(
+              prevTier ? `Restored "${anime.title}" to ${prevTier} Tier` : `Unranked "${anime.title}"`
+            );
+          },
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not update tier', { tone: 'error' });
+      }
+    },
+    [pushToast, triggerRefresh]
   );
 
   const handleSkip = useCallback(
     async (anime: ScoredAnime) => {
-      setSkipHistory((prev) => [...prev.slice(-12), anime]);
-      const res = await api.skipPick(anime.id);
-      setDiscover((prev) =>
-        prev ? { ...prev, tonightsPick: res.tonightsPick, alternatives: res.alternatives } : prev
-      );
-      showToast(`Skipped "${anime.title}" — press U to undo`);
+      const prevDiscover = discover;
+      // Optimistically promote top alternative into Tonight's Pick immediately
+      if (discover && discover.tonightsPick?.id === anime.id && discover.alternatives.length > 0) {
+        const [nextPick, ...rest] = discover.alternatives;
+        mutateDiscover({ ...discover, tonightsPick: nextPick, alternatives: rest });
+      }
+      try {
+        const res = await api.skipPick(anime.id, genreFocus);
+        mutateDiscover((prev) =>
+          prev ? { ...prev, tonightsPick: res.tonightsPick, alternatives: res.alternatives } : prev
+        );
+        pushToast(`Skipped "${anime.title}"`, {
+          onUndo: async () => {
+            const restored = await api.unskipPick(anime.id, genreFocus);
+            mutateDiscover((prev) =>
+              prev ? { ...prev, tonightsPick: restored.tonightsPick, alternatives: restored.alternatives } : prev
+            );
+            pushToast(`Restored "${anime.title}" to Tonight's Pick`, { tone: 'success' });
+          },
+        });
+      } catch (err) {
+        if (prevDiscover) mutateDiscover(prevDiscover);
+        pushToast(err instanceof Error ? err.message : 'Could not skip pick', { tone: 'error' });
+      }
     },
-    [showToast]
+    [discover, genreFocus, mutateDiscover, pushToast]
   );
 
-  const handleUndoSkip = useCallback(async () => {
-    if (!skipHistory.length) return;
-    const prevAnime = skipHistory[skipHistory.length - 1];
-    setSkipHistory((s) => s.slice(0, -1));
-    const res = await api.unskipPick(prevAnime.id);
-    setDiscover((prev) =>
-      prev ? { ...prev, tonightsPick: res.tonightsPick, alternatives: res.alternatives } : prev
-    );
-    showToast(`Restored "${prevAnime.title}" to Tonight’s Pick`);
-  }, [skipHistory, showToast]);
+  const handleDroppedWithUndo = useCallback(
+    (snapshot: ScoredAnime) => {
+      triggerRefresh();
+      pushToast(`Dropped "${snapshot.title}" — queue re-ranked`, {
+        onUndo: async () => {
+          await api.updateAnime(snapshot.id, {
+            watch_status: snapshot.watch_status,
+            tier: snapshot.tier,
+            episodes_watched: snapshot.episodes_watched,
+            personal_notes: snapshot.personal_notes,
+            drop_reasons: snapshot.drop_reasons || [],
+            dropped_at_episode: snapshot.dropped_at_episode ?? null,
+          });
+          triggerRefresh();
+          pushToast(`Restored "${snapshot.title}"`, { tone: 'success' });
+        },
+      });
+    },
+    [pushToast, triggerRefresh]
+  );
+
+  const handleDeleteWithUndo = useCallback(
+    async (snapshot: ScoredAnime) => {
+      try {
+        await api.deleteAnime(snapshot.id);
+        triggerRefresh();
+        pushToast(`Removed "${snapshot.title}" from library`, {
+          onUndo: async () => {
+            await api.addAnime({
+              title: snapshot.title,
+              alt_titles: snapshot.alt_titles,
+              format: snapshot.format,
+              watch_status: snapshot.watch_status,
+              tier: snapshot.tier,
+              airing_status: snapshot.airing_status,
+              release_year: snapshot.release_year,
+              episodes_watched: snapshot.episodes_watched,
+              episodes_total: snapshot.episodes_total,
+              seasons_count: snapshot.seasons_count,
+              current_season: snapshot.current_season,
+              runtime_min: snapshot.runtime_min,
+              genres: snapshot.genres,
+              tags: snapshot.tags,
+              synopsis: snapshot.synopsis,
+              poster_url: snapshot.poster_url,
+              banner_url: snapshot.banner_url,
+              personal_rating: snapshot.personal_rating,
+              personal_notes: snapshot.personal_notes,
+              dub_status: snapshot.dub_status,
+              dub_source: snapshot.dub_source,
+              original_language: snapshot.original_language,
+              mal_id: snapshot.mal_id,
+              anilist_id: snapshot.anilist_id,
+              mal_score: snapshot.mal_score,
+              anilist_score: snapshot.anilist_score,
+              imdb_score: snapshot.imdb_score,
+              external_links: snapshot.external_links,
+            });
+            triggerRefresh();
+            pushToast(`Restored "${snapshot.title}" to library`, { tone: 'success' });
+          },
+        });
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not remove anime', { tone: 'error' });
+      }
+    },
+    [pushToast, triggerRefresh]
+  );
 
   const handleResetSkips = useCallback(async () => {
-    setSkipHistory([]);
-    const res = await api.resetSkips();
-    setDiscover((prev) =>
-      prev ? { ...prev, tonightsPick: res.tonightsPick, alternatives: res.alternatives } : prev
-    );
-    showToast('Reset skipped picks');
-  }, [showToast]);
+    try {
+      const res = await api.resetSkips(genreFocus);
+      mutateDiscover((prev) =>
+        prev ? { ...prev, tonightsPick: res.tonightsPick, alternatives: res.alternatives } : prev
+      );
+      pushToast('Reset skipped picks', { tone: 'success' });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not reset skips', { tone: 'error' });
+    }
+  }, [genreFocus, mutateDiscover, pushToast]);
 
-  // Global Keyboard Shortcuts (Desktop Ease of Use!)
+  const handleToggleHideNoDub = useCallback(async () => {
+    if (!discover) return;
+    const prevVal = discover.dealbreakers.hide_no_dub;
+    mutateDiscover({
+      ...discover,
+      dealbreakers: { ...discover.dealbreakers, hide_no_dub: !prevVal },
+    });
+    try {
+      await api.updateDealbreakers({ hide_no_dub: !prevVal });
+      triggerRefresh();
+      pushToast(!prevVal ? 'English Dub Only enabled' : 'Showing all audio tracks');
+    } catch (err) {
+      mutateDiscover(discover);
+      pushToast(err instanceof Error ? err.message : 'Could not update dub filter', { tone: 'error' });
+    }
+  }, [discover, mutateDiscover, pushToast, triggerRefresh]);
+
+  const handleSyncPlex = useCallback(async () => {
+    pushToast('Syncing Plex library…');
+    try {
+      const r = await api.syncPlex();
+      triggerRefresh();
+      pushToast(r.summary || 'Plex synced', { tone: 'success' });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Plex sync failed — configure Plex in Settings', {
+        tone: 'error',
+      });
+    }
+  }, [pushToast, triggerRefresh]);
+
+  // Global Keyboard Shortcuts: Cmd+K / Ctrl+K / `/` Spotlight, 1-4 Tabs, F Filters, W/N/D Discover actions
   useEffect(() => {
     if (!auth?.authenticated) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      // Cmd+K / Ctrl+K opens Spotlight Command Menu from anywhere
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+        setFiltersOpen(false);
         return;
       }
 
-      if (e.key === 'Escape') {
-        if (dropTarget) setDropTarget(null);
-        else if (detailId) setDetailId(null);
-        else if (tasteExportOpen) setTasteExportOpen(false);
-        else if (accountOpen) setAccountOpen(false);
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
+      ) {
         return;
       }
 
-      // Skip other shortcuts while a modal is open
-      if (dropTarget || detailId || accountOpen || tasteExportOpen) return;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setCommandOpen(true);
+        setFiltersOpen(false);
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      // Skip single-key shortcuts when any modal/command menu is open
+      if (commandOpen || dropTarget || detailId || accountOpen || tasteExportOpen) return;
 
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
       else if (e.key === '3') setActiveTab('tiers');
       else if (e.key === '4') setActiveTab('add');
-      else if (activeTab === 'discover' && discover?.tonightsPick) {
+      else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setFiltersOpen((v) => !v);
+      } else if (activeTab === 'discover' && discoverSubView === 'for_you' && discover?.tonightsPick) {
         const k = e.key.toLowerCase();
         if (k === 'n') handleSkip(discover.tonightsPick);
         else if (k === 'w') handleWatchNow(discover.tonightsPick);
         else if (k === 'd') setDropTarget(discover.tonightsPick);
-        else if (k === 'u' || ((e.ctrlKey || e.metaKey) && k === 'z')) {
-          if (skipHistory.length > 0) {
-            e.preventDefault();
-            handleUndoSkip();
-          }
-        }
       }
     };
 
@@ -181,22 +521,23 @@ export default function App() {
   }, [
     auth?.authenticated,
     activeTab,
+    discoverSubView,
     discover?.tonightsPick,
+    commandOpen,
     dropTarget,
     detailId,
     accountOpen,
     tasteExportOpen,
-    skipHistory.length,
+    setActiveTab,
     handleSkip,
     handleWatchNow,
-    handleUndoSkip,
   ]);
 
   if (!auth) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#07090D] text-sm text-slate-400">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#060711] text-sm text-slate-400">
         <img src="/logo-symbol-white.svg" alt="Moonlit Anime" className="h-10 w-10 animate-pulse opacity-85" />
-        <span>Loading Moonlit Anime...</span>
+        <span>Loading Moonlit Anime…</span>
       </div>
     );
   }
@@ -207,98 +548,95 @@ export default function App() {
         status={auth}
         onAuthenticated={async (user) => {
           setAuth({ ...auth, authenticated: true, needsSetup: false, user });
-          showToast(`Welcome, ${user.display_name}!`);
+          pushToast(`Welcome, ${user.display_name}!`, { tone: 'success' });
         }}
       />
     );
   }
 
+  const activeFilterCount =
+    (genreFocus !== 'all' ? 1 : 0) +
+    (discover?.mood && discover.mood !== 'any' ? 1 : 0) +
+    (discover?.dealbreakers.hide_no_dub ? 1 : 0);
+
+  const latestUndoToast = [...toasts].reverse().find((t) => Boolean(t.onUndo));
+
   return (
-    <div className="mobile-page-pb min-h-[100dvh] bg-[#07090D] text-slate-100 sm:pb-0">
-      {/* Sleek Glassmorphic Top Header (Safe-Area Aware for iOS Dynamic Island / Notch) */}
-      <header className="pt-safe sticky top-0 z-30 border-b border-white/[0.07] bg-[#07090D]/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:h-16 sm:px-6">
-          {/* Brand */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('discover')}
-            className="ac-press flex items-center gap-2 text-left"
-          >
-            <img
-              src="/logo-horizontal-white.svg"
-              alt="Moonlit Anime"
-              className="h-7 w-auto select-none sm:h-8"
-            />
-            <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-400 ring-1 ring-inset ring-white/10">
-              v{appVersion}
-            </span>
-          </button>
+    <div className="mobile-page-pb min-h-[100dvh] bg-[#060711] text-[#F5F7FF] sm:pb-0">
+      {/* Floating Glass Top Bar + Mobile Floating Bottom Pill Dock */}
+      <FloatingNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        user={auth.user}
+        filtersOpen={filtersOpen}
+        activeFilterCount={activeFilterCount}
+        onToggleFilters={() => setFiltersOpen((v) => !v)}
+        onOpenCommand={() => {
+          setFiltersOpen(false);
+          setCommandOpen(true);
+        }}
+        onOpenAccount={() => {
+          setFiltersOpen(false);
+          setAccountOpen(true);
+        }}
+      />
 
-          {/* Desktop 4 Razor-Focused Center Tabs */}
-          <nav className="hidden items-center gap-1 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:flex">
-            {TABS.map((t) => {
-              const Icon = t.icon;
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`ac-press inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                    active ? 'bg-white text-[#07090D] shadow' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+      {/* Slide-Down Glass Filter Drawer */}
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        genreProfiles={discover?.genreProfiles || []}
+        activeGenre={genreFocus}
+        onChangeGenre={(g) => setGenreFocus(g)}
+        moodOptions={discover?.moodOptions || []}
+        activeMood={discover?.mood || moodFocus || 'any'}
+        onChangeMood={(m) => setMoodFocus(m)}
+        dealbreakers={discover?.dealbreakers || null}
+        hiddenNoDubCount={discover?.counts.hiddenNoDub ?? 0}
+        onToggleHideNoDub={handleToggleHideNoDub}
+        onResetFilters={() => {
+          setGenreFocus('all');
+          setMoodFocus('any');
+        }}
+      />
 
-          {/* User Profile Button */}
-          <button
-            type="button"
-            onClick={() => setAccountOpen(true)}
-            className="ac-press inline-flex min-h-[36px] items-center gap-2 rounded-full bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.12]"
-          >
-            <User className="h-3.5 w-3.5 text-indigo-300" />
-            <span>{auth.user.display_name}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-9">
+      {/* Main Content Surface (edge-to-edge on Discover hero, padded max-w-6xl inside pages) */}
+      <main>
         {activeTab === 'discover' && (
           <DiscoverPage
             data={discover}
             loading={loadingDiscover}
-            canUndoSkip={skipHistory.length > 0}
-            onChangeMood={(mood) => loadDiscover(mood)}
+            isValidating={validatingDiscover}
+            subView={discoverSubView}
+            onChangeSubView={setDiscoverSubView}
             onWatchNow={handleWatchNow}
             onSkip={handleSkip}
-            onUndoSkip={handleUndoSkip}
             onResetSkips={handleResetSkips}
             onOpenDrop={(a) => setDropTarget(a)}
             onOpenDetail={(a) => setDetailId(a.id)}
-            onRefreshAll={triggerRefresh}
-            onNavigate={(tab) => {
-              setActiveTab(tab);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+            onOpenAnimeById={(id) => setDetailId(id)}
+            onQuickIncrementEp={handleQuickIncrementEp}
+            onQuickMoveTier={handleQuickMoveTier}
+            onOpenFilters={() => setFiltersOpen(true)}
+            onResetFilters={() => {
+              setGenreFocus('all');
+              setMoodFocus('any');
             }}
+            onRefreshAll={triggerRefresh}
+            onNavigate={setActiveTab}
           />
         )}
 
         {activeTab === 'watchlist' && (
           <WatchlistPage
             refreshKey={refreshKey}
+            activeGenre={genreFocus}
+            onOpenFilters={() => setFiltersOpen(true)}
             onOpenDetail={(a) => setDetailId(a.id)}
             onOpenDrop={(a) => setDropTarget(a)}
             onWatchNow={handleWatchNow}
-            onDealbreakersChanged={triggerRefresh}
+            onQuickIncrementEp={handleQuickIncrementEp}
+            onQuickMoveTier={handleQuickMoveTier}
           />
         )}
 
@@ -306,67 +644,67 @@ export default function App() {
           <TierListPage
             user={auth.user}
             refreshKey={refreshKey}
+            exportPngTrigger={exportPngTrigger}
             onOpenDetail={(a) => setDetailId(a.id)}
             onOpenTasteExport={() => setTasteExportOpen(true)}
-            onTierChanged={(msg) => {
-              if (msg) showToast(msg);
-              triggerRefresh();
-            }}
+            onTierChanged={handleTierChanged}
           />
         )}
 
         {activeTab === 'add' && (
           <AddAnimePage
+            initialQuery={addInitialQuery}
             onAdded={(a) => {
-              showToast(`Added "${a.title}"!`);
+              pushToast(`Added "${a.title}" to library`, { tone: 'success' });
               triggerRefresh();
             }}
           />
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar (44px+ Touch Targets, Safe Area Aware) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="pb-safe fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t border-white/10 bg-[#0A0E16]/95 px-2 pt-1.5 backdrop-blur-xl sm:hidden"
-      >
-        {TABS.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(t.id);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`ac-press flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-bold transition ${
-                active ? 'text-white' : 'text-slate-500'
-              }`}
-            >
-              <div
-                className={`flex h-7 w-11 items-center justify-center rounded-full transition ${
-                  active ? 'bg-indigo-500/25 text-indigo-300' : ''
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-              </div>
-              <span>{t.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Spotlight Command Menu (Cmd+K / Ctrl+K / `/`) */}
+      <CommandMenu
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        discover={discover}
+        libraryItems={cachedWatchlist?.items || []}
+        canUndo={Boolean(latestUndoToast)}
+        onUndo={() => {
+          if (latestUndoToast) handleTriggerUndo(latestUndoToast);
+        }}
+        onOpenAnime={(id) => setDetailId(id)}
+        onNavigate={setActiveTab}
+        onDiscoverSubView={(sv) => setDiscoverSubView(sv)}
+        onWatchPick={() => {
+          if (discover?.tonightsPick) handleWatchNow(discover.tonightsPick);
+        }}
+        onSkipPick={() => {
+          if (discover?.tonightsPick) handleSkip(discover.tonightsPick);
+        }}
+        onToggleDubOnly={handleToggleHideNoDub}
+        onChangeGenre={(g) => setGenreFocus(g)}
+        onChangeMood={(m) => setMoodFocus(m)}
+        onToggleFilters={() => setFiltersOpen((v) => !v)}
+        onOpenAccount={() => setAccountOpen(true)}
+        onOpenTasteExport={() => setTasteExportOpen(true)}
+        onExportPng={() => {
+          setActiveTab('tiers');
+          setExportPngTrigger((n) => n + 1);
+        }}
+        onSyncPlex={handleSyncPlex}
+        onSearchAniList={(q) => {
+          setAddInitialQuery(q);
+          setActiveTab('add');
+        }}
+      />
 
-      {/* Modals */}
+      {/* Swipe-to-Dismiss Sheets & Modals (all portaled to document.body at z-[80]) */}
       <DropModal
         anime={dropTarget}
         chips={discover?.dropReasonChips || []}
+        activeGenre={genreFocus}
         onClose={() => setDropTarget(null)}
-        onDropped={(title) => {
-          showToast(`Dropped "${title}" — engine updated & picks re-ranked!`);
-          triggerRefresh();
-        }}
+        onDropped={handleDroppedWithUndo}
       />
 
       <AnimeDetailModal
@@ -374,6 +712,22 @@ export default function App() {
         onClose={() => setDetailId(null)}
         onUpdated={triggerRefresh}
         onOpenDrop={(a) => setDropTarget(a)}
+        onDeleteWithUndo={handleDeleteWithUndo}
+        onTierMoved={(anime, prevTier, nextTier) => {
+          pushToast(
+            nextTier ? `Moved "${anime.title}" to ${nextTier} Tier` : `Unranked "${anime.title}"`,
+            {
+              tone: 'success',
+              onUndo: async () => {
+                await api.setAnimeTier(anime.id, { tier: prevTier });
+                triggerRefresh();
+                pushToast(
+                  prevTier ? `Restored "${anime.title}" to ${prevTier} Tier` : `Unranked "${anime.title}"`
+                );
+              },
+            }
+          );
+        }}
       />
 
       <AccountModal
@@ -385,17 +739,14 @@ export default function App() {
         onOpenTasteExport={() => setTasteExportOpen(true)}
       />
 
-      <TasteExportModal
-        open={tasteExportOpen}
-        onClose={() => setTasteExportOpen(false)}
-      />
+      <TasteExportModal open={tasteExportOpen} onClose={() => setTasteExportOpen(false)} />
 
-      {/* Toast */}
-      {toast && (
-        <div className="ac-toast-enter mobile-above-nav fixed left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-[#141926]/95 px-5 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-xl sm:bottom-6 sm:left-auto sm:right-6 sm:translate-x-0">
-          {toast}
-        </div>
-      )}
+      {/* Actionable Undo Toast Stack */}
+      <ToastHost
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onTriggerUndo={handleTriggerUndo}
+      />
     </div>
   );
 }

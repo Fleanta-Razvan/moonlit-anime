@@ -1,4 +1,4 @@
-import { DROP_REASON_CHIPS } from './tasteRubric.js';
+import { DROP_REASON_CHIPS, GENRE_PROFILES } from './tasteRubric.js';
 
 const CHIP_MAP = new Map(DROP_REASON_CHIPS.map((c) => [c.id, c.label]));
 
@@ -10,7 +10,7 @@ function escapeCsv(val) {
 
 export function buildTasteMarkdown(user, data) {
   const dateStr = new Date().toISOString().slice(0, 10);
-  const { idealDims, counts, dropReasonCounts } = data.tierSummary;
+  const { idealDimsByGenre, counts, dropReasonCounts } = data.tierSummary;
 
   const lines = [
     `# Anime Taste Profile — ${user.display_name}`,
@@ -20,16 +20,7 @@ export function buildTasteMarkdown(user, data) {
     ``,
     `---`,
     ``,
-    `## 1. Target S-Tier Taste DNA`,
-    ``,
-    `| Dimension | Target (0–10) |`,
-    `| :--- | :---: |`,
-    `| Romance Pacing | ${idealDims.romance_pacing}/10 |`,
-    `| Post-Confession Content | ${idealDims.post_confession}/10 |`,
-    `| Chemistry & Intimacy | ${idealDims.chemistry}/10 |`,
-    `| Atmosphere / Vibe | ${idealDims.atmosphere}/10 |`,
-    `| Emotional Payoff | ${idealDims.emotional_payoff}/10 |`,
-    `| Max Cringe Tolerance | ${idealDims.cringe_risk}/10 *(lower is better)* |`,
+    `## 1. Target S-Tier Taste DNA (per genre)`,
     ``,
     `### Active Dealbreaker Rules`,
     `- Hard-hide anime with no English dub: **${data.dealbreakers.hide_no_dub ? 'ON' : 'OFF'}**`,
@@ -37,8 +28,31 @@ export function buildTasteMarkdown(user, data) {
     `- Penalize high cringe / expressionless comedy: **${data.dealbreakers.penalize_cringe ? 'ON' : 'OFF'}**`,
     `- Penalize missing romantic milestones: **${data.dealbreakers.penalize_no_milestones ? 'ON' : 'OFF'}**`,
     `- Penalize repetitive episodic loops: **${data.dealbreakers.penalize_episodic_loop ? 'ON' : 'OFF'}**`,
+    `- Penalize excessive fanservice / ecchi: **${data.dealbreakers.penalize_fanservice ? 'ON' : 'OFF'}**`,
+    `- Penalize harem / love-triangle fatigue: **${data.dealbreakers.penalize_harem ? 'ON' : 'OFF'}**`,
+    `- Penalize incomplete / no ending: **${data.dealbreakers.penalize_incomplete ? 'ON' : 'OFF'}**`,
+    `- Penalize excessive gore: **${data.dealbreakers.penalize_gore ? 'ON' : 'OFF'}**`,
+    `- Penalize distracting CGI: **${data.dealbreakers.penalize_cgi ? 'ON' : 'OFF'}**`,
+    `- Penalize filler / dragged arcs: **${data.dealbreakers.penalize_filler ? 'ON' : 'OFF'}**`,
     ``,
   ];
+
+  // One ideal-dimension table per genre the user actually has anchors for.
+  let genreTableCount = 0;
+  for (const [key, dims] of Object.entries(idealDimsByGenre || {})) {
+    const profile = GENRE_PROFILES[key];
+    if (!profile) continue;
+    genreTableCount += 1;
+    lines.push(`### ${profile.label}`, ``, `| Dimension | Target (0–10) |`, `| :--- | :---: |`);
+    for (const def of profile.dimDefs) {
+      const val = Number(dims?.[def.key] ?? (def.inverted ? 2 : 8.2)).toFixed(1);
+      lines.push(`| ${def.label}${def.inverted ? ' *(lower is better)*' : ''} | ${val}/10 |`);
+    }
+    lines.push(``);
+  }
+  if (genreTableCount === 0) {
+    lines.push(`_No genre anchors yet — rate a few S/A+ shows to calibrate your taste DNA._`, ``);
+  }
 
   const activeDrops = Object.entries(dropReasonCounts || {}).filter(([, c]) => c > 0);
   if (activeDrops.length > 0) {
@@ -82,15 +96,69 @@ export function buildTasteMarkdown(user, data) {
   lines.push(`| # | Title | Predicted | Match | Dub | Pacing Check |`);
   lines.push(`| :---: | :--- | :---: | :---: | :---: | :--- |`);
   data.rankedQueue.slice(0, 15).forEach((a, idx) => {
+    const effDub = a.effective_dub_status || a.dub_status;
     lines.push(
-      `| ${idx + 1} | ${a.title} | ${a.predicted_tier} | ${a.match_score}% | ${a.dub_status === 'available' ? 'EN Dub' : a.dub_status} | ${a.pacing_note} |`
+      `| ${idx + 1} | ${a.title} | ${a.predicted_tier} | ${a.match_score}% | ${effDub === 'available' ? 'EN Dub' : effDub} | ${a.pacing_note} |`
     );
   });
+
+  lines.push(`---`, ``, `## 4. Episode & Note Signals`, ``);
+  const signalContext = data.signalContext || { byAnime: new Map(), calibration: {}, episodesByAnime: new Map() };
+  const titleById = new Map((data.scoredAll || []).map((a) => [a.id, a.title]));
+  const allSignals = [];
+  const allEpisodes = [];
+  for (const [animeId, rows] of signalContext.byAnime?.entries() || []) {
+    for (const s of rows) {
+      allSignals.push({ ...s, title: titleById.get(animeId) || `Anime #${animeId}` });
+    }
+  }
+  for (const [animeId, rows] of signalContext.episodesByAnime?.entries() || []) {
+    for (const ep of rows) {
+      allEpisodes.push({ ...ep, title: titleById.get(animeId) || `Anime #${animeId}` });
+    }
+  }
+
+  if (allEpisodes.length === 0 && allSignals.length === 0) {
+    lines.push(`_No episode scores or note signals yet. Rate episodes 1–10 in the detail modal or add liked/disliked summaries to calibrate live predictions._`, ``);
+  } else {
+    if (allEpisodes.length > 0) {
+      lines.push(`### Per-Episode 1–10 Ratings (${allEpisodes.length})`, ``);
+      lines.push(`| Show | Ep | Score |`, `| :--- | :---: | :---: |`);
+      for (const ep of allEpisodes) {
+        lines.push(`| ${ep.title} | S${ep.season_number}E${ep.episode_number} | ${Number(ep.rating).toFixed(0)}/10 |`);
+      }
+      lines.push(``);
+    }
+    if (allSignals.length > 0) {
+      lines.push(`### Extracted Note Signals (${allSignals.length})`, ``);
+      lines.push(`| Show | Signal | Direction | Source | Field | Status |`, `| :--- | :--- | :---: | :--- | :--- | :--- |`);
+      for (const s of allSignals) {
+        lines.push(
+          `| ${s.title} | ${s.label} | ${s.direction === 1 ? '+' : '−'} | ${s.source} | ${s.source_field} | ${s.dismissed ? 'dismissed' : 'active'} |`
+        );
+      }
+      lines.push(``);
+    }
+    const calib = Object.entries(signalContext.calibration || {});
+    if (calib.length > 0) {
+      lines.push(`### Learned Phrase Weights (Local Calibration)`, ``);
+      for (const [key, c] of calib) {
+        lines.push(`- **${key}**: weight ×${Number(c.weight).toFixed(2)} (seen ${c.seen_count}×, dismissed ${c.dismissed_count}×)`);
+      }
+      lines.push(``);
+    }
+    const textDbs = Object.entries(data.tierSummary?.signalSummary?.textDealbreakers || {});
+    if (textDbs.length > 0) {
+      lines.push(`### Text-Derived Dealbreaker Boosts`, ``);
+      for (const [key, count] of textDbs) lines.push(`- **${key.replace(/_/g, ' ')}** ×${count}`);
+      lines.push(``);
+    }
+  }
 
   lines.push(
     ``,
     `---`,
-    `*Prompt hint: Paste this profile into any LLM and ask for 5 English-dubbed anime with early confessions, strong post-confession couple life, memorable atmosphere, and low cringe risk.*`
+    `*Prompt hint: Paste this profile into any LLM and ask for 5 anime recommendations aligned with your per-genre S/A+ Taste DNA, active dealbreakers, and liked/disliked summaries.*`
   );
 
   return lines.join('\n');
@@ -104,10 +172,12 @@ export function buildMlDatasetRecords(allScored) {
     return {
       id: a.id,
       title: a.title,
+      genre_key: a.genre_key || 'default',
+      genre_profile_label: a.genre_profile_label || 'General',
       release_year: a.release_year,
       format: a.format,
       episodes_total: a.episodes_total,
-      dub_status: a.dub_status,
+      dub_status: a.effective_dub_status || a.dub_status,
       genres: a.genres,
       tags: (a.tags || []).map((t) => (typeof t === 'string' ? t : t.name)),
       community_rating: a.community_rating,
@@ -123,6 +193,8 @@ export function buildMlDatasetRecords(allScored) {
       disliked_summary: a.disliked_summary || '',
       personal_notes: a.personal_notes || '',
       synopsis: a.synopsis || '',
+      episode_ratings: a.episode_ratings || [],
+      note_signals: a.note_signals || [],
     };
   });
 }

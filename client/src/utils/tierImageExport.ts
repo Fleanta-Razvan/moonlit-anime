@@ -21,7 +21,7 @@ const TIER_COLORS: Record<TierKey, { bg: string; text: string; label: string }> 
 function loadProxiedImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    img.crossOrigin = 'use-credentials';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = `/api/image-proxy?url=${encodeURIComponent(url)}`;
@@ -111,7 +111,7 @@ export async function renderTierListToCanvas(
   // Subtle top glow for Classic Dark
   if (!isOled) {
     const grad = ctx.createRadialGradient(width / 2, -60, 40, width / 2, -60, 620);
-    grad.addColorStop(0, 'rgba(99, 102, 241, 0.16)');
+    grad.addColorStop(0, 'rgba(139, 92, 246, 0.16)');
     grad.addColorStop(1, 'rgba(9, 12, 18, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, 360);
@@ -226,7 +226,7 @@ export async function renderTierListToCanvas(
     ctx.fillText(`@${opts.username} · ${today}`, padX, fy);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#FBBF24';
+    ctx.fillStyle = '#A78BFA';
     ctx.font = '700 12px "Plus Jakarta Sans", Inter, sans-serif';
     ctx.fillText('Moonlit Anime', width - padX, fy);
     ctx.textAlign = 'left';

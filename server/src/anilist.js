@@ -180,15 +180,20 @@ query ($search: String) {
 `;
 
 let lastAniListRequest = 0;
+let aniListThrottleChain = Promise.resolve();
 
-async function throttleAniList() {
-  const now = Date.now();
+function throttleAniList() {
   const minGap = 720; // polite rate limit (< 90 req/min)
-  const wait = minGap - (now - lastAniListRequest);
-  if (wait > 0) {
-    await new Promise((r) => setTimeout(r, wait));
-  }
-  lastAniListRequest = Date.now();
+  const slot = aniListThrottleChain.then(async () => {
+    const now = Date.now();
+    const wait = minGap - (now - lastAniListRequest);
+    if (wait > 0) {
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    lastAniListRequest = Date.now();
+  });
+  aniListThrottleChain = slot.catch(() => {});
+  return slot;
 }
 
 async function queryAniList(query, variables, retries = 2) {
@@ -201,7 +206,7 @@ async function queryAniList(query, variables, retries = 2) {
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'User-Agent': 'AnimeCompass/1.0',
+        'User-Agent': 'MoonlitAnime/3.3',
       },
       body: JSON.stringify({ query, variables }),
       signal: controller.signal,

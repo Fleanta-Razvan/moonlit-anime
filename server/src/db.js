@@ -31,6 +31,8 @@ function filterParams(sql, args) {
   return args;
 }
 
+let txDepth = 0;
+
 const db = {
   exec: (sql) => rawDb.exec(sql),
   pragma: (stmt) => rawDb.exec(`PRAGMA ${stmt}`),
@@ -46,14 +48,20 @@ const db = {
     };
   },
   transaction: (fn) => (...args) => {
-    rawDb.exec('BEGIN');
+    const isOuter = txDepth === 0;
+    const sp = `sp_${txDepth}`;
+    txDepth += 1;
+    rawDb.exec(isOuter ? 'BEGIN' : `SAVEPOINT ${sp}`);
     try {
       const result = fn(...args);
-      rawDb.exec('COMMIT');
+      rawDb.exec(isOuter ? 'COMMIT' : `RELEASE SAVEPOINT ${sp}`);
       return result;
     } catch (err) {
-      rawDb.exec('ROLLBACK');
+      rawDb.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${sp}`);
+      if (!isOuter) rawDb.exec(`RELEASE SAVEPOINT ${sp}`);
       throw err;
+    } finally {
+      txDepth = Math.max(0, txDepth - 1);
     }
   },
 };
@@ -102,6 +110,12 @@ export function initDatabase() {
       penalize_cringe INTEGER NOT NULL DEFAULT 1,
       penalize_no_milestones INTEGER NOT NULL DEFAULT 1,
       penalize_episodic_loop INTEGER NOT NULL DEFAULT 1,
+      penalize_fanservice INTEGER NOT NULL DEFAULT 0,
+      penalize_harem INTEGER NOT NULL DEFAULT 0,
+      penalize_incomplete INTEGER NOT NULL DEFAULT 0,
+      penalize_gore INTEGER NOT NULL DEFAULT 0,
+      penalize_cgi INTEGER NOT NULL DEFAULT 0,
+      penalize_filler INTEGER NOT NULL DEFAULT 0,
       active_mood TEXT NOT NULL DEFAULT 'any',
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -221,6 +235,33 @@ export function initDatabase() {
       created_at TEXT DEFAULT (datetime('now')),
       UNIQUE(user_id, anilist_id)
     );
+
+    CREATE TABLE IF NOT EXISTS anime_signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      anime_id INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+      signal_key TEXT NOT NULL,
+      label TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'dim',
+      direction INTEGER NOT NULL DEFAULT 1,
+      strength REAL NOT NULL DEFAULT 1,
+      source_field TEXT NOT NULL DEFAULT 'liked_summary',
+      phrase TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'lexicon',
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(user_id, anime_id, signal_key, source_field)
+    );
+
+    CREATE TABLE IF NOT EXISTS signal_calibration (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      phrase_key TEXT NOT NULL,
+      seen_count INTEGER NOT NULL DEFAULT 0,
+      dismissed_count INTEGER NOT NULL DEFAULT 0,
+      weight REAL NOT NULL DEFAULT 1,
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, phrase_key)
+    );
   `);
 
   // Safe migrations for existing v1/v2 databases
@@ -234,6 +275,18 @@ export function initDatabase() {
   ensureColumn('anime', 'liked_summary', "TEXT DEFAULT ''");
   ensureColumn('anime', 'disliked_summary', "TEXT DEFAULT ''");
   ensureColumn('import_history', 'user_id', 'INTEGER');
+
+  // v-genre migrations: new cross-genre dealbreakers (idempotent; preserves user data)
+  for (const key of [
+    'penalize_fanservice',
+    'penalize_harem',
+    'penalize_incomplete',
+    'penalize_gore',
+    'penalize_cgi',
+    'penalize_filler',
+  ]) {
+    ensureColumn('user_dealbreakers', key, 'INTEGER NOT NULL DEFAULT 0');
+  }
 
   // v3 migrations: Plex, Sonarr/Radarr, Multi-Source Dubs, Airing Calendar, Ep 1-3 Gate
   ensureColumn('anime', 'plex_rating_key', 'TEXT DEFAULT NULL');
@@ -256,12 +309,18 @@ export function initDatabase() {
   ensureColumn('anime', 'ep_feedback', 'TEXT DEFAULT NULL');
   ensureColumn('anime', 'ep_feedback_at', 'TEXT DEFAULT NULL');
 
+  // v3.2: per-episode 1-10 ratings, live prediction & note-signal learning
+  ensureColumn('episodes_progress', 'rating', 'REAL DEFAULT NULL');
+  ensureColumn('episodes_progress', 'rated_at', 'TEXT DEFAULT NULL');
+
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_anime_user_status ON anime(user_id, watch_status);
     CREATE INDEX IF NOT EXISTS idx_anime_user_tier ON anime(user_id, tier);
     CREATE INDEX IF NOT EXISTS idx_anime_anilist_id ON anime(anilist_id);
     CREATE INDEX IF NOT EXISTS idx_anime_plex_key ON anime(plex_rating_key);
     CREATE INDEX IF NOT EXISTS idx_discovery_user_week ON discovery_candidates(user_id, week_key, dismissed);
+    CREATE INDEX IF NOT EXISTS idx_anime_signals_user_anime ON anime_signals(user_id, anime_id);
+    CREATE INDEX IF NOT EXISTS idx_episodes_progress_anime ON episodes_progress(anime_id, season_number, episode_number);
   `);
 
   db.prepare(`INSERT OR IGNORE INTO app_config (key, value) VALUES ('registration_open', 'true')`).run();
@@ -304,29 +363,41 @@ export function getUserDealbreakers(userId) {
     penalize_cringe: Boolean(row.penalize_cringe),
     penalize_no_milestones: Boolean(row.penalize_no_milestones),
     penalize_episodic_loop: Boolean(row.penalize_episodic_loop),
+    penalize_fanservice: Boolean(row.penalize_fanservice),
+    penalize_harem: Boolean(row.penalize_harem),
+    penalize_incomplete: Boolean(row.penalize_incomplete),
+    penalize_gore: Boolean(row.penalize_gore),
+    penalize_cgi: Boolean(row.penalize_cgi),
+    penalize_filler: Boolean(row.penalize_filler),
     active_mood: row.active_mood || 'any',
   };
 }
 
 export function updateUserDealbreakers(userId, patch) {
   const curr = getUserDealbreakers(userId);
-  const merged = {
-    user_id: userId,
-    hide_no_dub: patch.hide_no_dub !== undefined ? (patch.hide_no_dub ? 1 : 0) : (curr.hide_no_dub ? 1 : 0),
-    penalize_slow_burn: patch.penalize_slow_burn !== undefined ? (patch.penalize_slow_burn ? 1 : 0) : (curr.penalize_slow_burn ? 1 : 0),
-    penalize_cringe: patch.penalize_cringe !== undefined ? (patch.penalize_cringe ? 1 : 0) : (curr.penalize_cringe ? 1 : 0),
-    penalize_no_milestones: patch.penalize_no_milestones !== undefined ? (patch.penalize_no_milestones ? 1 : 0) : (curr.penalize_no_milestones ? 1 : 0),
-    penalize_episodic_loop: patch.penalize_episodic_loop !== undefined ? (patch.penalize_episodic_loop ? 1 : 0) : (curr.penalize_episodic_loop ? 1 : 0),
-    active_mood: patch.active_mood ?? curr.active_mood,
-  };
+  const boolKeys = [
+    'hide_no_dub',
+    'penalize_slow_burn',
+    'penalize_cringe',
+    'penalize_no_milestones',
+    'penalize_episodic_loop',
+    'penalize_fanservice',
+    'penalize_harem',
+    'penalize_incomplete',
+    'penalize_gore',
+    'penalize_cgi',
+    'penalize_filler',
+  ];
+  const merged = { user_id: userId };
+  for (const key of boolKeys) {
+    merged[key] = patch[key] !== undefined ? (patch[key] ? 1 : 0) : (curr[key] ? 1 : 0);
+  }
+  merged.active_mood = patch.active_mood ?? curr.active_mood;
 
+  const setSql = boolKeys.map((k) => `${k} = @${k}`).join(',\n      ');
   db.prepare(`
     UPDATE user_dealbreakers SET
-      hide_no_dub = @hide_no_dub,
-      penalize_slow_burn = @penalize_slow_burn,
-      penalize_cringe = @penalize_cringe,
-      penalize_no_milestones = @penalize_no_milestones,
-      penalize_episodic_loop = @penalize_episodic_loop,
+      ${setSql},
       active_mood = @active_mood,
       updated_at = datetime('now')
     WHERE user_id = @user_id
@@ -379,6 +450,7 @@ const SECRET_INTEGRATION_KEYS = new Set([
   'radarr_api_key',
   'ntfy_token',
   'discord_webhook_url',
+  'llm_api_key',
 ]);
 
 export function getIntegrationSettings() {
@@ -402,6 +474,16 @@ export function getIntegrationSettingsMasked() {
   return masked;
 }
 
+const URL_INTEGRATION_KEYS = new Set([
+  'plex_url',
+  'plex_client_base_url',
+  'sonarr_url',
+  'radarr_url',
+  'ntfy_url',
+  'discord_webhook_url',
+  'llm_base_url',
+]);
+
 export function saveIntegrationSettings(patch) {
   const stmt = db.prepare(`
     INSERT INTO integration_settings (key, value, updated_at)
@@ -412,7 +494,22 @@ export function saveIntegrationSettings(patch) {
     if (v === undefined) continue;
     // Ignore empty string for secret keys unless explicitly clearing with null
     if (SECRET_INTEGRATION_KEYS.has(k) && v === '') continue;
-    stmt.run(k, v === null ? '' : String(v));
+    let cleanVal = v === null ? '' : String(v).trim();
+    if (k === 'plex_token' && cleanVal) {
+      cleanVal = cleanVal.replace(/^(?:X-)?Plex-Token\s*=\s*/i, '').trim();
+    }
+    if (URL_INTEGRATION_KEYS.has(k) && cleanVal) {
+      let parsed;
+      try {
+        parsed = new URL(cleanVal);
+      } catch {
+        throw new Error(`Invalid URL format for ${k}. Use http:// or https://.`);
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`Invalid URL protocol for ${k}. Only http:// and https:// are allowed.`);
+      }
+    }
+    stmt.run(k, cleanVal);
   }
   return getIntegrationSettingsMasked();
 }
@@ -444,10 +541,12 @@ export function getOrCreateCalendarToken(userId) {
 }
 
 export function findUserIdByCalendarToken(token) {
-  if (!token || token.length < 16) return null;
+  if (!token || typeof token !== 'string' || token.length < 16) return null;
+  const targetBuf = Buffer.from(token, 'utf-8');
   const rows = db.prepare(`SELECT key, value FROM app_config WHERE key LIKE 'calendar_token_u%'`).all();
   for (const r of rows) {
-    if (r.value === token) {
+    const valBuf = Buffer.from(String(r.value || ''), 'utf-8');
+    if (valBuf.length === targetBuf.length && crypto.timingSafeEqual(valBuf, targetBuf)) {
       const id = Number(r.key.replace('calendar_token_u', ''));
       if (Number.isFinite(id)) return id;
     }
@@ -484,6 +583,178 @@ export function setCachedApi(cacheKey, source, payload) {
       payload = excluded.payload,
       fetched_at = excluded.fetched_at
   `).run(cacheKey, source, JSON.stringify(payload), new Date().toISOString());
+}
+
+// === v3.2: Episode ratings, note signals, and local calibration layer ===
+
+export function getEpisodeProgress(animeId) {
+  return db
+    .prepare('SELECT * FROM episodes_progress WHERE anime_id = ? ORDER BY season_number ASC, episode_number ASC')
+    .all(animeId);
+}
+
+export function getAllEpisodeRatingsForUser(userId) {
+  return db
+    .prepare(`
+      SELECT ep.* FROM episodes_progress ep
+      JOIN anime a ON a.id = ep.anime_id
+      WHERE a.user_id = ? AND ep.rating IS NOT NULL
+      ORDER BY ep.anime_id, ep.season_number, ep.episode_number
+    `)
+    .all(userId);
+}
+
+export function upsertEpisodeRating(userId, animeId, seasonNumber, episodeNumber, rating) {
+  const isClearing = rating === null;
+  const stmt = db.prepare(`
+    INSERT INTO episodes_progress (anime_id, season_number, episode_number, watched, watched_at, rating, rated_at)
+    VALUES (@anime_id, @season_number, @episode_number, @watched, @watched_at, @rating, @rated_at)
+    ON CONFLICT(anime_id, season_number, episode_number) DO UPDATE SET
+      watched = CASE WHEN excluded.watched = 1 THEN 1 ELSE episodes_progress.watched END,
+      watched_at = COALESCE(episodes_progress.watched_at, excluded.watched_at),
+      rating = excluded.rating,
+      rated_at = excluded.rated_at
+  `);
+  stmt.run({
+    anime_id: animeId,
+    season_number: seasonNumber,
+    episode_number: episodeNumber,
+    watched: isClearing ? 0 : 1,
+    watched_at: isClearing ? null : new Date().toISOString(),
+    rating,
+    rated_at: isClearing ? null : new Date().toISOString(),
+  });
+}
+
+/**
+ * Safely marks episodes 1..watchedCount as watched in episodes_progress (e.g. from Plex sync)
+ * without ever overwriting existing per-episode 1-10 ratings.
+ */
+export function syncWatchedEpisodesProgress(animeId, seasonNumber, watchedCount) {
+  const count = Math.min(2000, Math.max(0, Math.floor(Number(watchedCount) || 0)));
+  if (count <= 0) return;
+  const season = Math.max(1, Math.floor(Number(seasonNumber) || 1));
+  const now = new Date().toISOString();
+  const stmt = db.prepare(`
+    INSERT INTO episodes_progress (anime_id, season_number, episode_number, watched, watched_at)
+    VALUES (?, ?, ?, 1, ?)
+    ON CONFLICT(anime_id, season_number, episode_number) DO UPDATE SET
+      watched = 1,
+      watched_at = COALESCE(episodes_progress.watched_at, excluded.watched_at)
+  `);
+  const tx = db.transaction(() => {
+    for (let ep = 1; ep <= count; ep += 1) {
+      stmt.run(animeId, season, ep, now);
+    }
+  });
+  tx();
+}
+
+export function getAnimeSignalsForUser(userId, animeId = null) {
+  if (animeId === null) {
+    return db
+      .prepare('SELECT * FROM anime_signals WHERE user_id = ? ORDER BY anime_id, id')
+      .all(userId);
+  }
+  return db
+    .prepare('SELECT * FROM anime_signals WHERE user_id = ? AND anime_id = ? ORDER BY id')
+    .all(userId, animeId);
+}
+
+export function replaceAnimeSignals(userId, animeId, signals, source, { replaceAllSources = false } = {}) {
+  const tx = db.transaction(() => {
+    // Preserve signals the user explicitly dismissed for this anime so re-saving
+    // notes or running analyze-library never resurrects dismissed chips.
+    const previouslyDismissed = new Set(
+      db
+        .prepare('SELECT signal_key FROM anime_signals WHERE user_id = ? AND anime_id = ? AND dismissed = 1')
+        .all(userId, animeId)
+        .map((r) => r.signal_key)
+    );
+
+    if (replaceAllSources) {
+      db.prepare('DELETE FROM anime_signals WHERE user_id = ? AND anime_id = ?').run(userId, animeId);
+    } else {
+      db.prepare('DELETE FROM anime_signals WHERE user_id = ? AND anime_id = ? AND source = ?').run(
+        userId,
+        animeId,
+        source
+      );
+    }
+
+    const insert = db.prepare(`
+      INSERT INTO anime_signals
+        (user_id, anime_id, signal_key, label, kind, direction, strength, source_field, phrase, source, dismissed)
+      VALUES
+        (@user_id, @anime_id, @signal_key, @label, @kind, @direction, @strength, @source_field, @phrase, @source, @dismissed)
+      ON CONFLICT(user_id, anime_id, signal_key, source_field) DO UPDATE SET
+        label = excluded.label,
+        kind = excluded.kind,
+        direction = excluded.direction,
+        strength = excluded.strength,
+        phrase = excluded.phrase,
+        source = excluded.source,
+        dismissed = MAX(anime_signals.dismissed, excluded.dismissed)
+    `);
+    for (const s of signals || []) {
+      const cleanKey = String(s.signal_key || '').slice(0, 80);
+      insert.run({
+        user_id: userId,
+        anime_id: animeId,
+        signal_key: cleanKey,
+        label: String(s.label || s.signal_key || '').slice(0, 120),
+        kind: s.kind === 'dealbreaker' ? 'dealbreaker' : 'dim',
+        direction: s.direction === -1 ? -1 : 1,
+        strength: Number.isFinite(Number(s.strength)) ? Math.max(0.1, Math.min(2, Number(s.strength))) : 1,
+        source_field: ['liked_summary', 'disliked_summary', 'personal_notes'].includes(s.source_field)
+          ? s.source_field
+          : 'personal_notes',
+        phrase: String(s.phrase || '').slice(0, 120),
+        source,
+        dismissed: previouslyDismissed.has(cleanKey) ? 1 : 0,
+      });
+    }
+  });
+  tx();
+}
+
+export function getSignalCalibrationForUser(userId) {
+  const rows = db.prepare('SELECT * FROM signal_calibration WHERE user_id = ?').all(userId);
+  const out = {};
+  for (const r of rows) out[r.phrase_key] = r;
+  return out;
+}
+
+export function recordSignalSeen(userId, signalKey) {
+  db.prepare(`
+    INSERT INTO signal_calibration (user_id, phrase_key, seen_count, weight)
+    VALUES (?, ?, 1, 1)
+    ON CONFLICT(user_id, phrase_key) DO UPDATE SET
+      seen_count = seen_count + 1,
+      updated_at = datetime('now')
+  `).run(userId, signalKey);
+}
+
+export function recordSignalDismissed(userId, signalKey) {
+  db.prepare(`
+    INSERT INTO signal_calibration (user_id, phrase_key, seen_count, dismissed_count, weight)
+    VALUES (?, ?, 1, 1, 0.7)
+    ON CONFLICT(user_id, phrase_key) DO UPDATE SET
+      dismissed_count = dismissed_count + 1,
+      weight = MAX(0, MIN(1.5, 1 - (dismissed_count + 1) * 0.3)),
+      updated_at = datetime('now')
+  `).run(userId, signalKey);
+  return db.prepare('SELECT * FROM signal_calibration WHERE user_id = ? AND phrase_key = ?').get(userId, signalKey);
+}
+
+export function resetSignalCalibrationForUser(userId, phraseKey = null) {
+  if (phraseKey) {
+    db.prepare('DELETE FROM signal_calibration WHERE user_id = ? AND phrase_key = ?').run(userId, phraseKey);
+    db.prepare('UPDATE anime_signals SET dismissed = 0 WHERE user_id = ? AND signal_key = ?').run(userId, phraseKey);
+  } else {
+    db.prepare('DELETE FROM signal_calibration WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE anime_signals SET dismissed = 0 WHERE user_id = ?').run(userId);
+  }
 }
 
 export default db;

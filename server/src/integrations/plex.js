@@ -2,9 +2,12 @@ import db, {
   getAllAnimeForUser,
   getIntegrationSettings,
   addSyncLog,
+  syncWatchedEpisodesProgress,
 } from '../db.js';
 import { fetchExternalAnimeDetailsByTitle } from '../anilist.js';
 import { sendNotification } from './notifications.js';
+
+const activePlexSyncs = new Map();
 
 function normalizeBaseUrl(url) {
   return String(url || '').trim().replace(/\/+$/, '');
@@ -167,7 +170,7 @@ export async function scrobblePlexProgress(anime, targetEpisodes) {
   if (!settings.plex_url || !settings.plex_token || !anime.plex_rating_key) return { skipped: true };
   try {
     const cleanUrl = normalizeBaseUrl(settings.plex_url);
-    const token = settings.plex_token;
+    const token = cleanPlexToken(settings.plex_token);
     if ((anime.format || '').toUpperCase() === 'MOVIE') {
       if (targetEpisodes >= 1) {
         await plexFetchJson(
@@ -193,7 +196,10 @@ export async function scrobblePlexProgress(anime, targetEpisodes) {
       if (!ep.viewCount || Number(ep.viewCount) === 0) {
         await fetch(
           `${cleanUrl}/:/scrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
-          { headers: { 'X-Plex-Token': token } }
+          {
+            headers: { 'X-Plex-Token': token },
+            signal: AbortSignal.timeout(8000),
+          }
         ).catch(() => {});
         scrobbled++;
       }
@@ -234,9 +240,20 @@ function matchPlexItemToAnime(plexItem, animeList) {
 }
 
 export async function syncPlexForUser(userId) {
+  if (activePlexSyncs.has(userId)) {
+    return activePlexSyncs.get(userId);
+  }
+  const run = runPlexSyncForUser(userId).finally(() => {
+    activePlexSyncs.delete(userId);
+  });
+  activePlexSyncs.set(userId, run);
+  return run;
+}
+
+async function runPlexSyncForUser(userId) {
   const settings = getIntegrationSettings();
   const url = normalizeBaseUrl(settings.plex_url);
-  const token = settings.plex_token;
+  const token = cleanPlexToken(settings.plex_token);
   const sectionId = settings.plex_library_section_id;
   if (!url || !token || !sectionId) {
     throw new Error('Plex is not configured yet (URL, Token, and Library Section required).');
@@ -353,6 +370,11 @@ export async function syncPlexForUser(userId) {
         dub_sources: JSON.stringify([...sources]),
         arr_status: nextArrStatus,
       });
+
+      // Keep episodes_progress rows in sync with Plex watched count (preserving any user 1-10 ratings)
+      if (nextWatched > 0) {
+        syncWatchedEpisodesProgress(anime.id, anime.current_season || 1, nextWatched);
+      }
     }
 
     // Mark unmatched previously-available shows as no longer on Plex
@@ -423,8 +445,8 @@ export async function importPlexItems(userId, ratingKeys) {
   let imported = 0;
   for (const item of selected) {
     const existing = db
-      .prepare('SELECT id FROM anime WHERE user_id = ? AND plex_rating_key = ?')
-      .get(userId, item.ratingKey);
+      .prepare('SELECT id FROM anime WHERE user_id = ? AND (plex_rating_key = ? OR lower(title) = lower(?))')
+      .get(userId, item.ratingKey, item.title);
     if (existing) continue;
 
     const audio = await inspectPlexAudioStreams({
@@ -434,6 +456,12 @@ export async function importPlexItems(userId, ratingKeys) {
       type: item.type,
     });
     const meta = await fetchExternalAnimeDetailsByTitle(item.title, item.year).catch(() => null);
+    if (meta?.anilist_id) {
+      const dupAni = db
+        .prepare('SELECT id FROM anime WHERE user_id = ? AND anilist_id = ?')
+        .get(userId, meta.anilist_id);
+      if (dupAni) continue;
+    }
 
     const watchStatus =
       item.leafCount > 0 && item.viewedLeafCount >= item.leafCount
@@ -451,7 +479,7 @@ export async function importPlexItems(userId, ratingKeys) {
     const dubConfidence = audio.hasEnglish !== null ? 'CONFIRMED' : meta?.dub_status === 'available' ? 'LIKELY' : 'UNKNOWN';
     const dubSources = audio.hasEnglish !== null ? ['plex_audio'] : meta?.dub_status ? ['anilist_va'] : [];
 
-    db.prepare(`
+    const ins = db.prepare(`
       INSERT INTO anime (
         user_id, title, alt_titles, format, watch_status, airing_status, release_year,
         episodes_watched, episodes_total, genres, tags, synopsis, poster_url, banner_url,
@@ -502,6 +530,9 @@ export async function importPlexItems(userId, ratingKeys) {
       plex_has_en_audio: audio.hasEnglish === null ? null : audio.hasEnglish ? 1 : 0,
       plex_audio_languages: JSON.stringify(audio.languages),
     });
+    if (item.viewedLeafCount > 0) {
+      syncWatchedEpisodesProgress(Number(ins.lastInsertRowid), 1, item.viewedLeafCount);
+    }
     imported++;
   }
 

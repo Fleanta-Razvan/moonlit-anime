@@ -1,11 +1,11 @@
 {
   "name": "Moonlit Anime",
   "short_name": "Moonlit",
-  "description": "Tier-List-Anchored Anime Watchlist Intelligence & Recommendation App",
+  "description": "Streaming-First Anime Watchlist Intelligence & Taste Engine",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#07090D",
-  "theme_color": "#07090D",
+  "background_color": "#060711",
+  "theme_color": "#060711",
   "orientation": "portrait-primary",
   "icons": [
     {
