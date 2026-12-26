@@ -122,7 +122,7 @@ cd server && npm ci && PORT=3001 npm start
 
 Run the tests from `server/` with `npm test`.
 
-**Built with** React, TypeScript, Tailwind CSS and Vite on the front end, and Node.js, Express and SQLite on the back end
+**Built with** React, TypeScript, Tailwind CSS and Vite on the front end, and Node.js, Express and SQLite on the back end.
 
 ## License
 
