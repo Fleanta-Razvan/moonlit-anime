@@ -20,7 +20,7 @@
 
 Rank what you've seen, set your dealbreakers, and Moonlit Anime scores everything else against your favorites. It runs on your own server, works in the browser and as a phone home screen app, and can connect to Plex, Sonarr and Radarr.
 
-<sub>Screenshots use invented titles and placeholder artwork.</sub>
+<sub>Anime data and artwork in the screenshots come from AniList and belong to their owners.</sub>
 
 ## On your phone
 
