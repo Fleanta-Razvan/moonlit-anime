@@ -1,9 +1,5 @@
 import { getIntegrationSettings } from '../db.js';
 
-/**
- * HTTP headers in Node/Undici must be ByteStrings (char codes <= 255).
- * Replace common typographic punctuation (e.g. em-dash) and strip >255 chars.
- */
 export function sanitizeHttpHeaderValue(value, maxLen = 120) {
   return String(value || '')
     .replace(/[\u2013\u2014]/g, '-')
@@ -15,15 +11,10 @@ export function sanitizeHttpHeaderValue(value, maxLen = 120) {
     .slice(0, maxLen);
 }
 
-/**
- * Dispatches push notifications to configured ntfy and/or Discord webhook channels.
- * Never throws; returns per-channel delivery results.
- */
 export async function sendNotification({ title, body, url = '', imageUrl = '', eventType = 'general' }) {
-  const settings = getIntegrationSettings();
+  const settings = await getIntegrationSettings();
   const results = { ntfy: null, discord: null };
 
-  // Respect per-event toggles when not a manual test
   if (eventType !== 'test') {
     const toggleKey = `notify_on_${eventType}`;
     if (settings[toggleKey] === 'false') {
@@ -31,7 +22,6 @@ export async function sendNotification({ title, body, url = '', imageUrl = '', e
     }
   }
 
-  // 1. ntfy
   if (settings.ntfy_url && settings.ntfy_url.trim()) {
     try {
       const headers = {
@@ -52,13 +42,12 @@ export async function sendNotification({ title, body, url = '', imageUrl = '', e
     }
   }
 
-  // 2. Discord Webhook
   if (settings.discord_webhook_url && settings.discord_webhook_url.trim()) {
     try {
       const embed = {
         title: String(title || '').slice(0, 250),
         description: String(body || '').slice(0, 2000),
-        color: 0x7c3aed, // Moonlit purple
+        color: 0x7c3aed,
         timestamp: new Date().toISOString(),
         footer: { text: 'Moonlit Anime' },
       };

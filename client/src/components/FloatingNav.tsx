@@ -3,8 +3,9 @@ import { m } from 'motion/react';
 import { Sparkles, Bookmark, Trophy, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { SPRING_PILL } from '../motion/primitives';
+import { UserAvatar } from './settings/SettingsPrimitives';
 
-export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'add';
+export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'add' | 'account';
 
 const TABS: { id: NavTab; label: string; shortcut: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'discover', label: 'Discover', shortcut: '1', icon: Sparkles },
@@ -43,7 +44,7 @@ export function FloatingNav({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const initials = (user.display_name || user.username).slice(0, 2).toUpperCase();
+  // Custom avatar & active-state handled via UserAvatar component below
 
   return (
     <>
@@ -97,7 +98,7 @@ export function FloatingNav({
           </nav>
 
           {/* Right: Command Search, Filter Drawer Toggle, Avatar */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {/* Spotlight Search / Command Trigger */}
             <button
               type="button"
@@ -133,14 +134,19 @@ export function FloatingNav({
               )}
             </button>
 
-            {/* User Avatar Pill */}
+            {/* User Avatar Pill -> Full-Page Account Center */}
             <button
               type="button"
               onClick={onOpenAccount}
-              aria-label={`Account & Settings (${user.display_name})`}
-              className="ac-press flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-violet-500/80 to-indigo-600/80 text-xs font-extrabold text-white ring-1 ring-inset ring-white/20 hover:brightness-110"
+              aria-label={`Account Center (${user.display_name})`}
+              aria-current={activeTab === 'account' ? 'page' : undefined}
+              className={`ac-press flex h-10 w-10 items-center justify-center rounded-full p-0.5 transition-all hover:brightness-110 ${
+                activeTab === 'account'
+                  ? 'ring-2 ring-violet-400 ring-offset-2 ring-offset-[#060711]'
+                  : 'ring-1 ring-inset ring-white/20'
+              }`}
             >
-              {initials}
+              <UserAvatar user={user} size="md" className="h-9 w-9" />
             </button>
           </div>
         </div>

@@ -1,7 +1,7 @@
-import { getCachedApi, setCachedApi } from './db.js';
+import { fetchWithMetadataCache, rateLimitedFetch } from './metadata/cache.js';
 
-const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
-const JIKAN_BASE = 'https://api.jikan.moe/v4';
+const ANILIST_ENDPOINT = process.env.ANILIST_ENDPOINT || 'https://graphql.anilist.co';
+const JIKAN_BASE = process.env.JIKAN_BASE || 'https://api.jikan.moe/v4';
 
 const SEARCH_QUERY = `
 query ($search: String, $perPage: Int) {
@@ -9,23 +9,17 @@ query ($search: String, $perPage: Int) {
     media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
       id
       idMal
-      title {
-        romaji
-        english
-        native
-      }
+      title { romaji english native }
       format
       status
+      season
       seasonYear
       startDate { year month day }
       episodes
       duration
       averageScore
       genres
-      coverImage {
-        extraLarge
-        large
-      }
+      coverImage { extraLarge large }
       bannerImage
       description(asHtml: false)
     }
@@ -38,14 +32,11 @@ query ($id: Int) {
   Media(id: $id, type: ANIME) {
     id
     idMal
-    title {
-      romaji
-      english
-      native
-    }
+    title { romaji english native }
     synonyms
     format
     status
+    season
     seasonYear
     startDate { year month day }
     episodes
@@ -55,33 +46,24 @@ query ($id: Int) {
     meanScore
     popularity
     genres
-    tags {
-      name
-      rank
-      category
-      isMediaSpoiler
-    }
-    coverImage {
-      extraLarge
-      large
-    }
+    tags { name rank category isMediaSpoiler }
+    coverImage { extraLarge large }
     bannerImage
     description(asHtml: false)
     siteUrl
-    externalLinks {
-      site
-      url
-      language
-    }
+    externalLinks { site url language }
+    nextAiringEpisode { airingAt episode timeUntilAiring }
     relations {
       edges {
         relationType
         node {
           id
+          idMal
           type
           format
           status
           episodes
+          seasonYear
           title { romaji english }
         }
       }
@@ -89,17 +71,68 @@ query ($id: Int) {
     characters(perPage: 12, sort: [ROLE, RELEVANCE]) {
       edges {
         role
-        voiceActors(language: ENGLISH) {
-          id
-          name { full }
-        }
+        voiceActors(language: ENGLISH) { id name { full } }
       }
     }
     jpCast: characters(perPage: 6, sort: [ROLE, RELEVANCE]) {
       edges {
-        voiceActors(language: JAPANESE) {
+        voiceActors(language: JAPANESE) { id }
+      }
+    }
+  }
+}
+`;
+
+const DETAILS_BY_MAL_QUERY = `
+query ($idMal: Int) {
+  Media(idMal: $idMal, type: ANIME) {
+    id
+    idMal
+    title { romaji english native }
+    synonyms
+    format
+    status
+    season
+    seasonYear
+    startDate { year month day }
+    episodes
+    duration
+    countryOfOrigin
+    averageScore
+    meanScore
+    popularity
+    genres
+    tags { name rank category isMediaSpoiler }
+    coverImage { extraLarge large }
+    bannerImage
+    description(asHtml: false)
+    siteUrl
+    externalLinks { site url language }
+    nextAiringEpisode { airingAt episode timeUntilAiring }
+    relations {
+      edges {
+        relationType
+        node {
           id
+          idMal
+          type
+          format
+          status
+          episodes
+          seasonYear
+          title { romaji english }
         }
+      }
+    }
+    characters(perPage: 12, sort: [ROLE, RELEVANCE]) {
+      edges {
+        role
+        voiceActors(language: ENGLISH) { id name { full } }
+      }
+    }
+    jpCast: characters(perPage: 6, sort: [ROLE, RELEVANCE]) {
+      edges {
+        voiceActors(language: JAPANESE) { id }
       }
     }
   }
@@ -111,14 +144,11 @@ query ($search: String) {
   Media(search: $search, type: ANIME) {
     id
     idMal
-    title {
-      romaji
-      english
-      native
-    }
+    title { romaji english native }
     synonyms
     format
     status
+    season
     seasonYear
     startDate { year month day }
     episodes
@@ -128,33 +158,24 @@ query ($search: String) {
     meanScore
     popularity
     genres
-    tags {
-      name
-      rank
-      category
-      isMediaSpoiler
-    }
-    coverImage {
-      extraLarge
-      large
-    }
+    tags { name rank category isMediaSpoiler }
+    coverImage { extraLarge large }
     bannerImage
     description(asHtml: false)
     siteUrl
-    externalLinks {
-      site
-      url
-      language
-    }
+    externalLinks { site url language }
+    nextAiringEpisode { airingAt episode timeUntilAiring }
     relations {
       edges {
         relationType
         node {
           id
+          idMal
           type
           format
           status
           episodes
+          seasonYear
           title { romaji english }
         }
       }
@@ -162,75 +183,70 @@ query ($search: String) {
     characters(perPage: 12, sort: [ROLE, RELEVANCE]) {
       edges {
         role
-        voiceActors(language: ENGLISH) {
-          id
-          name { full }
-        }
+        voiceActors(language: ENGLISH) { id name { full } }
       }
     }
     jpCast: characters(perPage: 6, sort: [ROLE, RELEVANCE]) {
       edges {
-        voiceActors(language: JAPANESE) {
-          id
-        }
+        voiceActors(language: JAPANESE) { id }
       }
     }
   }
 }
 `;
 
-let lastAniListRequest = 0;
-let aniListThrottleChain = Promise.resolve();
-
-function throttleAniList() {
-  const minGap = 720; // polite rate limit (< 90 req/min)
-  const slot = aniListThrottleChain.then(async () => {
-    const now = Date.now();
-    const wait = minGap - (now - lastAniListRequest);
-    if (wait > 0) {
-      await new Promise((r) => setTimeout(r, wait));
+const SEASONAL_CHART_QUERY = `
+query ($season: MediaSeason, $seasonYear: Int, $page: Int, $perPage: Int) {
+  Page(page: $page, perPage: $perPage) {
+    media(season: $season, seasonYear: $seasonYear, type: ANIME, sort: [POPULARITY_DESC, SCORE_DESC]) {
+      id
+      idMal
+      title { romaji english native }
+      format
+      status
+      season
+      seasonYear
+      startDate { year month day }
+      episodes
+      averageScore
+      popularity
+      genres
+      tags { name rank isMediaSpoiler }
+      coverImage { extraLarge large }
+      bannerImage
+      description(asHtml: false)
+      nextAiringEpisode { airingAt episode timeUntilAiring }
     }
-    lastAniListRequest = Date.now();
-  });
-  aniListThrottleChain = slot.catch(() => {});
-  return slot;
+  }
 }
+`;
 
-async function queryAniList(query, variables, retries = 2) {
-  await throttleAniList();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
-  try {
-    const res = await fetch(ANILIST_ENDPOINT, {
+export async function queryAniList(query, variables) {
+  const res = await rateLimitedFetch(
+    'anilist',
+    ANILIST_ENDPOINT,
+    {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'User-Agent': 'MoonlitAnime/3.3',
+        'User-Agent': 'MoonlitAnime/5.0',
       },
       body: JSON.stringify({ query, variables }),
-      signal: controller.signal,
-    });
+    },
+    { maxRetries: 2, timeoutMs: 12000 }
+  );
 
-    if (res.status === 429 && retries > 0) {
-      const retryAfter = Number(res.headers.get('Retry-After') || 3);
-      await new Promise((r) => setTimeout(r, Math.min(retryAfter, 10) * 1000));
-      return queryAniList(query, variables, retries - 1);
-    }
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`AniList HTTP ${res.status}: ${text.slice(0, 200)}`);
-    }
-
-    const json = await res.json();
-    if (json.errors?.length && !json.data) {
-      throw new Error(`AniList GraphQL error: ${json.errors[0].message}`);
-    }
-    return json.data;
-  } finally {
-    clearTimeout(timeout);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`AniList HTTP ${res.status}: ${text.slice(0, 200)}`);
   }
+
+  const json = await res.json();
+  if (json.errors?.length && !json.data) {
+    throw new Error(`AniList GraphQL error: ${json.errors[0].message}`);
+  }
+  return json.data;
 }
 
 function cleanDescription(desc) {
@@ -357,11 +373,27 @@ export function normalizeAniListMedia(media) {
     releaseDate = `${media.startDate.year}-${m}-${d}`;
   }
 
+  const relations = (media.relations?.edges || [])
+    .filter((e) => e?.node?.type === 'ANIME')
+    .map((e) => ({
+      relationType: e.relationType,
+      anilist_id: e.node.id,
+      mal_id: e.node.idMal || null,
+      format: mapFormat(e.node.format),
+      status: e.node.status,
+      episodes: e.node.episodes || null,
+      year: e.node.seasonYear || null,
+      title: e.node.title?.english || e.node.title?.romaji || '',
+    }));
+
   return {
     title: primaryTitle,
+    romaji_title: media.title?.romaji || null,
+    native_title: media.title?.native || null,
     alt_titles: Array.from(altSet),
     format: mapFormat(media.format),
     airing_status: media.status || 'UNKNOWN',
+    season_name: media.season && year ? `${media.season} ${year}` : null,
     release_year: year,
     release_date: releaseDate,
     episodes_total: media.episodes || null,
@@ -379,100 +411,240 @@ export function normalizeAniListMedia(media) {
     mal_id: media.idMal || null,
     anilist_score: media.averageScore ? Number((media.averageScore / 10).toFixed(1)) : null,
     mal_score: null,
+    next_airing_at: media.nextAiringEpisode?.airingAt
+      ? new Date(media.nextAiringEpisode.airingAt * 1000).toISOString()
+      : null,
+    next_airing_episode: media.nextAiringEpisode?.episode || null,
     external_links: links,
+    relations,
   };
 }
 
 export async function fetchJikanScoreOptional(malId) {
   if (!malId) return null;
   const cacheKey = `jikan:score:${malId}`;
-  const cached = getCachedApi(cacheKey);
-  if (cached !== null) return cached;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2500);
   try {
-    const res = await fetch(`${JIKAN_BASE}/anime/${malId}`, {
-      headers: { 'User-Agent': 'AnimeCompass/1.0' },
-      signal: controller.signal,
+    const { data } = await fetchWithMetadataCache({
+      cacheKey,
+      provider: 'jikan',
+      ttlMs: 7 * 24 * 60 * 60 * 1000,
+      backgroundRefreshJob: { action: 'jikan_score', malId: Number(malId) },
+      fetcher: async () => {
+        const res = await rateLimitedFetch(
+          'jikan',
+          `${JIKAN_BASE}/anime/${malId}`,
+          { headers: { 'User-Agent': 'MoonlitAnime/5.0' } },
+          { maxRetries: 1, timeoutMs: 3500 }
+        );
+        if (!res.ok) return null;
+        const json = await res.json();
+        return json?.data?.score ?? null;
+      },
     });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const score = json?.data?.score ?? null;
-    if (score !== null) {
-      setCachedApi(cacheKey, 'jikan', score);
-    }
-    return score;
+    return data ?? null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
 export async function searchExternalAnime(query, limit = 10) {
   const trimmed = String(query || '').trim();
   if (!trimmed) return [];
-
   const cacheKey = `anilist:search:${trimmed.toLowerCase()}:${limit}`;
-  const cached = getCachedApi(cacheKey, 24 * 60 * 60 * 1000);
-  if (cached) return cached;
 
-  const data = await queryAniList(SEARCH_QUERY, { search: trimmed, perPage: limit });
-  const results = (data?.Page?.media || []).map((m) => ({
-    anilist_id: m.id,
-    mal_id: m.idMal || null,
-    title: m.title?.english || m.title?.romaji || m.title?.native || 'Untitled',
-    romaji_title: m.title?.romaji || null,
-    native_title: m.title?.native || null,
-    format: mapFormat(m.format),
-    airing_status: m.status || 'UNKNOWN',
-    release_year: m.seasonYear || m.startDate?.year || null,
-    episodes_total: m.episodes || null,
-    anilist_score: m.averageScore ? Number((m.averageScore / 10).toFixed(1)) : null,
-    genres: m.genres || [],
-    poster_url: m.coverImage?.extraLarge || m.coverImage?.large || null,
-    banner_url: m.bannerImage || null,
-    synopsis: cleanDescription(m.description).slice(0, 260),
-  }));
-
-  setCachedApi(cacheKey, 'anilist', results);
-  return results;
+  const { data } = await fetchWithMetadataCache({
+    cacheKey,
+    provider: 'anilist',
+    ttlMs: 24 * 60 * 60 * 1000,
+    backgroundRefreshJob: { action: 'search', query: trimmed, limit },
+    fetcher: async () => {
+      const resp = await queryAniList(SEARCH_QUERY, { search: trimmed, perPage: limit });
+      return (resp?.Page?.media || []).map((m) => ({
+        anilist_id: m.id,
+        mal_id: m.idMal || null,
+        title: m.title?.english || m.title?.romaji || m.title?.native || 'Untitled',
+        romaji_title: m.title?.romaji || null,
+        native_title: m.title?.native || null,
+        format: mapFormat(m.format),
+        airing_status: m.status || 'UNKNOWN',
+        season_name: m.season && m.seasonYear ? `${m.season} ${m.seasonYear}` : null,
+        release_year: m.seasonYear || m.startDate?.year || null,
+        episodes_total: m.episodes || null,
+        anilist_score: m.averageScore ? Number((m.averageScore / 10).toFixed(1)) : null,
+        genres: m.genres || [],
+        poster_url: m.coverImage?.extraLarge || m.coverImage?.large || null,
+        banner_url: m.bannerImage || null,
+        synopsis: cleanDescription(m.description).slice(0, 260),
+      }));
+    },
+  });
+  return Array.isArray(data) ? data : [];
 }
 
-export async function fetchExternalAnimeDetailsById(anilistId) {
+export async function fetchExternalAnimeDetailsById(anilistId, { forceRefresh = false } = {}) {
   const idNum = Number(anilistId);
   if (!idNum) throw new Error('Invalid AniList ID');
-
   const cacheKey = `anilist:details:id:${idNum}`;
-  const cached = getCachedApi(cacheKey);
-  if (cached) return cached;
 
-  const data = await queryAniList(DETAILS_BY_ID_QUERY, { id: idNum });
-  const normalized = normalizeAniListMedia(data?.Media);
-  if (!normalized) return null;
-
-  if (normalized.mal_id) {
-    const malScore = await fetchJikanScoreOptional(normalized.mal_id);
-    if (malScore) normalized.mal_score = malScore;
-  }
-
-  setCachedApi(cacheKey, 'anilist', normalized);
-  return normalized;
+  const { data } = await fetchWithMetadataCache({
+    cacheKey,
+    provider: 'anilist',
+    ttlMs: 3 * 24 * 60 * 60 * 1000,
+    forceRefresh,
+    backgroundRefreshJob: { action: 'details_id', anilistId: idNum },
+    fetcher: async () => {
+      const resp = await queryAniList(DETAILS_BY_ID_QUERY, { id: idNum });
+      const normalized = normalizeAniListMedia(resp?.Media);
+      if (!normalized) return null;
+      if (normalized.mal_id) {
+        const malScore = await fetchJikanScoreOptional(normalized.mal_id);
+        if (malScore) normalized.mal_score = malScore;
+      }
+      return normalized;
+    },
+  });
+  return data;
 }
 
-export async function fetchExternalAnimeDetailsByTitle(title) {
+export async function fetchExternalAnimeDetailsByMalId(malId) {
+  const idNum = Number(malId);
+  if (!idNum) return null;
+  const cacheKey = `anilist:details:mal:${idNum}`;
+  const { data } = await fetchWithMetadataCache({
+    cacheKey,
+    provider: 'anilist',
+    ttlMs: 7 * 24 * 60 * 60 * 1000,
+    backgroundRefreshJob: { action: 'details_mal', malId: idNum },
+    fetcher: async () => {
+      const resp = await queryAniList(DETAILS_BY_MAL_QUERY, { idMal: idNum });
+      const normalized = normalizeAniListMedia(resp?.Media);
+      if (!normalized) return null;
+      const malScore = await fetchJikanScoreOptional(idNum);
+      if (malScore) normalized.mal_score = malScore;
+      return normalized;
+    },
+  });
+  return data;
+}
+
+export async function fetchExternalAnimeDetailsByTitle(title, yearHint = null) {
   const trimmed = String(title || '').trim();
   if (!trimmed) return null;
+  const cacheKey = `anilist:details:title:${trimmed.toLowerCase()}${yearHint ? `:${yearHint}` : ''}`;
 
-  const cacheKey = `anilist:details:title:${trimmed.toLowerCase()}`;
-  const cached = getCachedApi(cacheKey);
-  if (cached) return cached;
+  const { data } = await fetchWithMetadataCache({
+    cacheKey,
+    provider: 'anilist',
+    ttlMs: 7 * 24 * 60 * 60 * 1000,
+    backgroundRefreshJob: { action: 'details_title', title: trimmed, yearHint },
+    fetcher: async () => {
+      const resp = await queryAniList(DETAILS_BY_SEARCH_QUERY, { search: trimmed });
+      return normalizeAniListMedia(resp?.Media);
+    },
+  });
+  return data;
+}
 
-  const data = await queryAniList(DETAILS_BY_SEARCH_QUERY, { search: trimmed });
-  const normalized = normalizeAniListMedia(data?.Media);
-  if (!normalized) return null;
+export function getCurrentAnimeSeason(date = new Date()) {
+  const month = date.getUTCMonth() + 1;
+  const year = date.getUTCFullYear();
+  if (month <= 3) return { season: 'WINTER', year };
+  if (month <= 6) return { season: 'SPRING', year };
+  if (month <= 9) return { season: 'SUMMER', year };
+  return { season: 'FALL', year };
+}
 
-  setCachedApi(cacheKey, 'anilist', normalized);
-  return normalized;
+export async function fetchSeasonalChart({ season, year, perPage = 40, forceRefresh = false } = {}) {
+  const fallback = getCurrentAnimeSeason();
+  const cleanSeason = ['WINTER', 'SPRING', 'SUMMER', 'FALL'].includes(String(season || '').toUpperCase())
+    ? String(season).toUpperCase()
+    : fallback.season;
+  const cleanYear = Number(year) >= 1970 && Number(year) <= 2035 ? Number(year) : fallback.year;
+  const cacheKey = `anilist:seasonal:${cleanYear}:${cleanSeason}:${perPage}`;
+
+  try {
+    const { data, stale, source, error } = await fetchWithMetadataCache({
+      cacheKey,
+      provider: 'anilist',
+      ttlMs: 6 * 60 * 60 * 1000,
+      staleWindowMs: 14 * 24 * 60 * 60 * 1000,
+      forceRefresh,
+      backgroundRefreshJob: { action: 'seasonal_chart', season: cleanSeason, year: cleanYear, perPage },
+      fetcher: async () => {
+        const resp = await queryAniList(SEASONAL_CHART_QUERY, {
+          season: cleanSeason,
+          seasonYear: cleanYear,
+          page: 1,
+          perPage,
+        });
+        return (resp?.Page?.media || []).map((m) => ({
+          anilist_id: m.id,
+          mal_id: m.idMal || null,
+          title: m.title?.english || m.title?.romaji || m.title?.native || 'Untitled',
+          romaji_title: m.title?.romaji || null,
+          format: mapFormat(m.format),
+          airing_status: m.status || 'UNKNOWN',
+          season: m.season || cleanSeason,
+          release_year: m.seasonYear || cleanYear,
+          episodes_total: m.episodes || null,
+          anilist_score: m.averageScore ? Number((m.averageScore / 10).toFixed(1)) : null,
+          popularity: m.popularity || 0,
+          genres: m.genres || [],
+          tags: (m.tags || []).filter((t) => !t.isMediaSpoiler).slice(0, 10),
+          poster_url: m.coverImage?.extraLarge || m.coverImage?.large || null,
+          banner_url: m.bannerImage || null,
+          synopsis: cleanDescription(m.description).slice(0, 320),
+          next_airing_at: m.nextAiringEpisode?.airingAt
+            ? new Date(m.nextAiringEpisode.airingAt * 1000).toISOString()
+            : null,
+          next_airing_episode: m.nextAiringEpisode?.episode || null,
+        }));
+      },
+    });
+    return {
+      season: cleanSeason,
+      year: cleanYear,
+      items: Array.isArray(data) ? data : [],
+      stale: Boolean(stale),
+      cacheSource: source,
+      warning: error || null,
+    };
+  } catch (err) {
+    // Graceful degradation: never crash page rendering when AniList is rate-limited
+    return {
+      season: cleanSeason,
+      year: cleanYear,
+      items: [],
+      stale: true,
+      cacheSource: 'degraded_empty',
+      warning: `AniList temporarily unavailable (${err.message}). Showing local tracked titles only.`,
+    };
+  }
+}
+
+export async function runMetadataRefreshJob(payload) {
+  if (payload.action === 'details_id' && payload.anilistId) {
+    return fetchExternalAnimeDetailsById(payload.anilistId, { forceRefresh: true });
+  }
+  if (payload.action === 'details_mal' && payload.malId) {
+    return fetchExternalAnimeDetailsByMalId(payload.malId);
+  }
+  if (payload.action === 'details_title' && payload.title) {
+    return fetchExternalAnimeDetailsByTitle(payload.title, payload.yearHint);
+  }
+  if (payload.action === 'seasonal_chart') {
+    return fetchSeasonalChart({
+      season: payload.season,
+      year: payload.year,
+      perPage: payload.perPage || 40,
+      forceRefresh: true,
+    });
+  }
+  if (payload.action === 'jikan_score' && payload.malId) {
+    return fetchJikanScoreOptional(payload.malId);
+  }
+  if (payload.action === 'search' && payload.query) {
+    return searchExternalAnime(payload.query, payload.limit || 10);
+  }
+  return { skipped: true };
 }

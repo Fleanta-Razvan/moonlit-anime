@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Copy, Check, Download, FileText, Database, Table2, Sparkles } from 'lucide-react';
+import { X, Copy, Check, Download, FileText, Database, Table2, Sparkles, Archive } from 'lucide-react';
 import { api } from '../api';
 import { copyToClipboard } from '../utils/clipboard';
 import { SheetModal } from './SheetModal';
@@ -92,7 +92,7 @@ export function TasteExportModal({ open, onClose }: Props) {
               {copied ? 'Copied Taste Prompt!' : 'Copy Taste Prompt for AI'}
             </p>
             <p className="mt-0.5 text-[11px] text-violet-100/85">
-              Paste straight into Gemini, ChatGPT, or Claude with your S-Tier DNA &amp; summaries
+              Includes your S–DROP tiers, sub-ratings, dealbreakers, and ALL written positive, negative, and session notes
             </p>
           </div>
           <div className="ml-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white">
@@ -106,12 +106,13 @@ export function TasteExportModal({ open, onClose }: Props) {
           <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
             Download Files
           </p>
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             {[
-              { href: '/api/export/preferences?format=md', title: 'Markdown', sub: '.md Taste Log', icon: FileText, tint: 'bg-violet-500/15 text-violet-300' },
+              { href: '/api/export/lossless', title: 'Lossless Backup', sub: 'v5.0 .json (Full Round-Trip)', icon: Download, tint: 'bg-sky-500/15 text-sky-300' },
+              { href: '/api/export/csv-zip', title: 'Multi-Table ZIP', sub: '.zip Documented CSVs', icon: Archive, tint: 'bg-violet-500/15 text-violet-300' },
+              { href: '/api/export/preferences?format=md', title: 'AI Markdown', sub: '.md + All Notes', icon: FileText, tint: 'bg-fuchsia-500/15 text-fuchsia-300' },
               { href: '/api/export/preferences?format=jsonl', title: 'ML Dataset', sub: '.jsonl for NN/LLM', icon: Database, tint: 'bg-emerald-500/15 text-emerald-300' },
-              { href: '/api/export/preferences?format=json', title: 'Full Backup', sub: '.json Archive', icon: Download, tint: 'bg-sky-500/15 text-sky-300' },
-              { href: '/api/export/preferences?format=csv', title: 'Spreadsheet', sub: '.csv Table', icon: Table2, tint: 'bg-amber-500/15 text-amber-300' },
+              { href: '/api/export/preferences?format=csv', title: 'Flat CSV', sub: '.csv Spreadsheet', icon: Table2, tint: 'bg-amber-500/15 text-amber-300' },
             ].map((item) => {
               const Icon = item.icon;
               return (

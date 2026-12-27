@@ -7,6 +7,7 @@ import { useSwrCache } from '../hooks/useSwrCache';
 import { SPRING_PILL } from '../motion/primitives';
 import { PosterCard } from '../components/PosterCard';
 import { PosterWallSkeleton } from '../components/Skeletons';
+import { LiveDownloadsBar, useArrDownloadQueue } from '../components/LiveDownloadsBar';
 
 type SortKey = 'match' | 'rating' | 'shortest' | 'plex' | 'alpha';
 type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'hidden';
@@ -14,6 +15,7 @@ type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'hidden';
 interface Props {
   refreshKey: number;
   activeGenre: string;
+  showLiveDownloads?: boolean;
   onOpenFilters: () => void;
   onOpenDetail: (anime: ScoredAnime) => void;
   onOpenDrop: (anime: ScoredAnime) => void;
@@ -25,6 +27,7 @@ interface Props {
 export function WatchlistPage({
   refreshKey,
   activeGenre,
+  showLiveDownloads = true,
   onOpenFilters,
   onOpenDetail,
   onOpenDrop,
@@ -43,6 +46,7 @@ export function WatchlistPage({
     () => api.getWatchlist({ filter, predicted_tier: tierFilter, genre_key: activeGenre }),
     { refreshToken: refreshKey }
   );
+  const downloads = useArrDownloadQueue(showLiveDownloads);
 
   // Instant local search + sort on top of SWR-cached list (zero network debounce lag!)
   const displayedItems = useMemo(() => {
@@ -60,7 +64,11 @@ export function WatchlistPage({
     } else if (sortBy === 'shortest') {
       list.sort((a, b) => (a.episodes_total || 999) - (b.episodes_total || 999) || b.match_score - a.match_score);
     } else if (sortBy === 'plex') {
-      list.sort((a, b) => Number(Boolean(b.plex_available)) - Number(Boolean(a.plex_available)) || b.match_score - a.match_score);
+      list.sort(
+        (a, b) =>
+          Number(Boolean(b.plex_available || b.jellyfin_available)) -
+            Number(Boolean(a.plex_available || a.jellyfin_available)) || b.match_score - a.match_score
+      );
     } else if (sortBy === 'alpha') {
       list.sort((a, b) => a.title.localeCompare(b.title));
     }
@@ -96,8 +104,8 @@ export function WatchlistPage({
         </div>
 
         {/* Clean inline search + Sort + Tier */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[170px] flex-1 sm:w-52 sm:flex-none">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative w-full sm:w-52">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -119,38 +127,40 @@ export function WatchlistPage({
             )}
           </div>
 
-          <select
-            value={tierFilter}
-            onChange={(e) => setTierFilter(e.target.value)}
-            aria-label="Filter by predicted tier"
-            className="ac-select h-10 rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none"
-          >
-            <option value="all">All Tiers</option>
-            <option value="S">Predicted S</option>
-            <option value="A+">Predicted A+</option>
-            <option value="A">Predicted A</option>
-            <option value="B">Predicted B</option>
-            <option value="C">Risky (C)</option>
-          </select>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <select
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value)}
+              aria-label="Filter by predicted tier"
+              className="ac-select h-10 w-full rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none sm:w-auto"
+            >
+              <option value="all">All Tiers</option>
+              <option value="S">Predicted S</option>
+              <option value="A+">Predicted A+</option>
+              <option value="A">Predicted A</option>
+              <option value="B">Predicted B</option>
+              <option value="C">Risky (C)</option>
+            </select>
 
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
-            aria-label="Sort watchlist"
-            className="ac-select h-10 rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none"
-          >
-            <option value="match">Best Match</option>
-            <option value="rating">Community Rating</option>
-            <option value="shortest">Shortest First</option>
-            <option value="plex">On Plex First</option>
-            <option value="alpha">A–Z</option>
-          </select>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              aria-label="Sort watchlist"
+              className="ac-select h-10 w-full rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none sm:w-auto"
+            >
+              <option value="match">Best Match</option>
+              <option value="rating">Community Rating</option>
+              <option value="shortest">Shortest First</option>
+              <option value="plex">On Media Server First</option>
+              <option value="alpha">A–Z</option>
+            </select>
+          </div>
         </div>
       </div>
 
       {/* Segment Switcher with layoutId shared pill */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex max-w-full items-center gap-0.5 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:gap-1">
+        <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:gap-1">
           {(
             [
               { id: 'all' as const, label: `All`, count: data?.counts.eligibleQueue },
@@ -225,6 +235,19 @@ export function WatchlistPage({
         </div>
       )}
 
+      {/* Live Sonarr / Radarr Downloads directly inside Watchlist */}
+      {showLiveDownloads && (
+        <LiveDownloadsBar
+          items={downloads.items}
+          loading={downloads.loading}
+          onRefresh={downloads.refresh}
+          onOpenAnimeById={(id) => {
+            const found = data?.items.find((x) => x.id === id);
+            if (found) onOpenDetail(found);
+          }}
+        />
+      )}
+
       {/* PURE 2:3 POSTER WALL (Desktop, Tablet & Mobile) */}
       {isLoading ? (
         <PosterWallSkeleton count={10} />
@@ -259,6 +282,7 @@ export function WatchlistPage({
               key={anime.id}
               anime={anime}
               index={idx}
+              activeDownload={showLiveDownloads ? downloads.byAnimeId.get(anime.id) || null : null}
               onOpenDetail={onOpenDetail}
               onWatchNow={onWatchNow}
               onQuickIncrementEp={onQuickIncrementEp}

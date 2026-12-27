@@ -12,9 +12,18 @@ import {
   Send,
   BrainCircuit,
   Sparkles,
+  Film,
+  Activity,
+  Database,
 } from 'lucide-react';
 import { api } from '../api';
-import type { IntegrationSettingsResponse, UnimportedPlexItem } from '../types';
+import type {
+  IntegrationSettingsResponse,
+  UnimportedPlexItem,
+  UnimportedJellyfinItem,
+  SyncRunRecord,
+  UserMediaServerLink,
+} from '../types';
 
 interface Props {
   isAdmin: boolean;
@@ -23,16 +32,34 @@ interface Props {
 
 export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
   const [data, setData] = useState<IntegrationSettingsResponse | null>(null);
+  const [syncRuns, setSyncRuns] = useState<SyncRunRecord[]>([]);
+  const [userLinks, setUserLinks] = useState<Record<string, UserMediaServerLink>>({});
+  const [jobs, setJobs] = useState<
+    { id: number; job_type: string; status: string; progress_pct: number; progress_msg: string; last_error: string | null }[]
+  >([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Form states
+  // Plex form
   const [plexUrl, setPlexUrl] = useState('');
   const [plexToken, setPlexToken] = useState('');
   const [plexSection, setPlexSection] = useState('');
   const [plexPoll, setPlexPoll] = useState('20');
+  const [plexWebhookSecret, setPlexWebhookSecret] = useState('');
   const [plexSections, setPlexSections] = useState<{ id: string; title: string; type: string }[]>([]);
 
+  // Jellyfin form
+  const [jfUrl, setJfUrl] = useState('');
+  const [jfApiKey, setJfApiKey] = useState('');
+  const [jfUserId, setJfUserId] = useState('');
+  const [jfLibraryId, setJfLibraryId] = useState('');
+  const [jfPoll, setJfPoll] = useState('20');
+  const [jfWebhookSecret, setJfWebhookSecret] = useState('');
+  const [jfUsers, setJfUsers] = useState<{ id: string; name: string; isAdmin: boolean }[]>([]);
+  const [jfLibraries, setJfLibraries] = useState<{ id: string; title: string; type: string }[]>([]);
+  const [myJfUserId, setMyJfUserId] = useState('');
+
+  // Sonarr & Radarr form
   const [sonarrUrl, setSonarrUrl] = useState('');
   const [sonarrKey, setSonarrKey] = useState('');
   const [sonarrRoot, setSonarrRoot] = useState('');
@@ -50,29 +77,45 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
     rootFolders: { id: number; path: string }[];
     qualityProfiles: { id: number; name: string }[];
   } | null>(null);
+  const [allowNonAdminArr, setAllowNonAdminArr] = useState(false);
 
+  // Notifications & Optional LLM
   const [ntfyUrl, setNtfyUrl] = useState('');
   const [ntfyToken, setNtfyToken] = useState('');
   const [discordUrl, setDiscordUrl] = useState('');
-
-  // v3.2: Local LLM / note-signal analysis
   const [llmProvider, setLlmProvider] = useState('ollama');
   const [llmBaseUrl, setLlmBaseUrl] = useState('');
   const [llmModel, setLlmModel] = useState('');
   const [llmApiKey, setLlmApiKey] = useState('');
   const [llmTimeout, setLlmTimeout] = useState('2500');
 
-  // Plex one-click import state
-  const [unimported, setUnimported] = useState<UnimportedPlexItem[] | null>(null);
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  // Unimported lists
+  const [unimportedPlex, setUnimportedPlex] = useState<UnimportedPlexItem[] | null>(null);
+  const [selectedPlexKeys, setSelectedPlexKeys] = useState<Set<string>>(new Set());
+  const [unimportedJf, setUnimportedJf] = useState<UnimportedJellyfinItem[] | null>(null);
+  const [selectedJfIds, setSelectedJfIds] = useState<Set<string>>(new Set());
 
   async function load() {
-    const res = await api.getIntegrations();
+    const [res, status, jobRes] = await Promise.all([
+      api.getIntegrations(),
+      api.getSyncStatus().catch(() => ({ links: {} as Record<string, UserMediaServerLink>, runs: [] as SyncRunRecord[] })),
+      api.getJobs().catch(() => ({ jobs: [] })),
+    ]);
     setData(res);
+    setSyncRuns(status.runs || []);
+    setUserLinks(status.links || {});
+    setJobs(jobRes.jobs || []);
+    setMyJfUserId(status.links?.jellyfin?.external_user_id || '');
+    setAllowNonAdminArr(Boolean(res.allowNonAdminArr));
+
     const s = res.settings;
     setPlexUrl(String(s.plex_url || ''));
     setPlexSection(String(s.plex_library_section_id || ''));
     setPlexPoll(String(s.plex_poll_interval_min || '20'));
+    setJfUrl(String(s.jellyfin_url || ''));
+    setJfUserId(String(s.jellyfin_user_id || ''));
+    setJfLibraryId(String(s.jellyfin_library_id || ''));
+    setJfPoll(String(s.jellyfin_poll_interval_min || '20'));
     setSonarrUrl(String(s.sonarr_url || ''));
     setSonarrRoot(String(s.sonarr_root_folder || ''));
     setSonarrProfile(String(s.sonarr_quality_profile_id || ''));
@@ -98,8 +141,15 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
       await api.saveIntegrations({
         plex_url: plexUrl,
         ...(plexToken ? { plex_token: plexToken } : {}),
+        ...(plexWebhookSecret ? { plex_webhook_secret: plexWebhookSecret } : {}),
         plex_library_section_id: plexSection,
         plex_poll_interval_min: plexPoll,
+        jellyfin_url: jfUrl,
+        ...(jfApiKey ? { jellyfin_api_key: jfApiKey } : {}),
+        ...(jfWebhookSecret ? { jellyfin_webhook_secret: jfWebhookSecret } : {}),
+        jellyfin_user_id: jfUserId,
+        jellyfin_library_id: jfLibraryId,
+        jellyfin_poll_interval_min: jfPoll,
         sonarr_url: sonarrUrl,
         ...(sonarrKey ? { sonarr_api_key: sonarrKey } : {}),
         sonarr_root_folder: sonarrRoot,
@@ -108,6 +158,7 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         ...(radarrKey ? { radarr_api_key: radarrKey } : {}),
         radarr_root_folder: radarrRoot,
         radarr_quality_profile_id: radarrProfile,
+        allow_non_admin_arr: allowNonAdminArr,
         ntfy_url: ntfyUrl,
         ...(ntfyToken ? { ntfy_token: ntfyToken } : {}),
         ...(discordUrl ? { discord_webhook_url: discordUrl } : {}),
@@ -118,12 +169,15 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         llm_timeout_ms: llmTimeout,
       });
       setPlexToken('');
+      setPlexWebhookSecret('');
+      setJfApiKey('');
+      setJfWebhookSecret('');
       setSonarrKey('');
       setRadarrKey('');
       setNtfyToken('');
       setDiscordUrl('');
       await load();
-      setMsg({ ok: true, text: 'Integration settings saved & polling updated.' });
+      setMsg({ ok: true, text: 'Integration settings saved & background polling updated.' });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : 'Save failed' });
     } finally {
@@ -146,35 +200,21 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
     }
   }
 
-  async function handleTestLlm() {
+  async function handleTestJellyfin() {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api.testLlm({
-        provider: llmProvider,
-        base_url: llmBaseUrl || undefined,
-        model: llmModel || undefined,
-        api_key: llmApiKey || undefined,
-        timeout_ms: Number(llmTimeout) || undefined,
+      const r = await api.testJellyfin({ url: jfUrl, apiKey: jfApiKey || undefined });
+      setJfUsers(r.users);
+      setJfLibraries(r.libraries);
+      if (!jfUserId && r.users[0]) setJfUserId(r.users[0].id);
+      if (!jfLibraryId && r.libraries[0]) setJfLibraryId(r.libraries[0].id);
+      setMsg({
+        ok: true,
+        text: `Connected to ${r.serverName} v${r.serverVersion} (${r.users.length} users, ${r.libraries.length} libraries).`,
       });
-      setMsg({ ok: r.ok, text: r.ok ? `LLM reachable (signalCount ${r.signalCount}, ${r.latencyMs}ms).` : r.error || 'LLM test failed.' });
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'LLM test failed' });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleAnalyzeLibrary() {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await api.analyzeLibrarySignals();
-      setMsg({ ok: true, text: `Analyzed ${r.analyzed} title(s) via ${r.source}. Active signals: ${r.activeSignals}.` });
-      await load();
-      onChanged();
-    } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Analysis failed' });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Jellyfin connection failed' });
     } finally {
       setBusy(false);
     }
@@ -189,38 +229,55 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
       await load();
       onChanged();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Sync failed' });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Plex sync failed' });
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleLoadUnimported() {
+  async function handleSyncJellyfin() {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await api.getUnimportedPlex();
-      setUnimported(r.items);
-      setSelectedKeys(new Set(r.items.map((i) => i.ratingKey)));
-    } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not fetch Plex library' });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleImportSelected() {
-    if (selectedKeys.size === 0) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const r = await api.importPlexItems([...selectedKeys]);
-      setMsg({ ok: true, text: `Imported ${r.imported} anime from Plex with AniList metadata & audio check.` });
-      setUnimported(null);
+      const r = await api.syncJellyfin();
+      setMsg({ ok: true, text: r.summary });
       await load();
       onChanged();
     } catch (e) {
-      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Import failed' });
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Jellyfin sync failed' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveMyJellyfinMapping() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.updateUserMediaLink('jellyfin', {
+        external_user_id: myJfUserId.trim(),
+        enabled: true,
+        auto_sync: true,
+      });
+      await load();
+      setMsg({ ok: true, text: 'Saved your personal Jellyfin User ID mapping.' });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Could not update mapping' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncArr() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api.syncArrStatus();
+      setMsg({ ok: true, text: `Synced Sonarr monitoring & file counts for ${r.matched} tracked series.` });
+      await load();
+      onChanged();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Sonarr status sync failed' });
     } finally {
       setBusy(false);
     }
@@ -247,6 +304,42 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
       setMsg({ ok: true, text: `Connected to ${r.appName} v${r.version}!` });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : `${type} connection failed` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncMappingsDataset() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.syncCommunityMappingDataset();
+      setMsg({ ok: true, text: 'Queued community AniList/MAL/AniDB/TVDB cross-reference dataset sync.' });
+      await load();
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Mapping sync failed' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestLlm() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api.testLlm({
+        provider: llmProvider,
+        base_url: llmBaseUrl || undefined,
+        model: llmModel || undefined,
+        api_key: llmApiKey || undefined,
+        timeout_ms: Number(llmTimeout) || undefined,
+      });
+      setMsg({
+        ok: r.ok,
+        text: r.ok ? `LLM reachable (${r.signalCount} signals, ${r.latencyMs}ms).` : r.error || 'LLM test failed.',
+      });
+    } catch (e) {
+      setMsg({ ok: false, text: e instanceof Error ? e.message : 'LLM test failed' });
     } finally {
       setBusy(false);
     }
@@ -282,9 +375,86 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         </div>
       )}
 
+      {/* Synchronization Visibility Dashboard */}
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0B0E1E]/90 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-emerald-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+              Synchronization Status &amp; Idempotency Telemetry
+            </h3>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSyncMappingsDataset}
+              className="ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.12]"
+            >
+              <Database className="h-3 w-3 text-violet-300" /> Refresh TVDB/AniDB Crossref
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(['plex', 'jellyfin'] as const).map((prov) => {
+            const link = userLinks[prov];
+            const lastRun = syncRuns.find((r) => r.provider === prov);
+            return (
+              <div key={prov} className="rounded-xl border border-white/[0.07] bg-[#060711] p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold capitalize text-white">{prov}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      link?.last_status === 'ok'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : link?.last_status === 'error'
+                        ? 'bg-rose-500/15 text-rose-300'
+                        : 'bg-white/[0.08] text-slate-400'
+                    }`}
+                  >
+                    {link?.last_status || 'never synced'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 tabular-nums">
+                  Last sync: {link?.last_synced_at ? new Date(link.last_synced_at).toLocaleString() : '—'}
+                </p>
+                {lastRun && (
+                  <div className="grid grid-cols-5 gap-1 pt-1 text-center text-[10px] tabular-nums">
+                    <div className="rounded-lg bg-white/[0.03] py-1">
+                      <p className="font-bold text-emerald-300">{lastRun.imported_count}</p>
+                      <p className="text-slate-500">Imp</p>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] py-1">
+                      <p className="font-bold text-sky-300">{lastRun.updated_count}</p>
+                      <p className="text-slate-500">Upd</p>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] py-1">
+                      <p className="font-bold text-slate-300">{lastRun.skipped_count}</p>
+                      <p className="text-slate-500">Skip</p>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] py-1">
+                      <p className="font-bold text-violet-300">{lastRun.duplicates_prevented}</p>
+                      <p className="text-slate-500">Dedup</p>
+                    </div>
+                    <div className="rounded-lg bg-white/[0.03] py-1">
+                      <p className="font-bold text-rose-300">{lastRun.failed_count}</p>
+                      <p className="text-slate-500">Fail</p>
+                    </div>
+                  </div>
+                )}
+                {link?.last_error && (
+                  <p className="text-[11px] text-rose-300">Error: {link.last_error}</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Plex Card */}
       <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Tv className="h-4 w-4 text-amber-400" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-white">Plex Media Server</h3>
@@ -295,19 +465,28 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
                 type="button"
                 disabled={busy}
                 onClick={handleSyncPlex}
-                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-300 ring-1 ring-inset ring-amber-500/30 hover:bg-amber-500/25"
+                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-amber-500/15 px-3 text-[11px] font-semibold text-amber-300 ring-1 ring-inset ring-amber-500/30 hover:bg-amber-500/25"
               >
-                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />
-                Sync Now
+                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} /> Sync Now
               </button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleLoadUnimported}
-                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white/[0.06] px-2.5 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await api.getUnimportedPlex();
+                    setUnimportedPlex(r.items);
+                    setSelectedPlexKeys(new Set(r.items.map((i) => i.ratingKey)));
+                  } catch (e) {
+                    setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed to load Plex library' });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
               >
-                <Download className="h-3 w-3" />
-                Import
+                <Download className="h-3 w-3" /> Import
               </button>
             </div>
           )}
@@ -320,7 +499,7 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
               value={plexUrl}
               onChange={(e) => setPlexUrl(e.target.value)}
               placeholder="Plex URL (e.g. http://192.168.1.50:32400)"
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+              className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
             />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
@@ -328,23 +507,23 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
                 value={plexToken}
                 onChange={(e) => setPlexToken(e.target.value)}
                 placeholder={s.plex_token_configured ? `X-Plex-Token (${s.plex_token_hint})` : 'X-Plex-Token'}
-                className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleTestPlex}
-                className="ac-press inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
+                className="ac-press inline-flex min-h-[40px] items-center justify-center rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
               >
-                Test & Load Libraries
+                Test &amp; Load Libraries
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {plexSections.length > 0 ? (
                 <select
                   value={plexSection}
                   onChange={(e) => setPlexSection(e.target.value)}
-                  className="ac-select rounded-xl border border-white/[0.10] bg-[#060711] h-10 pl-3 text-xs text-white"
+                  className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white"
                 >
                   {plexSections.map((sec) => (
                     <option key={sec.id} value={sec.id}>
@@ -358,78 +537,82 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
                   value={plexSection}
                   onChange={(e) => setPlexSection(e.target.value)}
                   placeholder="Library Section ID (e.g. 2)"
-                  className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+                  className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
                 />
               )}
               <select
                 value={plexPoll}
                 onChange={(e) => setPlexPoll(e.target.value)}
-                className="ac-select rounded-xl border border-white/[0.10] bg-[#060711] h-10 pl-3 text-xs text-white"
+                className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white"
               >
                 <option value="15">Poll every 15 min</option>
                 <option value="20">Poll every 20 min</option>
                 <option value="30">Poll every 30 min</option>
                 <option value="0">Manual sync only</option>
               </select>
+              <input
+                type="password"
+                value={plexWebhookSecret}
+                onChange={(e) => setPlexWebhookSecret(e.target.value)}
+                placeholder={s.plex_webhook_secret_configured ? `Webhook Secret (${s.plex_webhook_secret_hint})` : 'Webhook Secret (optional)'}
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+              />
             </div>
           </div>
         )}
 
-        {/* Unimported Plex Checklist */}
-        {unimported && (
-          <div className="mt-2 rounded-xl border border-amber-500/25 bg-[#07090D] p-3 space-y-2">
+        {unimportedPlex && (
+          <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#07090D] p-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-200">
-                {unimported.length} Unimported Anime on Plex
-              </span>
-              <button
-                type="button"
-                onClick={() => setUnimported(null)}
-                className="ac-press inline-flex min-h-[36px] items-center rounded-lg px-2 text-[11px] font-semibold text-slate-400 hover:bg-white/[0.08] hover:text-white"
-              >
+              <span className="text-xs font-bold text-amber-200">{unimportedPlex.length} Unimported Anime on Plex</span>
+              <button type="button" onClick={() => setUnimportedPlex(null)} className="text-xs text-slate-400 hover:text-white">
                 Close
               </button>
             </div>
-            {unimported.length === 0 ? (
-              <p className="text-xs text-slate-400">Everything in your Plex Anime library is already in Moonlit!</p>
+            {unimportedPlex.length === 0 ? (
+              <p className="text-xs text-slate-400">Everything in Plex is already in Moonlit.</p>
             ) : (
               <>
-                <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
-                  {unimported.map((item) => {
-                    const checked = selectedKeys.has(item.ratingKey);
-                    return (
-                      <label
-                        key={item.ratingKey}
-                        className="flex min-h-[36px] cursor-pointer items-center justify-between rounded-lg px-2 text-xs hover:bg-white/[0.04]"
-                      >
-                        <span className="flex items-center gap-2 text-slate-200">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              const next = new Set(selectedKeys);
-                              if (checked) next.delete(item.ratingKey);
-                              else next.add(item.ratingKey);
-                              setSelectedKeys(next);
-                            }}
-                          />
-                          <span className="truncate">{item.title}</span>
-                          {item.year && <span className="text-[10px] text-slate-500">({item.year})</span>}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          {item.watched}/{item.episodes} ep
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div className="max-h-40 space-y-1 overflow-y-auto">
+                  {unimportedPlex.map((item) => (
+                    <label key={item.ratingKey} className="flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs hover:bg-white/[0.04]">
+                      <span className="flex items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={selectedPlexKeys.has(item.ratingKey)}
+                          onChange={() => {
+                            const next = new Set(selectedPlexKeys);
+                            if (next.has(item.ratingKey)) next.delete(item.ratingKey);
+                            else next.add(item.ratingKey);
+                            setSelectedPlexKeys(next);
+                          }}
+                        />
+                        {item.title}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{item.watched}/{item.episodes} ep</span>
+                    </label>
+                  ))}
                 </div>
                 <button
                   type="button"
-                  disabled={busy || selectedKeys.size === 0}
-                  onClick={handleImportSelected}
-                  className="ac-press w-full rounded-xl bg-amber-500 min-h-[44px] py-2 text-xs font-bold text-[#07090D] hover:bg-amber-400 disabled:opacity-50"
+                  disabled={busy || selectedPlexKeys.size === 0}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const r = await api.importPlexItems([...selectedPlexKeys]);
+                      setMsg({ ok: true, text: `Imported ${r.imported} anime from Plex.` });
+                      setUnimportedPlex(null);
+                      await load();
+                      onChanged();
+                    } catch (e) {
+                      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Import failed' });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="ac-press min-h-[40px] w-full rounded-xl bg-amber-500 text-xs font-bold text-[#07090D]"
                 >
-                  Import {selectedKeys.size} Selected Anime
+                  Import {selectedPlexKeys.size} Selected
                 </button>
               </>
             )}
@@ -437,60 +620,282 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         )}
       </div>
 
-      {/* Sonarr & Radarr Direct Card */}
+      {/* Jellyfin Card */}
+      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Film className="h-4 w-4 text-violet-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-white">Jellyfin Media Server</h3>
+          </div>
+          {data?.jellyfinConfigured && (
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSyncJellyfin}
+                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-violet-500/15 px-3 text-[11px] font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/30 hover:bg-violet-500/25"
+              >
+                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} /> Sync Now
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await api.getUnimportedJellyfin();
+                    setUnimportedJf(r.items);
+                    setSelectedJfIds(new Set(r.items.map((i) => i.itemId)));
+                  } catch (e) {
+                    setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed to load Jellyfin library' });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-200 hover:bg-white/10"
+              >
+                <Download className="h-3 w-3" /> Import
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Per-user Jellyfin account mapping (isolates watch history per user!) */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.06] bg-[#060711] p-3">
+          <input
+            type="text"
+            value={myJfUserId}
+            onChange={(e) => setMyJfUserId(e.target.value)}
+            placeholder="Your personal Jellyfin User ID (optional override for multi-user isolation)"
+            className="h-9 min-w-[200px] flex-1 rounded-lg border border-white/10 bg-[#0B0E1E] px-3 text-xs text-white placeholder-slate-500"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleSaveMyJellyfinMapping}
+            className="ac-press inline-flex min-h-[36px] items-center rounded-lg bg-violet-600 px-3 text-xs font-bold text-white hover:bg-violet-500"
+          >
+            Save My Link
+          </button>
+        </div>
+
+        {isAdmin && (
+          <div className="space-y-2.5">
+            <input
+              type="url"
+              value={jfUrl}
+              onChange={(e) => setJfUrl(e.target.value)}
+              placeholder="Jellyfin URL (e.g. http://192.168.1.50:8096)"
+              className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="password"
+                value={jfApiKey}
+                onChange={(e) => setJfApiKey(e.target.value)}
+                placeholder={s.jellyfin_api_key_configured ? `API Key (${s.jellyfin_api_key_hint})` : 'Jellyfin API Key'}
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleTestJellyfin}
+                className="ac-press inline-flex min-h-[40px] items-center justify-center rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
+              >
+                Test &amp; Load Users / Libraries
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {jfUsers.length > 0 ? (
+                <select
+                  value={jfUserId}
+                  onChange={(e) => setJfUserId(e.target.value)}
+                  className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white"
+                >
+                  {jfUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      User: {u.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={jfUserId}
+                  onChange={(e) => setJfUserId(e.target.value)}
+                  placeholder="Default Jellyfin User ID"
+                  className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+                />
+              )}
+
+              {jfLibraries.length > 0 ? (
+                <select
+                  value={jfLibraryId}
+                  onChange={(e) => setJfLibraryId(e.target.value)}
+                  className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white"
+                >
+                  <option value="">All Libraries</option>
+                  {jfLibraries.map((lib) => (
+                    <option key={lib.id} value={lib.id}>
+                      {lib.title} ({lib.type})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={jfLibraryId}
+                  onChange={(e) => setJfLibraryId(e.target.value)}
+                  placeholder="Anime Library ID (optional)"
+                  className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+                />
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={jfPoll}
+                onChange={(e) => setJfPoll(e.target.value)}
+                className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white"
+              >
+                <option value="15">Poll every 15 min</option>
+                <option value="20">Poll every 20 min</option>
+                <option value="30">Poll every 30 min</option>
+                <option value="0">Manual sync only</option>
+              </select>
+              <input
+                type="password"
+                value={jfWebhookSecret}
+                onChange={(e) => setJfWebhookSecret(e.target.value)}
+                placeholder={s.jellyfin_webhook_secret_configured ? `Webhook Secret (${s.jellyfin_webhook_secret_hint})` : 'Webhook Secret (optional)'}
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {unimportedJf && (
+          <div className="space-y-2 rounded-xl border border-violet-500/25 bg-[#07090D] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-violet-200">{unimportedJf.length} Unimported Anime on Jellyfin</span>
+              <button type="button" onClick={() => setUnimportedJf(null)} className="text-xs text-slate-400 hover:text-white">
+                Close
+              </button>
+            </div>
+            {unimportedJf.length === 0 ? (
+              <p className="text-xs text-slate-400">Everything in Jellyfin is already in Moonlit.</p>
+            ) : (
+              <>
+                <div className="max-h-40 space-y-1 overflow-y-auto">
+                  {unimportedJf.map((item) => (
+                    <label key={item.itemId} className="flex cursor-pointer items-center justify-between rounded px-2 py-1 text-xs hover:bg-white/[0.04]">
+                      <span className="flex items-center gap-2 text-slate-200">
+                        <input
+                          type="checkbox"
+                          checked={selectedJfIds.has(item.itemId)}
+                          onChange={() => {
+                            const next = new Set(selectedJfIds);
+                            if (next.has(item.itemId)) next.delete(item.itemId);
+                            else next.add(item.itemId);
+                            setSelectedJfIds(next);
+                          }}
+                        />
+                        {item.title}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{item.episodes} ep</span>
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || selectedJfIds.size === 0}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const r = await api.importJellyfinItems([...selectedJfIds]);
+                      setMsg({ ok: true, text: `Imported ${r.imported} anime from Jellyfin.` });
+                      setUnimportedJf(null);
+                      await load();
+                      onChanged();
+                    } catch (e) {
+                      setMsg({ ok: false, text: e instanceof Error ? e.message : 'Import failed' });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="ac-press min-h-[40px] w-full rounded-xl bg-violet-500 text-xs font-bold text-white"
+                >
+                  Import {selectedJfIds.size} Selected
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Sonarr & Radarr Card */}
       {isAdmin && (
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Server className="h-4 w-4 text-sky-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white">Sonarr & Radarr (Direct Requests)</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Server className="h-4 w-4 text-sky-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white">Sonarr &amp; Radarr Acquisition</h3>
+            </div>
+            {data?.sonarrConfigured && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSyncArr}
+                className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-full bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-300 ring-1 ring-inset ring-sky-400/30 hover:bg-sky-500/25"
+              >
+                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} /> Sync Status
+              </button>
+            )}
           </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={allowNonAdminArr}
+              onChange={(e) => setAllowNonAdminArr(e.target.checked)}
+              className="h-4 w-4 rounded border-white/20 bg-[#060711]"
+            />
+            Allow non-admin users to monitor seasons &amp; grab releases in Sonarr/Radarr
+          </label>
 
           {/* Sonarr */}
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold text-slate-400">Sonarr (TV & Series)</p>
+            <p className="text-[11px] font-semibold text-slate-400">Sonarr (TV, Split-Cour &amp; OVAs)</p>
             <input
               type="url"
               value={sonarrUrl}
               onChange={(e) => setSonarrUrl(e.target.value)}
               placeholder="Sonarr URL (e.g. http://192.168.1.50:8989)"
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+              className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="password"
                 value={sonarrKey}
                 onChange={(e) => setSonarrKey(e.target.value)}
                 placeholder={s.sonarr_api_key_configured ? `API Key (${s.sonarr_api_key_hint})` : 'Sonarr API Key'}
-                className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => handleTestArr('sonarr')}
-                className="ac-press inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
+                className="ac-press inline-flex min-h-[40px] items-center justify-center rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
               >
                 Test Sonarr
               </button>
             </div>
             {sonarrMeta && (
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={sonarrRoot}
-                  onChange={(e) => setSonarrRoot(e.target.value)}
-                  className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-2.5 text-xs text-white"
-                >
-                  {sonarrMeta.rootFolders.map((r) => (
-                    <option key={r.id} value={r.path}>{r.path}</option>
-                  ))}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select value={sonarrRoot} onChange={(e) => setSonarrRoot(e.target.value)} className="ac-select h-10 w-full rounded-xl border border-white/10 bg-[#07090D] pl-3 text-xs text-white">
+                  {sonarrMeta.rootFolders.map((r) => <option key={r.id} value={r.path}>{r.path}</option>)}
                 </select>
-                <select
-                  value={sonarrProfile}
-                  onChange={(e) => setSonarrProfile(e.target.value)}
-                  className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-2.5 text-xs text-white"
-                >
-                  {sonarrMeta.qualityProfiles.map((q) => (
-                    <option key={q.id} value={String(q.id)}>{q.name}</option>
-                  ))}
+                <select value={sonarrProfile} onChange={(e) => setSonarrProfile(e.target.value)} className="ac-select h-10 w-full rounded-xl border border-white/10 bg-[#07090D] pl-3 text-xs text-white">
+                  {sonarrMeta.qualityProfiles.map((q) => <option key={q.id} value={String(q.id)}>{q.name}</option>)}
                 </select>
               </div>
             )}
@@ -504,44 +909,32 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
               value={radarrUrl}
               onChange={(e) => setRadarrUrl(e.target.value)}
               placeholder="Radarr URL (e.g. http://192.168.1.50:7878)"
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+              className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="password"
                 value={radarrKey}
                 onChange={(e) => setRadarrKey(e.target.value)}
                 placeholder={s.radarr_api_key_configured ? `API Key (${s.radarr_api_key_hint})` : 'Radarr API Key'}
-                className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
+                className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white placeholder-slate-500"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => handleTestArr('radarr')}
-                className="ac-press inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
+                className="ac-press inline-flex min-h-[40px] items-center justify-center rounded-xl bg-white/[0.07] px-3 text-xs font-semibold text-white hover:bg-white/15"
               >
                 Test Radarr
               </button>
             </div>
             {radarrMeta && (
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={radarrRoot}
-                  onChange={(e) => setRadarrRoot(e.target.value)}
-                  className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-2.5 text-xs text-white"
-                >
-                  {radarrMeta.rootFolders.map((r) => (
-                    <option key={r.id} value={r.path}>{r.path}</option>
-                  ))}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select value={radarrRoot} onChange={(e) => setRadarrRoot(e.target.value)} className="ac-select h-10 w-full rounded-xl border border-white/10 bg-[#07090D] pl-3 text-xs text-white">
+                  {radarrMeta.rootFolders.map((r) => <option key={r.id} value={r.path}>{r.path}</option>)}
                 </select>
-                <select
-                  value={radarrProfile}
-                  onChange={(e) => setRadarrProfile(e.target.value)}
-                  className="rounded-xl border border-white/10 bg-[#07090D] h-10 px-2.5 text-xs text-white"
-                >
-                  {radarrMeta.qualityProfiles.map((q) => (
-                    <option key={q.id} value={String(q.id)}>{q.name}</option>
-                  ))}
+                <select value={radarrProfile} onChange={(e) => setRadarrProfile(e.target.value)} className="ac-select h-10 w-full rounded-xl border border-white/10 bg-[#07090D] pl-3 text-xs text-white">
+                  {radarrMeta.qualityProfiles.map((q) => <option key={q.id} value={String(q.id)}>{q.name}</option>)}
                 </select>
               </div>
             )}
@@ -549,117 +942,52 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         </div>
       )}
 
-      {/* Local LLM / Note-Signal Analysis Card (v3.2) */}
-      <div className="rounded-2xl border border-violet-500/20 bg-violet-500/[0.06] p-4 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BrainCircuit className="h-4 w-4 text-violet-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-white">Note-Signal Analysis</h3>
-          </div>
-          {isAdmin && (
+      {/* Optional Local LLM / Ollama Enhancement */}
+      {isAdmin && (
+        <div className="rounded-2xl border border-violet-500/20 bg-violet-500/[0.05] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BrainCircuit className="h-4 w-4 text-violet-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white">Optional Ollama / LLM Refinement</h3>
+            </div>
             <button
               type="button"
               disabled={busy}
               onClick={handleTestLlm}
-              className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-violet-500/15 px-2.5 text-[11px] font-semibold text-violet-300 ring-1 ring-inset ring-violet-500/30 hover:bg-violet-500/25 disabled:opacity-40"
+              className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-full bg-violet-500/15 px-3 text-[11px] font-semibold text-violet-300 ring-1 ring-inset ring-violet-500/30 hover:bg-violet-500/25"
             >
-              <Send className="h-3 w-3" /> Test LLM
+              <Send className="h-3 w-3" /> Test
             </button>
-          )}
-        </div>
-        <p className="text-[11px] leading-relaxed text-slate-400">
-          {isAdmin
-            ? 'Optional Ollama (local) or OpenAI-compatible endpoint. Off by default — the offline lexicon is always used. Secrets are stored server-side only.'
-            : 'Extracts taste signals from your liked/disliked summaries and notes using the built-in offline lexicon (plus admin-configured LLM if enabled).'}
-        </p>
-        {isAdmin && (
-          <>
-            <select value={llmProvider} onChange={(e) => setLlmProvider(e.target.value)} className="ac-select rounded-xl border border-white/[0.10] bg-[#060711] h-10 pl-3 text-xs text-white">
+          </div>
+          <p className="text-[11px] text-slate-400">
+            Not required — Moonlit uses built-in local ONNX embeddings &amp; note analysis by default.
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <select value={llmProvider} onChange={(e) => setLlmProvider(e.target.value)} className="ac-select h-10 rounded-xl border border-white/[0.10] bg-[#060711] pl-3 text-xs text-white">
               <option value="ollama">Ollama (local)</option>
               <option value="openai">OpenAI-compatible</option>
             </select>
-            <input
-              type="url"
-              value={llmBaseUrl}
-              onChange={(e) => setLlmBaseUrl(e.target.value)}
-              placeholder="LLM base URL (e.g. http://localhost:11434)"
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
-            />
-            <input
-              type="text"
-              value={llmModel}
-              onChange={(e) => setLlmModel(e.target.value)}
-              placeholder="LLM model name (e.g. llama3.2)"
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
-            />
-            <input
-              type="password"
-              value={llmApiKey}
-              onChange={(e) => setLlmApiKey(e.target.value)}
-              placeholder={
-                s.llm_api_key_configured
-                  ? `API Key (${s.llm_api_key_hint})`
-                  : 'API key (OpenAI-compatible only, optional)'
-              }
-              className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
-            />
-            <input
-              type="number"
-              min={500}
-              step={500}
-              value={llmTimeout}
-              onChange={(e) => setLlmTimeout(e.target.value)}
-              placeholder="Timeout (ms, default 2500)"
-              className="w-32 rounded-xl border border-white/10 bg-[#07090D] h-10 px-2.5 text-xs text-white"
-            />
-          </>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleAnalyzeLibrary}
-          className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-40"
-        >
-          <Sparkles className="h-3.5 w-3.5" /> Analyze my library (one-time)
-        </button>
-      </div>
+            <input type="text" value={llmModel} onChange={(e) => setLlmModel(e.target.value)} placeholder="Model (e.g. llama3.2)" className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white" />
+            <input type="url" value={llmBaseUrl} onChange={(e) => setLlmBaseUrl(e.target.value)} placeholder="Base URL (e.g. http://localhost:11434)" className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white" />
+            <input type="password" value={llmApiKey} onChange={(e) => setLlmApiKey(e.target.value)} placeholder={s.llm_api_key_configured ? `API Key (${s.llm_api_key_hint})` : 'API Key (optional)'} className="h-10 rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white" />
+          </div>
+        </div>
+      )}
 
-      {/* Push Notifications Card */}
+      {/* Push Notifications */}
       {isAdmin && (
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Bell className="h-4 w-4 text-violet-400" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white">Push Alerts (ntfy / Discord)</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white">Push Webhooks (ntfy / Discord)</h3>
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleTestNotify}
-              className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full bg-violet-500/15 px-2.5 text-[11px] font-semibold text-violet-300 ring-1 ring-inset ring-violet-500/30 hover:bg-violet-500/25"
-            >
-              <Send className="h-3 w-3" />
-              Test Alert
+            <button type="button" disabled={busy} onClick={handleTestNotify} className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-full bg-violet-500/15 px-3 text-[11px] font-semibold text-violet-300">
+              <Send className="h-3 w-3" /> Test Alert
             </button>
           </div>
-          <input
-            type="url"
-            value={ntfyUrl}
-            onChange={(e) => setNtfyUrl(e.target.value)}
-            placeholder="ntfy Topic URL (e.g. https://ntfy.sh/moonlit-anime-alerts)"
-            className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
-          />
-          <input
-            type="password"
-            value={discordUrl}
-            onChange={(e) => setDiscordUrl(e.target.value)}
-            placeholder={
-              s.discord_webhook_url_configured
-                ? `Discord Webhook (${s.discord_webhook_url_hint})`
-                : 'Discord Webhook URL (optional)'
-            }
-            className="w-full rounded-xl border border-white/10 bg-[#07090D] h-10 px-3 text-xs text-white placeholder-slate-500"
-          />
+          <input type="url" value={ntfyUrl} onChange={(e) => setNtfyUrl(e.target.value)} placeholder="ntfy Topic URL" className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white" />
+          <input type="password" value={discordUrl} onChange={(e) => setDiscordUrl(e.target.value)} placeholder={s.discord_webhook_url_configured ? `Discord Webhook (${s.discord_webhook_url_hint})` : 'Discord Webhook URL'} className="h-10 w-full rounded-xl border border-white/10 bg-[#07090D] px-3 text-xs text-white" />
         </div>
       )}
 
@@ -675,17 +1003,34 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         </button>
       )}
 
-      {/* Recent Sync Log */}
-      {data?.logs && data.logs.length > 0 && (
-        <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3.5 space-y-1.5">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Recent Sync Activity</p>
-          {data.logs.slice(0, 6).map((l) => (
-            <div key={l.id} className="flex items-start justify-between gap-2 text-[11px]">
-              <span className={l.status === 'error' ? 'text-rose-300' : 'text-slate-300'}>
-                <span className="font-mono uppercase text-slate-500">[{l.source}]</span> {l.summary}
-              </span>
-            </div>
-          ))}
+      {/* Background Jobs Queue Monitor */}
+      {jobs.length > 0 && (
+        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-2">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Recent Background Jobs ({jobs.length})
+          </p>
+          <div className="space-y-1.5">
+            {jobs.slice(0, 8).map((j) => (
+              <div key={j.id} className="flex items-center justify-between gap-2 rounded-xl bg-[#060711] px-3 py-2 text-[11px]">
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold text-violet-300">{j.job_type}</span>
+                  {j.progress_msg && <span className="ml-2 text-slate-400">{j.progress_msg}</span>}
+                  {j.last_error && <p className="truncate text-[10px] text-rose-300">{j.last_error}</p>}
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    j.status === 'completed'
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : j.status === 'failed'
+                      ? 'bg-rose-500/15 text-rose-300'
+                      : 'bg-sky-500/15 text-sky-300'
+                  }`}
+                >
+                  {j.status} {j.status === 'running' ? `${j.progress_pct}%` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

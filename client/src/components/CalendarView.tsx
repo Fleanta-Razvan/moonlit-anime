@@ -4,6 +4,7 @@ import { api } from '../api';
 import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
 import { copyToClipboard } from '../utils/clipboard';
 import type { CalendarEpisodeItem } from '../types';
+import { AcquisitionBadge } from './SeasonalChartsView';
 
 interface Props {
   onOpenAnimeById?: (animeId: number) => void;
@@ -153,11 +154,17 @@ export function CalendarView({ onOpenAnimeById }: Props) {
                       <p className="mt-0.5 text-xs font-semibold text-violet-300">
                         Episode {ep.next_airing_episode || '?'} · {formatted}
                       </p>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
                         <span className="uppercase">{ep.watch_status}</span>
+                        <AcquisitionBadge state={ep.acquisition_state} />
                         {ep.plex_available && (
                           <span className="inline-flex items-center gap-1 text-amber-300">
                             <Tv className="h-3 w-3" /> On Plex
+                          </span>
+                        )}
+                        {ep.jellyfin_available && (
+                          <span className="inline-flex items-center gap-1 text-purple-300">
+                            <Tv className="h-3 w-3" /> On Jellyfin
                           </span>
                         )}
                       </div>
@@ -186,11 +193,14 @@ export function CalendarView({ onOpenAnimeById }: Props) {
                     ) : (
                       <div className="h-14 w-10 rounded-lg bg-white/[0.05]" />
                     )}
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <p className="truncate text-xs font-bold text-white">{item.title}</p>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        {item.airing_status === 'NOT_YET_RELEASED' ? 'Not Yet Aired (Monitored)' : item.airing_status}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">
+                          {item.airing_status === 'NOT_YET_RELEASED' ? 'Not Yet Aired' : item.airing_status}
+                        </span>
+                        <AcquisitionBadge state={item.acquisition_state} />
+                      </div>
                     </div>
                   </button>
                 ))}

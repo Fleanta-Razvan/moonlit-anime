@@ -8,8 +8,10 @@ import {
   Info,
   Trophy,
   ChevronRight,
+  Download,
+  Repeat,
 } from 'lucide-react';
-import type { ScoredAnime, TierKey } from '../types';
+import type { ArrDownloadItem, ScoredAnime, TierKey } from '../types';
 import {
   TriggeredPopover,
   useSafeTriangleSubmenu,
@@ -20,6 +22,7 @@ const QUICK_TIERS: TierKey[] = ['S', 'A+', 'A', 'B', 'C'];
 interface Props {
   anime: ScoredAnime;
   index?: number;
+  activeDownload?: ArrDownloadItem | null;
   onOpenDetail: (anime: ScoredAnime) => void;
   onWatchNow?: (anime: ScoredAnime) => void;
   onQuickIncrementEp?: (anime: ScoredAnime) => void;
@@ -31,12 +34,13 @@ interface Props {
 
 /**
  * Pure 2:3 Apple TV / Plex Poster Card:
- * - Zero cluttered pills on poster: ONLY a subtle corner match % badge (plus thin hairline progress if watching)
+ * - Zero cluttered pills on poster: ONLY a subtle corner match % badge (plus thin hairline progress if watching or live download progress)
  * - Desktop hover: gentle poster lift + bottom title/meta reveal + subtle `···` menu with Amazon Safe-Triangle Tier Submenu
  * - Mobile: pure 2:3 artwork + clean single-line title below
  */
 export function PosterCard({
   anime,
+  activeDownload = null,
   onOpenDetail,
   onWatchNow,
   onQuickIncrementEp,
@@ -109,8 +113,47 @@ export function PosterCard({
             {anime.match_score}%
           </span>
 
+          {/* Live Download Overlay Badge inside Watchlist */}
+          {activeDownload && (
+            <div
+              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 rounded-xl bg-[#060711]/92 px-2.5 py-1.5 shadow-lg ring-1 ring-inset ring-sky-400/40 backdrop-blur-sm"
+              title={`${activeDownload.status}: ${activeDownload.percent}% (${activeDownload.downloadedFormatted}/${activeDownload.sizeFormatted})`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-sky-200 tabular-nums">
+                <span className="inline-flex items-center gap-1 truncate capitalize">
+                  <Download className="h-2.5 w-2.5 shrink-0 text-sky-300" />
+                  {activeDownload.status === 'downloading'
+                    ? `${activeDownload.percent}%`
+                    : activeDownload.status}
+                </span>
+                {activeDownload.speedFormatted && (
+                  <span className="shrink-0 text-[9px] text-slate-300">{activeDownload.speedFormatted}</span>
+                )}
+              </div>
+              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/[0.12]">
+                <div
+                  className={`h-full rounded-full ${
+                    activeDownload.status === 'failed'
+                      ? 'bg-rose-500'
+                      : activeDownload.status === 'paused'
+                      ? 'bg-amber-400'
+                      : 'bg-sky-400'
+                  }`}
+                  style={{ width: `${Math.max(4, Math.min(100, activeDownload.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Rewatch subtle pill when rewatched (hidden during active download overlay) */}
+          {!activeDownload && (anime.rewatch_count || 0) > 0 && (
+            <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-0.5 rounded-full bg-[#060711]/88 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30 tabular-nums">
+              <Repeat className="h-2.5 w-2.5" /> {anime.rewatch_count}x
+            </span>
+          )}
+
           {/* Watching hairline progress bar at very bottom edge (Zeigarnik effect) */}
-          {isWatching && (
+          {isWatching && !activeDownload && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/60">
               <div
                 className="h-full bg-violet-400"

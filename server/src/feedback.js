@@ -1,12 +1,8 @@
 /**
- * v3.2 Episode-rating trajectory, note-signal extraction (offline lexicon +
+ * Episode-rating trajectory, note-signal extraction (offline lexicon +
  * optional local LLM), and the local calibration layer.
- *
- * All text analysis stays on the homelab unless the user explicitly configures
- * an external OpenAI-compatible endpoint. Saving anime notes never blocks on the
- * model: the lexicon is instant and LLM analysis is bounded by a short timeout.
  */
-import {
+import db, {
   getIntegrationSettings,
   getSignalCalibrationForUser,
   getAllEpisodeRatingsForUser,
@@ -16,18 +12,20 @@ import {
   recordSignalSeen,
   recordSignalDismissed,
   resetSignalCalibrationForUser,
-  default as db,
 } from './db.js';
 import { DIM_ROLE_MAP, getDimDefsForGenre, detectGenreKey } from './tasteRubric.js';
 
 const FIELD_WEIGHTS = {
   liked_summary: 1.0,
   disliked_summary: 1.0,
-  personal_notes: 0.35,
+  wish_different: 0.95,
+  relationship_notes: 0.85,
+  story_notes: 0.85,
+  favorite_characters: 0.75,
+  favorite_moments: 0.75,
+  personal_notes: 0.45,
 };
 
-// Canonical signal vocabulary. Every extracted signal maps onto the existing
-// 6 genre dimensions and/or dealbreaker flags — no parallel taxonomy.
 export const SIGNAL_VOCAB = [
   {
     key: 'pacing_fast',
@@ -71,7 +69,7 @@ export const SIGNAL_VOCAB = [
     polarity: 'complaint',
     dimKeys: ['post_confession', 'emotional_payoff', 'hype_payoff', 'story_payoff', 'payoff'],
     dealbreakerKey: 'no_milestones',
-    patterns: [/\b(no confession|no payoff|weak ending|unresolved|never gets together|no milestone|cliffhanger)\b/i],
+    patterns: [/\b(no confession|no payoff|weak ending|unresolved|never gets together|no milestone|cliffhanger|without meaningful relationship development)\b/i],
   },
   {
     key: 'atmosphere_strong',
@@ -199,18 +197,24 @@ const OPPOSITE_SIGNAL_KEY = {
   comedy_weak: 'comedy_good',
 };
 
-function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
 
 function isNegated(text, matchIndex) {
   const before = text.slice(Math.max(0, matchIndex - 36), matchIndex).toLowerCase();
   return /\b(no|not|zero|without|never|lacks?|avoid(?:s|ed)?|free of)\s+(?:\w+\s+){0,2}$/.test(before);
 }
 
-/** Deterministic offline keyword/phrase lexicon — instant, zero external calls. */
 export function extractLexiconSignals(anime) {
   const fields = [
     ['liked_summary', anime.liked_summary || ''],
     ['disliked_summary', anime.disliked_summary || ''],
+    ['wish_different', anime.wish_different || ''],
+    ['relationship_notes', anime.relationship_notes || ''],
+    ['story_notes', anime.story_notes || ''],
+    ['favorite_characters', anime.favorite_characters || ''],
+    ['favorite_moments', anime.favorite_moments || ''],
     ['personal_notes', anime.personal_notes || ''],
   ];
   const found = new Map();
@@ -221,7 +225,10 @@ export function extractLexiconSignals(anime) {
       let hit = null;
       for (const pattern of entry.patterns) {
         const m = pattern.exec(text);
-        if (m) { hit = m; break; }
+        if (m) {
+          hit = m;
+          break;
+        }
       }
       if (!hit) continue;
 
@@ -230,33 +237,24 @@ export function extractLexiconSignals(anime) {
       if (negated) {
         const oppKey = OPPOSITE_SIGNAL_KEY[entry.key];
         if (oppKey && VOCAB_BY_KEY.has(oppKey)) {
-          // Remap negated phrases ("no confession" -> milestones_missing,
-          // "no cringe" -> cringe_low, "not funny" -> comedy_weak) cleanly
-          // so they never double-flip polarity or duplicate the opposite entry.
           resolved = VOCAB_BY_KEY.get(oppKey);
-        } else if (entry.polarity === 'complaint' && field !== 'disliked_summary') {
-          // E.g. "no harem", "not too gory" in liked_summary or personal_notes:
-          // absence of a dealbreaker must never be recorded as a complaint.
+        } else if (entry.polarity === 'complaint' && !['disliked_summary', 'wish_different'].includes(field)) {
           continue;
         }
       }
 
-      // Field context is authoritative for liked_summary (+1) and disliked_summary (-1);
-      // personal_notes uses the resolved signal's intrinsic polarity.
       let direction;
-      if (field === 'liked_summary') direction = 1;
-      else if (field === 'disliked_summary') direction = -1;
+      if (['liked_summary', 'favorite_characters', 'favorite_moments'].includes(field)) direction = 1;
+      else if (['disliked_summary', 'wish_different'].includes(field)) direction = -1;
       else direction = resolved.polarity === 'praise' ? 1 : -1;
 
-      // Guard against inverted non-paired match in disliked_summary ("not gripping")
-      if (negated && !OPPOSITE_SIGNAL_KEY[entry.key] && field === 'personal_notes') {
+      if (negated && !OPPOSITE_SIGNAL_KEY[entry.key] && ['personal_notes', 'relationship_notes', 'story_notes'].includes(field)) {
         direction = -direction;
       }
 
       const key = `${resolved.key}:${field}`;
       const isDirectMatch = resolved.key === entry.key;
       const existing = found.get(key);
-      // Prefer direct phrase match (e.g. "no confession") over a remapped substring match ("confession")
       if (!existing || (isDirectMatch && !existing._direct)) {
         found.set(key, {
           signal_key: resolved.key,
@@ -277,7 +275,6 @@ export function extractLexiconSignals(anime) {
   return [...found.values()].map(({ _direct, ...sig }) => sig);
 }
 
-/** Weighted least-squares trajectory over 1–10 episode scores (Ep 1–3 discounted). */
 export function computeEpisodeStats(episodes) {
   const rated = (episodes || [])
     .filter((e) => e.rating !== null && e.rating !== undefined && Number.isFinite(Number(e.rating)))
@@ -313,19 +310,21 @@ export function computeEpisodeStats(episodes) {
 
   let slope = 0;
   if (count >= 2) {
-    // index-weighted regression so gaps between episode numbers don't distort the trend
     let wSum = 0, xSum = 0, ySum = 0, xySum = 0, xxSum = 0;
     rated.forEach((r, idx) => {
-      const w = (r.season === 1 && r.episode <= 3) ? 0.35 : 1;
-      wSum += w; xSum += w * idx; ySum += w * r.rating;
-      xySum += w * idx * r.rating; xxSum += w * idx * idx;
+      const w = r.season === 1 && r.episode <= 3 ? 0.35 : 1;
+      wSum += w;
+      xSum += w * idx;
+      ySum += w * r.rating;
+      xySum += w * idx * r.rating;
+      xxSum += w * idx * idx;
     });
     const denom = wSum * xxSum - xSum * xSum;
     if (Math.abs(denom) > 1e-6) slope = (wSum * xySum - xSum * ySum) / denom;
     slope = clamp(slope, -1.5, 1.5);
   }
 
-  const trend = count < 2 || Math.abs(slope) < 0.12 ? 'steady' : (slope > 0 ? 'rising' : 'falling');
+  const trend = count < 2 || Math.abs(slope) < 0.12 ? 'steady' : slope > 0 ? 'rising' : 'falling';
   const confidence = clamp((count / 6) * (earlyOnly ? 0.45 : 1), 0, 1);
   return {
     rated_count: count,
@@ -341,16 +340,12 @@ export function computeEpisodeStats(episodes) {
   };
 }
 
-/** Forecast the next `horizon` episodes using linear trajectory + taste-dim prior. */
 export function forecastRatings(anime, stats, tastePriorScore, horizon = 3) {
   const prior = clamp(Number(tastePriorScore) || 6.5, 1, 10);
   const sampleConf = stats.confidence || 0;
-  // Convex weights strictly sum to 1.0 (0.35->0.85 recent_avg, 0.65->0.15 taste prior)
-  const wRecent = 0.35 + 0.50 * sampleConf;
+  const wRecent = 0.35 + 0.5 * sampleConf;
   const wPrior = 1 - wRecent;
-  const base = stats.rated_count > 0
-    ? clamp(stats.recent_avg * wRecent + prior * wPrior, 1, 10)
-    : prior;
+  const base = stats.rated_count > 0 ? clamp(stats.recent_avg * wRecent + prior * wPrior, 1, 10) : prior;
   const slope = clamp(stats.slope || 0, -0.9, 0.9) * sampleConf;
   const season = stats.last_season || Number(anime.current_season || 1);
   const startEpisode = Math.max(stats.last_episode || 0, Number(anime.episodes_watched || 0)) + 1;
@@ -374,7 +369,6 @@ export function forecastRatings(anime, stats, tastePriorScore, horizon = 3) {
   return out;
 }
 
-/** Map signal dim keys onto the target genre's dimension keys by key or semantic role. */
 export function mapSignalDimKeys(dimKeys, targetGenreKey) {
   const defs = getDimDefsForGenre(targetGenreKey);
   const direct = new Set(dimKeys || []);
@@ -382,7 +376,6 @@ export function mapSignalDimKeys(dimKeys, targetGenreKey) {
   return defs.filter((d) => direct.has(d.key) || roles.has(DIM_ROLE_MAP[d.key] || d.key)).map((d) => d.key);
 }
 
-/** Apply note-derived signal nudges to a genre's ideal dimension vector (anchors win). */
 export function applySignalsToIdeal(ideal, targetGenreKey, signals, calibration, limitPerDim = 1.2, anchorBaseline = null) {
   const baseline = anchorBaseline || { ...ideal };
   const defs = getDimDefsForGenre(targetGenreKey);
@@ -394,10 +387,6 @@ export function applySignalsToIdeal(ideal, targetGenreKey, signals, calibration,
     const fieldWeight = FIELD_WEIGHTS[s.source_field] ?? 0.35;
     const effectiveStrength = fieldWeight * (calWeight !== undefined ? calWeight : 1) * (s.strength || 1);
     const keys = mapSignalDimKeys(s.dimKeys || vocab?.dimKeys || [], targetGenreKey);
-    // Unified polarity math:
-    // traitSign = +1 for desirable high-quality signals (pacing_fast, cringe_low), -1 for flaws (pacing_slow, cringe_high).
-    // If user complains (direction=-1) about slow pacing (traitSign=-1), traitSign*direction = +1 -> raise ideal.pacing.
-    // If inverted dim (cringe_risk), negate shiftSign so hating high cringe or praising low cringe BOTH lower ideal.cringe_risk.
     const traitSign = vocab?.polarity === 'complaint' ? -1 : 1;
     const dir = s.direction === -1 ? -1 : 1;
     for (const key of keys) {
@@ -412,7 +401,6 @@ export function applySignalsToIdeal(ideal, targetGenreKey, signals, calibration,
   return ideal;
 }
 
-/** Rising reinforces this anime's strong dims; falling penalizes its weak dims. */
 export function applyTrajectoryToIdeal(ideal, animeProfile, stats, limitPerDim = 1.2, anchorBaseline = null) {
   if (!stats || stats.rated_count === 0 || !animeProfile?.dims) return ideal;
   const genreKey = animeProfile.genreKey || detectGenreKey(animeProfile);
@@ -431,7 +419,7 @@ export function applyTrajectoryToIdeal(ideal, animeProfile, stats, limitPerDim =
     const effectiveDim = def.inverted ? 10 - raw : raw;
     const deltaFromMid = (effectiveDim - 6) / 4;
     const baseVal = baseline[key] ?? (def.inverted ? 2 : 8);
-    let targetEffective = def.inverted ? 10 - (ideal[key] ?? baseVal) : (ideal[key] ?? baseVal);
+    let targetEffective = def.inverted ? 10 - (ideal[key] ?? baseVal) : ideal[key] ?? baseVal;
     if (stats.slope > 0 && deltaFromMid > 0) targetEffective += magnitude * deltaFromMid;
     else if (stats.slope < 0 && deltaFromMid < 0) targetEffective -= magnitude * Math.abs(deltaFromMid);
     else continue;
@@ -441,30 +429,33 @@ export function applyTrajectoryToIdeal(ideal, animeProfile, stats, limitPerDim =
   return ideal;
 }
 
-/** Collect active signals + calibration + episode ratings for a user (one query set). */
-export function getSignalContext(userId) {
+export async function getSignalContext(userId) {
   if (!userId) return { byAnime: new Map(), calibration: {}, episodesByAnime: new Map(), textDealbreakers: {} };
-  const all = getAnimeSignalsForUser(userId);
+  const [all, calibration, epRows] = await Promise.all([
+    getAnimeSignalsForUser(userId),
+    getSignalCalibrationForUser(userId),
+    getAllEpisodeRatingsForUser(userId),
+  ]);
   const byAnime = new Map();
   const textDealbreakers = {};
   for (const row of all) {
-    if (!byAnime.has(row.anime_id)) byAnime.set(row.anime_id, []);
-    byAnime.get(row.anime_id).push(row);
+    const aid = Number(row.anime_id);
+    if (!byAnime.has(aid)) byAnime.set(aid, []);
+    byAnime.get(aid).push(row);
     const vocab = VOCAB_BY_KEY.get(row.signal_key);
     if (!row.dismissed && vocab?.dealbreakerKey && row.direction === -1) {
       textDealbreakers[vocab.dealbreakerKey] = (textDealbreakers[vocab.dealbreakerKey] || 0) + 1;
     }
   }
-  const calibration = getSignalCalibrationForUser(userId);
   const episodesByAnime = new Map();
-  for (const ep of getAllEpisodeRatingsForUser(userId)) {
-    if (!episodesByAnime.has(ep.anime_id)) episodesByAnime.set(ep.anime_id, []);
-    episodesByAnime.get(ep.anime_id).push(ep);
+  for (const ep of epRows) {
+    const aid = Number(ep.anime_id);
+    if (!episodesByAnime.has(aid)) episodesByAnime.set(aid, []);
+    episodesByAnime.get(aid).push(ep);
   }
   return { byAnime, calibration, episodesByAnime, textDealbreakers };
 }
 
-/** Optional small local LLM (Ollama) or user-configured OpenAI-compatible endpoint. */
 export async function callLlmForSignals(anime, settings, fewShot = []) {
   const baseUrl = String(settings.llm_base_url || '').trim().replace(/\/+$/, '');
   const model = String(settings.llm_model || '').trim();
@@ -482,6 +473,9 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
     `Title: ${anime.title}`,
     `What I Liked: ${anime.liked_summary || ''}`,
     `What I Didn't Like: ${anime.disliked_summary || ''}`,
+    `What I Wish Was Different: ${anime.wish_different || ''}`,
+    `Relationship Notes: ${anime.relationship_notes || ''}`,
+    `Story Notes: ${anime.story_notes || ''}`,
     `General Notes: ${anime.personal_notes || ''}`,
   ].join('\n');
 
@@ -552,77 +546,84 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
   }
 }
 
-function buildFewShotExamples(userId, excludeAnimeId) {
-  const rows = db.prepare(`
-    SELECT a.liked_summary, a.disliked_summary, a.personal_notes,
-           MAX(ep.rating) AS peak, MIN(ep.rating) AS low, AVG(ep.rating) AS avg_rating
-    FROM anime a
-    JOIN episodes_progress ep ON ep.anime_id = a.id AND ep.rating IS NOT NULL
-    WHERE a.user_id = ? AND a.id != ?
-    GROUP BY a.id
-    ORDER BY avg_rating DESC
-    LIMIT 10
-  `).all(userId, excludeAnimeId);
+async function buildFewShotExamples(userId, excludeAnimeId) {
+  const rows = await db.all(
+    `SELECT a.liked_summary, a.disliked_summary, a.personal_notes,
+            MAX(ep.rating) AS peak, MIN(ep.rating) AS low, AVG(ep.rating) AS avg_rating
+     FROM anime a
+     JOIN episodes_progress ep ON ep.anime_id = a.id AND ep.rating IS NOT NULL
+     WHERE a.user_id = ? AND a.id != ?
+     GROUP BY a.id
+     ORDER BY avg_rating DESC
+     LIMIT 10`,
+    userId,
+    excludeAnimeId
+  );
   const flat = rows
     .map((r) => {
       const text = [r.liked_summary, r.disliked_summary, r.personal_notes].filter(Boolean).join(' / ').slice(0, 180);
-      return text ? { text, rating: Number((Number(r.avg_rating)).toFixed(1)) } : null;
+      return text ? { text, rating: Number(Number(r.avg_rating).toFixed(1)) } : null;
     })
     .filter(Boolean);
   return [...flat.slice(0, 2), ...flat.slice(-2)];
 }
 
-/**
- * Extract + persist signals for one anime. Offline lexicon always works; when
- * `allowLlm` is true and a model is configured, LLM results replace lexicon ones.
- */
+function hasText(anime) {
+  return Boolean(
+    (anime.liked_summary || '').trim() ||
+      (anime.disliked_summary || '').trim() ||
+      (anime.wish_different || '').trim() ||
+      (anime.relationship_notes || '').trim() ||
+      (anime.story_notes || '').trim() ||
+      (anime.favorite_characters || '').trim() ||
+      (anime.favorite_moments || '').trim() ||
+      (anime.personal_notes || '').trim()
+  );
+}
+
 export async function analyzeAnimeSignals(userId, anime, { allowLlm = false } = {}) {
-  const settings = getIntegrationSettings();
+  const settings = await getIntegrationSettings();
   let signals = [];
   let source = 'lexicon';
   if (allowLlm && settings.llm_base_url && settings.llm_model && hasText(anime)) {
-    const llmSignals = await callLlmForSignals(anime, settings, buildFewShotExamples(userId, anime.id));
+    const fewShot = await buildFewShotExamples(userId, anime.id);
+    const llmSignals = await callLlmForSignals(anime, settings, fewShot);
     if (llmSignals && llmSignals.length > 0) {
       signals = llmSignals;
       source = 'llm';
     }
   }
   if (!signals.length) signals = extractLexiconSignals(anime);
-  const calibration = getSignalCalibrationForUser(userId);
-  // Filter suppressed phrases, but keep stored strength normalized at 1.0 so
-  // applySignalsToIdeal applies fieldWeight and calibration.weight exactly once.
+  const calibration = await getSignalCalibrationForUser(userId);
   const filtered = signals
     .filter((s) => (calibration[s.signal_key]?.weight ?? 1) >= 0.15)
     .map((s) => ({ ...s, strength: clamp(Number(s.strength || 1), 0.1, 2) }));
 
-  // Replace cleanly across sources when LLM succeeds (avoiding UNIQUE collisions
-  // between lexicon and llm rows for the same signal_key + source_field).
-  replaceAnimeSignals(userId, anime.id, filtered, source, { replaceAllSources: source === 'llm' });
-  for (const s of filtered) recordSignalSeen(userId, s.signal_key);
-  return { source, signals: getAnimeSignalsForUser(userId, anime.id) };
+  await replaceAnimeSignals(userId, anime.id, filtered, source, { replaceAllSources: source === 'llm' });
+  for (const s of filtered) await recordSignalSeen(userId, s.signal_key);
+  return { source, signals: await getAnimeSignalsForUser(userId, anime.id) };
 }
 
-function hasText(anime) {
-  return Boolean((anime.liked_summary || '').trim() || (anime.disliked_summary || '').trim() || (anime.personal_notes || '').trim());
-}
-
-/** Dismiss a chip for this anime + down-weight its phrase globally for this user. */
-export function dismissAnimeSignal(userId, animeId, signalId) {
-  const row = db
-    .prepare('SELECT * FROM anime_signals WHERE id = ? AND user_id = ? AND anime_id = ?')
-    .get(signalId, userId, animeId);
+export async function dismissAnimeSignal(userId, animeId, signalId) {
+  const row = await db.get(
+    'SELECT * FROM anime_signals WHERE id = ? AND user_id = ? AND anime_id = ?',
+    signalId,
+    userId,
+    animeId
+  );
   if (!row) return null;
-  db.prepare('UPDATE anime_signals SET dismissed = 1 WHERE user_id = ? AND anime_id = ? AND signal_key = ?').run(
+  await db.run(
+    'UPDATE anime_signals SET dismissed = 1 WHERE user_id = ? AND anime_id = ? AND signal_key = ?',
     userId,
     animeId,
     row.signal_key
   );
-  const calib = recordSignalDismissed(userId, row.signal_key);
+  const calib = await recordSignalDismissed(userId, row.signal_key);
   return { signal_key: row.signal_key, calibration: calib };
 }
 
-export function resetSignalCalibration(userId, phraseKey = null) {
-  resetSignalCalibrationForUser(userId, phraseKey);
+export async function resetSignalCalibration(userId, phraseKey = null) {
+  await resetSignalCalibrationForUser(userId, phraseKey);
   return getSignalCalibrationForUser(userId);
 }
 

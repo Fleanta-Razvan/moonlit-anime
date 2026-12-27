@@ -1,13 +1,30 @@
-import db, { getIntegrationSettings, addSyncLog } from '../db.js';
+import db, { getIntegrationSettings, getAllAnimeForUser, addSyncLog } from '../db.js';
+import {
+  resolveOrCreateCanonicalIdentity,
+  generateEpisodeMappings,
+  mapExternalToCanonicalEpisode,
+  tokenJaccard,
+} from '../mapping/canonical.js';
+
+const queueCache = { ts: 0, data: null };
+const speedTracker = new Map(); // queueId -> { ts, downloadedBytes }
 
 function normalizeBaseUrl(url) {
   return String(url || '').trim().replace(/\/+$/, '');
 }
 
-async function arrFetch(baseUrl, apiKey, endpoint, options = {}) {
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const exp = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / Math.pow(1024, exp)).toFixed(exp >= 2 ? 2 : 0)} ${units[exp]}`;
+}
+
+async function arrFetch(baseUrl, apiKey, endpoint, options = {}, timeoutMs = 15000) {
   const url = `${normalizeBaseUrl(baseUrl)}${endpoint}`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       ...options,
@@ -23,7 +40,9 @@ async function arrFetch(baseUrl, apiKey, endpoint, options = {}) {
     let json = null;
     try {
       json = text ? JSON.parse(text) : null;
-    } catch {}
+    } catch {
+      // plain text response
+    }
     if (!res.ok) {
       const msg = Array.isArray(json)
         ? json.map((e) => e.errorMessage || e.message).join('; ')
@@ -53,14 +72,262 @@ export async function testArrConnection({ type, url, apiKey }) {
   };
 }
 
-export async function requestAnimeViaArr(anime) {
-  const settings = getIntegrationSettings();
+/**
+ * Resolves the Sonarr series (existing or lookup) using Canonical TVDB mapping first
+ * so split-cour seasons and OVAs map cleanly without creating duplicate or mismatched series.
+ */
+async function resolveSonarrSeries(url, apiKey, anime) {
+  const { canonical, hints } = await resolveOrCreateCanonicalIdentity(anime);
+  const targetSeason =
+    canonical.default_tvdb_season !== null && canonical.default_tvdb_season !== undefined
+      ? Number(canonical.default_tvdb_season)
+      : hints.inferredTvdbSeason;
+  const tvdbId = canonical.tvdb_id || anime.tvdb_id || null;
+
+  // 1. Check if already in Sonarr (prevents duplicate add requests!)
+  const existingSeriesList = (await arrFetch(url, apiKey, '/api/v3/series').catch(() => [])) || [];
+  let existing = null;
+  if (anime.sonarr_series_id) {
+    existing = existingSeriesList.find((s) => Number(s.id) === Number(anime.sonarr_series_id));
+  }
+  if (!existing && tvdbId) {
+    existing = existingSeriesList.find((s) => Number(s.tvdbId) === Number(tvdbId));
+  }
+  if (!existing) {
+    existing = existingSeriesList.find(
+      (s) => tokenJaccard(s.title, anime.title) >= 0.72 ||
+        (anime.alt_titles || []).some((t) => tokenJaccard(s.title, t) >= 0.72)
+    );
+  }
+
+  if (existing) {
+    return { existing, lookupMatch: existing, canonical, targetSeason, alreadyInSonarr: true };
+  }
+
+  // 2. Lookup by TVDB ID first (never assume AniList title/season == TVDB!)
+  let results = [];
+  if (tvdbId) {
+    results = (await arrFetch(url, apiKey, `/api/v3/series/lookup?term=${encodeURIComponent(`tvdb:${tvdbId}`)}`)) || [];
+  }
+  if (!results.length) {
+    results = (await arrFetch(url, apiKey, `/api/v3/series/lookup?term=${encodeURIComponent(anime.title)}`)) || [];
+  }
+
+  const lookupMatch =
+    (tvdbId && results.find((r) => Number(r.tvdbId) === Number(tvdbId))) ||
+    results.find((r) => anime.release_year && r.year && Math.abs(r.year - anime.release_year) <= 1) ||
+    results[0] ||
+    null;
+
+  return { existing: null, lookupMatch, canonical, targetSeason, alreadyInSonarr: false };
+}
+
+/**
+ * Retrieves detailed Sonarr/Radarr monitoring status, season breakdown, and episode list for an anime.
+ */
+export async function getArrDetailsForAnime(anime) {
+  const settings = await getIntegrationSettings();
+  const isMovie = (anime.format || '').toUpperCase() === 'MOVIE';
+
+  if (isMovie) {
+    const url = normalizeBaseUrl(settings.radarr_url);
+    const apiKey = settings.radarr_api_key;
+    if (!url || !apiKey) return { configured: false, service: 'radarr' };
+
+    const movies = (await arrFetch(url, apiKey, '/api/v3/movie').catch(() => [])) || [];
+    const match =
+      (anime.radarr_movie_id && movies.find((m) => Number(m.id) === Number(anime.radarr_movie_id))) ||
+      (anime.tmdb_id && movies.find((m) => String(m.tmdbId) === String(anime.tmdb_id))) ||
+      (anime.imdb_id && movies.find((m) => m.imdbId === anime.imdb_id)) ||
+      movies.find((m) => tokenJaccard(m.title, anime.title) >= 0.78);
+
+    if (!match) {
+      return { configured: true, service: 'radarr', inLibrary: false, monitored: false, hasFile: false };
+    }
+
+    const status = match.hasFile ? 'AVAILABLE' : match.monitored ? 'MONITORED' : 'NOT_MONITORED';
+    await db.run(
+      `UPDATE anime SET radarr_movie_id = ?, sonarr_monitored = ?, arr_status = ?, updated_at = datetime('now') WHERE id = ?`,
+      match.id,
+      match.monitored ? 1 : 0,
+      status,
+      anime.id
+    );
+
+    return {
+      configured: true,
+      service: 'radarr',
+      inLibrary: true,
+      radarrMovieId: match.id,
+      tmdbId: match.tmdbId,
+      title: match.title,
+      monitored: Boolean(match.monitored),
+      hasFile: Boolean(match.hasFile),
+      sizeOnDisk: Number(match.sizeOnDisk || 0),
+      sizeFormatted: formatBytes(match.sizeOnDisk),
+      acquisitionState: computeAcquisitionState({
+        monitored: match.monitored,
+        episodeCount: 1,
+        episodeFileCount: match.hasFile ? 1 : 0,
+        plexAvailable: anime.plex_available,
+        jellyfinAvailable: anime.jellyfin_available,
+      }),
+    };
+  }
+
+  const url = normalizeBaseUrl(settings.sonarr_url);
+  const apiKey = settings.sonarr_api_key;
+  if (!url || !apiKey) return { configured: false, service: 'sonarr' };
+
+  const { existing, canonical, targetSeason } = await resolveSonarrSeries(url, apiKey, anime);
+  if (!existing) {
+    return {
+      configured: true,
+      service: 'sonarr',
+      inLibrary: false,
+      targetSeason,
+      canonicalTvdbId: canonical.tvdb_id,
+      episodeOffset: canonical.tvdb_episode_offset,
+      seasons: [],
+      episodes: [],
+      acquisitionState: computeAcquisitionState({
+        monitored: false,
+        plexAvailable: anime.plex_available,
+        jellyfinAvailable: anime.jellyfin_available,
+      }),
+    };
+  }
+
+  const episodes = (await arrFetch(url, apiKey, `/api/v3/episode?seriesId=${existing.id}`).catch(() => [])) || [];
+  // Reconcile canonical <-> Sonarr episode mappings automatically (preserving manual overrides)
+  await generateEpisodeMappings(anime, { provider: 'tvdb', sonarrEpisodes: episodes }).catch(() => {});
+
+  const seasons = (existing.seasons || []).map((s) => {
+    const sNum = Number(s.seasonNumber);
+    const sEps = episodes.filter((e) => Number(e.seasonNumber) === sNum);
+    const fileCount = s.statistics?.episodeFileCount ?? sEps.filter((e) => e.hasFile).length;
+    const totalCount = s.statistics?.totalEpisodeCount ?? sEps.length;
+    const airedCount = s.statistics?.episodeCount ?? sEps.filter((e) => e.airDateUtc && Date.parse(e.airDateUtc) <= Date.now()).length;
+    return {
+      seasonNumber: sNum,
+      monitored: Boolean(s.monitored),
+      episodeFileCount: Number(fileCount),
+      episodeCount: Number(airedCount),
+      totalEpisodeCount: Number(totalCount),
+      percentOfEpisodes: Number(s.statistics?.percentOfEpisodes ?? (totalCount > 0 ? Math.round((fileCount / totalCount) * 100) : 0)),
+      isTargetSeason: sNum === targetSeason,
+    };
+  });
+
+  const targetSummary = seasons.find((s) => s.seasonNumber === targetSeason) || seasons.find((s) => s.seasonNumber > 0);
+  const fileCount = targetSummary?.episodeFileCount ?? existing.statistics?.episodeFileCount ?? 0;
+  const epCount = targetSummary?.totalEpisodeCount ?? existing.statistics?.episodeCount ?? 0;
+  const monitored = Boolean(existing.monitored && (targetSummary ? targetSummary.monitored : true));
+  const acquisitionState = computeAcquisitionState({
+    monitored,
+    episodeCount: epCount,
+    episodeFileCount: fileCount,
+    plexAvailable: anime.plex_available,
+    jellyfinAvailable: anime.jellyfin_available,
+  });
+
+  const nextArrStatus =
+    acquisitionState === 'fully_acquired'
+      ? 'AVAILABLE'
+      : monitored
+      ? 'MONITORED'
+      : null;
+
+  await db.run(
+    `UPDATE anime SET
+       sonarr_series_id = @series_id,
+       tvdb_id = COALESCE(tvdb_id, @tvdb_id),
+       sonarr_monitored = @monitored,
+       sonarr_episode_file_count = @file_count,
+       sonarr_episode_count = @ep_count,
+       sonarr_season_summary = @seasons_json,
+       arr_status = COALESCE(@arr_status, arr_status),
+       updated_at = datetime('now')
+     WHERE id = @id`,
+    {
+      id: anime.id,
+      series_id: existing.id,
+      tvdb_id: existing.tvdbId || null,
+      monitored: monitored ? 1 : 0,
+      file_count: fileCount,
+      ep_count: epCount,
+      seasons_json: JSON.stringify(seasons),
+      arr_status: nextArrStatus,
+    }
+  );
+
+  return {
+    configured: true,
+    service: 'sonarr',
+    inLibrary: true,
+    sonarrSeriesId: existing.id,
+    tvdbId: existing.tvdbId,
+    title: existing.title,
+    monitored: Boolean(existing.monitored),
+    targetSeason,
+    episodeOffset: canonical.tvdb_episode_offset,
+    acquisitionState,
+    seasons,
+    episodes: episodes.map((e) => ({
+      id: e.id,
+      seasonNumber: Number(e.seasonNumber),
+      episodeNumber: Number(e.episodeNumber),
+      absoluteEpisodeNumber: e.absoluteEpisodeNumber ?? null,
+      title: e.title || `Episode ${e.episodeNumber}`,
+      airDateUtc: e.airDateUtc || null,
+      monitored: Boolean(e.monitored),
+      hasFile: Boolean(e.hasFile),
+    })),
+  };
+}
+
+/**
+ * Adds or updates series/season/movie monitoring in Sonarr or Radarr with duplicate prevention
+ * and split-cour season awareness.
+ */
+export async function requestAnimeViaArr(
+  anime,
+  { seasonNumber = null, monitored = true, searchImmediately = true } = {}
+) {
+  const settings = await getIntegrationSettings();
   const isMovie = (anime.format || '').toUpperCase() === 'MOVIE';
 
   if (isMovie) {
     const url = normalizeBaseUrl(settings.radarr_url);
     const apiKey = settings.radarr_api_key;
     if (!url || !apiKey) throw new Error('Radarr is not configured in Account → Integrations.');
+
+    const movies = (await arrFetch(url, apiKey, '/api/v3/movie').catch(() => [])) || [];
+    const existing =
+      (anime.radarr_movie_id && movies.find((m) => Number(m.id) === Number(anime.radarr_movie_id))) ||
+      (anime.tmdb_id && movies.find((m) => String(m.tmdbId) === String(anime.tmdb_id)));
+
+    if (existing) {
+      const updated = await arrFetch(url, apiKey, `/api/v3/movie/${existing.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...existing, monitored: Boolean(monitored) }),
+      });
+      await db.run(
+        `UPDATE anime SET radarr_movie_id = ?, sonarr_monitored = ?, arr_status = ?, updated_at = datetime('now') WHERE id = ?`,
+        updated.id,
+        monitored ? 1 : 0,
+        updated.hasFile ? 'AVAILABLE' : monitored ? 'MONITORED' : null,
+        anime.id
+      );
+      return {
+        ok: true,
+        service: 'radarr',
+        id: updated.id,
+        monitored: Boolean(updated.monitored),
+        alreadyExisted: true,
+        arr_status: updated.hasFile ? 'AVAILABLE' : monitored ? 'MONITORED' : null,
+      };
+    }
 
     const query = anime.tmdb_id ? `tmdb:${anime.tmdb_id}` : anime.imdb_id ? `imdb:${anime.imdb_id}` : anime.title;
     const results = await arrFetch(url, apiKey, `/api/v3/movie/lookup?term=${encodeURIComponent(query)}`);
@@ -73,7 +340,7 @@ export async function requestAnimeViaArr(anime) {
       (await arrFetch(url, apiKey, '/api/v3/qualityprofile'))?.[0]?.id;
 
     if (!rootFolderPath || !qualityProfileId) {
-      throw new Error('Configure Radarr Root Folder & Quality Profile in Integrations.');
+      throw new Error('Configure Radarr Root Folder & Quality Profile in Account → Integrations.');
     }
 
     const added = await arrFetch(url, apiKey, '/api/v3/movie', {
@@ -83,31 +350,97 @@ export async function requestAnimeViaArr(anime) {
         tmdbId: match.tmdbId,
         qualityProfileId,
         rootFolderPath,
-        monitored: true,
-        addOptions: { searchForMovie: true },
+        monitored: Boolean(monitored),
+        addOptions: { searchForMovie: Boolean(searchImmediately) },
       }),
     });
 
-    db.prepare(`
-      UPDATE anime SET radarr_movie_id = ?, arr_status = 'REQUESTED', updated_at = datetime('now')
-      WHERE id = ?
-    `).run(added?.id || null, anime.id);
+    await db.run(
+      `UPDATE anime SET radarr_movie_id = ?, sonarr_monitored = ?, arr_status = 'REQUESTED', updated_at = datetime('now') WHERE id = ?`,
+      added?.id || null,
+      monitored ? 1 : 0,
+      anime.id
+    );
 
-    addSyncLog('radarr', 'ok', `Requested movie "${anime.title}" in Radarr`);
-    return { ok: true, service: 'radarr', id: added?.id, arr_status: 'REQUESTED' };
+    await addSyncLog('radarr', 'ok', `Requested movie "${anime.title}" in Radarr`);
+    return { ok: true, service: 'radarr', id: added?.id, monitored: Boolean(monitored), alreadyExisted: false, arr_status: 'REQUESTED' };
   }
 
-  // TV / Series -> Sonarr
+  // TV / Series / OVA -> Sonarr with canonical TVDB + season mapping
   const url = normalizeBaseUrl(settings.sonarr_url);
   const apiKey = settings.sonarr_api_key;
   if (!url || !apiKey) throw new Error('Sonarr is not configured in Account → Integrations.');
 
-  const results = await arrFetch(url, apiKey, `/api/v3/series/lookup?term=${encodeURIComponent(anime.title)}`);
-  const match =
-    (results || []).find(
-      (r) => anime.release_year && r.year && Math.abs(r.year - anime.release_year) <= 1
-    ) || (results || [])[0];
-  if (!match) throw new Error(`No matching series found in Sonarr for "${anime.title}".`);
+  const { existing, lookupMatch, targetSeason, canonical } = await resolveSonarrSeries(url, apiKey, anime);
+  const effectiveSeason = seasonNumber !== null && seasonNumber !== undefined ? Number(seasonNumber) : targetSeason;
+
+  if (existing) {
+    const updatedSeasons = (existing.seasons || []).map((s) =>
+      Number(s.seasonNumber) === effectiveSeason ? { ...s, monitored: Boolean(monitored) } : s
+    );
+    const updatedSeries = await arrFetch(url, apiKey, `/api/v3/series/${existing.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        ...existing,
+        monitored: monitored ? true : existing.monitored,
+        seasons: updatedSeasons,
+      }),
+    });
+
+    // For split-cour anime (episodeOffset > 0), also ensure only the cour's episode range is monitored when requested
+    if (canonical.tvdb_episode_offset > 0 && anime.episodes_total) {
+      const eps = (await arrFetch(url, apiKey, `/api/v3/episode?seriesId=${existing.id}`).catch(() => [])) || [];
+      const startEp = canonical.tvdb_episode_offset + 1;
+      const endEp = canonical.tvdb_episode_offset + Number(anime.episodes_total);
+      const courIds = eps
+        .filter((e) => Number(e.seasonNumber) === effectiveSeason && Number(e.episodeNumber) >= startEp && Number(e.episodeNumber) <= endEp)
+        .map((e) => e.id);
+      if (courIds.length > 0) {
+        await arrFetch(url, apiKey, '/api/v3/episode/monitor', {
+          method: 'PUT',
+          body: JSON.stringify({ episodeIds: courIds, monitored: Boolean(monitored) }),
+        }).catch(() => {});
+      }
+    }
+
+    if (monitored && searchImmediately) {
+      await arrFetch(url, apiKey, '/api/v3/command', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'SeasonSearch',
+          seriesId: existing.id,
+          seasonNumber: effectiveSeason,
+        }),
+      }).catch(() => {});
+    }
+
+    await db.run(
+      `UPDATE anime SET sonarr_series_id = ?, tvdb_id = COALESCE(tvdb_id, ?), sonarr_monitored = ?, arr_status = ?, updated_at = datetime('now') WHERE id = ?`,
+      updatedSeries.id,
+      updatedSeries.tvdbId || null,
+      monitored ? 1 : 0,
+      monitored ? 'MONITORED' : null,
+      anime.id
+    );
+    await addSyncLog(
+      'sonarr',
+      'ok',
+      `${monitored ? 'Monitored' : 'Unmonitored'} Season ${effectiveSeason} of "${anime.title}" in Sonarr`
+    );
+    return {
+      ok: true,
+      service: 'sonarr',
+      id: updatedSeries.id,
+      seasonNumber: effectiveSeason,
+      monitored: Boolean(monitored),
+      alreadyExisted: true,
+      arr_status: monitored ? 'MONITORED' : null,
+    };
+  }
+
+  if (!lookupMatch) {
+    throw new Error(`No matching series found in Sonarr for "${anime.title}".`);
+  }
 
   const rootFolderPath = settings.sonarr_root_folder || (await arrFetch(url, apiKey, '/api/v3/rootfolder'))?.[0]?.path;
   const qualityProfileId =
@@ -115,28 +448,437 @@ export async function requestAnimeViaArr(anime) {
     (await arrFetch(url, apiKey, '/api/v3/qualityprofile'))?.[0]?.id;
 
   if (!rootFolderPath || !qualityProfileId) {
-    throw new Error('Configure Sonarr Root Folder & Quality Profile in Integrations.');
+    throw new Error('Configure Sonarr Root Folder & Quality Profile in Account → Integrations.');
   }
+
+  const seasonsPayload = Array.isArray(lookupMatch.seasons)
+    ? lookupMatch.seasons.map((s) => ({
+        ...s,
+        monitored: seasonNumber !== null ? Number(s.seasonNumber) === effectiveSeason : Number(s.seasonNumber) === effectiveSeason || Number(s.seasonNumber) > 0,
+      }))
+    : undefined;
 
   const added = await arrFetch(url, apiKey, '/api/v3/series', {
     method: 'POST',
     body: JSON.stringify({
-      title: match.title,
-      tvdbId: match.tvdbId,
+      title: lookupMatch.title,
+      tvdbId: lookupMatch.tvdbId,
       qualityProfileId,
       rootFolderPath,
       seriesType: 'anime',
       seasonFolder: true,
-      monitored: true,
-      addOptions: { searchForMissingEpisodes: true },
+      monitored: Boolean(monitored),
+      ...(seasonsPayload ? { seasons: seasonsPayload } : {}),
+      addOptions: { searchForMissingEpisodes: Boolean(searchImmediately && monitored) },
     }),
   });
 
-  db.prepare(`
-    UPDATE anime SET sonarr_series_id = ?, arr_status = 'REQUESTED', updated_at = datetime('now')
-    WHERE id = ?
-  `).run(added?.id || null, anime.id);
+  await db.run(
+    `UPDATE anime SET sonarr_series_id = ?, tvdb_id = COALESCE(tvdb_id, ?), sonarr_monitored = ?, arr_status = 'REQUESTED', updated_at = datetime('now') WHERE id = ?`,
+    added?.id || null,
+    added?.tvdbId || lookupMatch.tvdbId || null,
+    monitored ? 1 : 0,
+    anime.id
+  );
 
-  addSyncLog('sonarr', 'ok', `Requested series "${anime.title}" in Sonarr`);
-  return { ok: true, service: 'sonarr', id: added?.id, arr_status: 'REQUESTED' };
+  await addSyncLog('sonarr', 'ok', `Added & monitored "${anime.title}" (S${effectiveSeason}) in Sonarr`);
+  return {
+    ok: true,
+    service: 'sonarr',
+    id: added?.id,
+    seasonNumber: effectiveSeason,
+    monitored: Boolean(monitored),
+    alreadyExisted: false,
+    arr_status: 'REQUESTED',
+  };
+}
+
+export async function toggleSonarrEpisodeMonitoring(anime, episodeIds, monitored) {
+  const settings = await getIntegrationSettings();
+  const url = normalizeBaseUrl(settings.sonarr_url);
+  const apiKey = settings.sonarr_api_key;
+  if (!url || !apiKey) throw new Error('Sonarr is not configured.');
+  if (!Array.isArray(episodeIds) || episodeIds.length === 0) {
+    throw new Error('Select at least one episode.');
+  }
+  const res = await arrFetch(url, apiKey, '/api/v3/episode/monitor', {
+    method: 'PUT',
+    body: JSON.stringify({ episodeIds: episodeIds.map(Number), monitored: Boolean(monitored) }),
+  });
+  await addSyncLog('sonarr', 'ok', `${monitored ? 'Monitored' : 'Unmonitored'} ${episodeIds.length} episode(s) of "${anime.title}"`);
+  return { ok: true, episodes: res };
+}
+
+/**
+ * Interactive release search — strictly READ-ONLY (never triggers a download automatically!).
+ */
+export async function searchArrReleases(anime, { seasonNumber = null, episodeId = null } = {}) {
+  const settings = await getIntegrationSettings();
+  const isMovie = (anime.format || '').toUpperCase() === 'MOVIE';
+
+  if (isMovie) {
+    const url = normalizeBaseUrl(settings.radarr_url);
+    const apiKey = settings.radarr_api_key;
+    if (!url || !apiKey) throw new Error('Radarr is not configured.');
+    let movieId = anime.radarr_movie_id;
+    if (!movieId) {
+      const details = await getArrDetailsForAnime(anime);
+      movieId = details.radarrMovieId;
+    }
+    if (!movieId) throw new Error('Add this movie to Radarr first before searching releases.');
+    const releases = (await arrFetch(url, apiKey, `/api/v3/release?movieId=${movieId}`, {}, 25000)) || [];
+    return {
+      service: 'radarr',
+      releases: releases.map(normalizeArrRelease),
+    };
+  }
+
+  const url = normalizeBaseUrl(settings.sonarr_url);
+  const apiKey = settings.sonarr_api_key;
+  if (!url || !apiKey) throw new Error('Sonarr is not configured.');
+
+  let seriesId = anime.sonarr_series_id;
+  let targetSeason = seasonNumber;
+  if (!seriesId) {
+    const details = await getArrDetailsForAnime(anime);
+    seriesId = details.sonarrSeriesId;
+    if (targetSeason === null) targetSeason = details.targetSeason;
+  }
+  if (!seriesId) throw new Error('Add/monitor this series in Sonarr first before searching releases.');
+
+  const qs = new URLSearchParams();
+  if (episodeId) {
+    qs.set('episodeId', String(episodeId));
+  } else {
+    qs.set('seriesId', String(seriesId));
+    if (targetSeason !== null && targetSeason !== undefined) qs.set('seasonNumber', String(targetSeason));
+  }
+
+  const releases = (await arrFetch(url, apiKey, `/api/v3/release?${qs.toString()}`, {}, 25000)) || [];
+  return {
+    service: 'sonarr',
+    seriesId,
+    seasonNumber: targetSeason,
+    releases: releases.map(normalizeArrRelease),
+  };
+}
+
+function normalizeArrRelease(r) {
+  const languages = Array.isArray(r.languages)
+    ? r.languages.map((l) => l?.name || String(l)).filter(Boolean)
+    : r.language?.name
+    ? [r.language.name]
+    : [];
+  return {
+    guid: r.guid,
+    indexerId: Number(r.indexerId),
+    indexer: r.indexer || 'Unknown Indexer',
+    title: r.title || '',
+    quality: r.quality?.quality?.name || r.quality?.name || 'Unknown',
+    resolution: r.quality?.quality?.resolution || null,
+    languages,
+    size: Number(r.size || 0),
+    sizeFormatted: formatBytes(r.size),
+    protocol: r.protocol || 'torrent',
+    seeders: r.seeders !== undefined && r.seeders !== null ? Number(r.seeders) : null,
+    leechers: r.leechers !== undefined && r.leechers !== null ? Number(r.leechers) : null,
+    ageHours: r.ageHours !== undefined ? Number(r.ageHours) : r.age ? Number(r.age) * 24 : null,
+    fullSeason: Boolean(r.fullSeason),
+    seasonNumber: r.seasonNumber ?? null,
+    episodeNumbers: Array.isArray(r.episodeNumbers) ? r.episodeNumbers : [],
+    customFormatScore: Number(r.customFormatScore || 0),
+    approved: r.approved !== false && !r.rejected,
+    rejected: Boolean(r.rejected),
+    rejections: Array.isArray(r.rejections) ? r.rejections : [],
+  };
+}
+
+/**
+ * Explicitly sends a user-selected release to Sonarr or Radarr to initiate download.
+ */
+export async function grabArrRelease(anime, { guid, indexerId }) {
+  if (!guid || indexerId === undefined || indexerId === null) {
+    throw new Error('Release guid and indexerId are required to grab a release.');
+  }
+  const settings = await getIntegrationSettings();
+  const isMovie = (anime.format || '').toUpperCase() === 'MOVIE';
+  const url = normalizeBaseUrl(isMovie ? settings.radarr_url : settings.sonarr_url);
+  const apiKey = isMovie ? settings.radarr_api_key : settings.sonarr_api_key;
+  const service = isMovie ? 'radarr' : 'sonarr';
+
+  if (!url || !apiKey) throw new Error(`${service} is not configured.`);
+
+  const result = await arrFetch(url, apiKey, '/api/v3/release', {
+    method: 'POST',
+    body: JSON.stringify({ guid: String(guid), indexerId: Number(indexerId) }),
+  });
+
+  await db.run(
+    `UPDATE anime SET arr_status = 'DOWNLOADING', updated_at = datetime('now') WHERE id = ?`,
+    anime.id
+  );
+  queueCache.ts = 0; // bust live queue cache immediately
+  await addSyncLog(service, 'ok', `Sent selected release to ${service} for "${anime.title}"`);
+  return { ok: true, service, result };
+}
+
+function mapArrQueueStatus(item) {
+  const status = String(item.status || '').toLowerCase();
+  const tracked = String(item.trackedDownloadStatus || '').toLowerCase();
+  const state = String(item.trackedDownloadState || '').toLowerCase();
+
+  if (tracked === 'error' || status === 'failed' || state === 'importfailed') return 'failed';
+  if (status === 'paused') return 'paused';
+  if (status === 'completed' || state === 'imported' || state === 'importpending') return 'completed';
+  if (status === 'downloading' || (Number(item.size || 0) > 0 && Number(item.sizeleft || 0) < Number(item.size || 0))) {
+    return 'downloading';
+  }
+  return 'queued';
+}
+
+/**
+ * Polls live download progress from Sonarr & Radarr and correlates items with the user's watchlist.
+ */
+export async function getArrDownloadQueue(userId, { bypassCache = false } = {}) {
+  const settings = await getIntegrationSettings();
+  const sonarrUrl = normalizeBaseUrl(settings.sonarr_url);
+  const sonarrKey = settings.sonarr_api_key;
+  const radarrUrl = normalizeBaseUrl(settings.radarr_url);
+  const radarrKey = settings.radarr_api_key;
+
+  if (!sonarrUrl && !radarrUrl) {
+    return { configured: false, items: [], updatedAt: new Date().toISOString() };
+  }
+
+  let rawCombined;
+  if (!bypassCache && queueCache.data && Date.now() - queueCache.ts < 4000) {
+    rawCombined = queueCache.data;
+  } else {
+    const rawItems = [];
+    const errors = [];
+
+    if (sonarrUrl && sonarrKey) {
+      try {
+        const res = await arrFetch(
+          sonarrUrl,
+          sonarrKey,
+          '/api/v3/queue?page=1&pageSize=100&includeSeries=true&includeEpisode=true&includeUnknownSeriesItems=false',
+          {},
+          8000
+        );
+        for (const rec of res?.records || []) {
+          rawItems.push({ service: 'sonarr', rec });
+        }
+      } catch (err) {
+        errors.push({ service: 'sonarr', error: err.message });
+      }
+    }
+
+    if (radarrUrl && radarrKey) {
+      try {
+        const res = await arrFetch(
+          radarrUrl,
+          radarrKey,
+          '/api/v3/queue?page=1&pageSize=100&includeMovie=true',
+          {},
+          8000
+        );
+        for (const rec of res?.records || []) {
+          rawItems.push({ service: 'radarr', rec });
+        }
+      } catch (err) {
+        errors.push({ service: 'radarr', error: err.message });
+      }
+    }
+
+    rawCombined = { rawItems, errors, updatedAt: new Date().toISOString() };
+    queueCache.ts = Date.now();
+    queueCache.data = rawCombined;
+  }
+
+  const userAnime = await getAllAnimeForUser(userId);
+  const now = Date.now();
+  const items = [];
+
+  for (const { service, rec } of rawCombined.rawItems) {
+    const size = Number(rec.size || 0);
+    const sizeleft = Number(rec.sizeleft ?? size);
+    const downloadedBytes = Math.max(0, size - sizeleft);
+    const percent = size > 0 ? Math.min(100, Number(((downloadedBytes / size) * 100).toFixed(1))) : 0;
+
+    // Estimate download speed from delta between polls
+    const trackKey = `${service}:${rec.id}`;
+    const prev = speedTracker.get(trackKey);
+    let speedBytesPerSec = 0;
+    if (prev && now > prev.ts && downloadedBytes >= prev.downloadedBytes) {
+      speedBytesPerSec = Math.round(((downloadedBytes - prev.downloadedBytes) * 1000) / (now - prev.ts));
+    }
+    speedTracker.set(trackKey, { ts: now, downloadedBytes });
+
+    // Match back to user's anime library
+    let matchedAnime = null;
+    if (service === 'sonarr') {
+      const sId = rec.seriesId || rec.series?.id;
+      const tvdbId = rec.series?.tvdbId;
+      matchedAnime =
+        userAnime.find((a) => sId && Number(a.sonarr_series_id) === Number(sId)) ||
+        userAnime.find((a) => tvdbId && Number(a.tvdb_id) === Number(tvdbId)) ||
+        userAnime.find((a) => rec.series?.title && tokenJaccard(a.title, rec.series.title) >= 0.72);
+    } else {
+      const mId = rec.movieId || rec.movie?.id;
+      const tmdbId = rec.movie?.tmdbId;
+      matchedAnime =
+        userAnime.find((a) => mId && Number(a.radarr_movie_id) === Number(mId)) ||
+        userAnime.find((a) => tmdbId && String(a.tmdb_id) === String(tmdbId));
+    }
+
+    let canonicalSeason = rec.episode?.seasonNumber ?? 1;
+    let canonicalEpisode = rec.episode?.episodeNumber ?? null;
+    if (matchedAnime?.canonical_id && service === 'sonarr' && canonicalEpisode !== null) {
+      const mapped = await mapExternalToCanonicalEpisode(
+        matchedAnime.canonical_id,
+        'tvdb',
+        canonicalSeason,
+        canonicalEpisode
+      ).catch(() => null);
+      if (mapped) {
+        canonicalSeason = mapped.canonical_season;
+        canonicalEpisode = mapped.canonical_episode;
+      }
+    }
+
+    const statusMessages = (rec.statusMessages || [])
+      .flatMap((m) => (Array.isArray(m.messages) ? m.messages : [m.title]))
+      .filter(Boolean);
+
+    items.push({
+      queueId: `${service}:${rec.id}`,
+      service,
+      animeId: matchedAnime?.id || null,
+      animeTitle: matchedAnime?.title || rec.series?.title || rec.movie?.title || rec.title || 'Unknown',
+      posterUrl: matchedAnime?.poster_url || null,
+      releaseTitle: rec.title || '',
+      seasonNumber: canonicalSeason,
+      episodeNumber: canonicalEpisode,
+      externalSeasonNumber: rec.episode?.seasonNumber ?? null,
+      externalEpisodeNumber: rec.episode?.episodeNumber ?? null,
+      episodeTitle: rec.episode?.title || '',
+      status: mapArrQueueStatus(rec),
+      rawStatus: rec.status || '',
+      percent,
+      sizeBytes: size,
+      downloadedBytes,
+      sizeFormatted: formatBytes(size),
+      downloadedFormatted: formatBytes(downloadedBytes),
+      speedBytesPerSec,
+      speedFormatted: speedBytesPerSec > 0 ? `${formatBytes(speedBytesPerSec)}/s` : null,
+      timeleft: rec.timeleft || null,
+      estimatedCompletionTime: rec.estimatedCompletionTime || null,
+      protocol: rec.protocol || '',
+      indexer: rec.indexer || '',
+      downloadClient: rec.downloadClient || '',
+      errorMessage: rec.errorMessage || statusMessages[0] || null,
+    });
+  }
+
+  return {
+    configured: true,
+    items,
+    errors: rawCombined.errors,
+    updatedAt: rawCombined.updatedAt,
+  };
+}
+
+export function computeAcquisitionState({
+  monitored = false,
+  episodeCount = 0,
+  episodeFileCount = 0,
+  isDownloading = false,
+  plexAvailable = false,
+  jellyfinAvailable = false,
+}) {
+  if (isDownloading) return 'downloading';
+  if (episodeCount > 0 && episodeFileCount >= episodeCount) return 'fully_acquired';
+  if (plexAvailable || jellyfinAvailable || episodeFileCount > 0) return 'available_locally';
+  if (monitored && episodeCount > 0 && episodeFileCount === 0) return 'missing';
+  if (monitored) return 'monitored';
+  return 'not_monitored';
+}
+
+/**
+ * Syncs Sonarr series monitoring & file counts across a user's tracked anime library.
+ */
+export async function syncArrStatusForUser(userId) {
+  const settings = await getIntegrationSettings();
+  const sonarrUrl = normalizeBaseUrl(settings.sonarr_url);
+  const sonarrKey = settings.sonarr_api_key;
+  if (!sonarrUrl || !sonarrKey) return { skipped: true, reason: 'Sonarr not configured' };
+
+  const [seriesList, userAnime, queue] = await Promise.all([
+    arrFetch(sonarrUrl, sonarrKey, '/api/v3/series'),
+    getAllAnimeForUser(userId),
+    getArrDownloadQueue(userId, { bypassCache: true }).catch(() => ({ items: [] })),
+  ]);
+
+  const downloadingAnimeIds = new Set(
+    (queue.items || [])
+      .filter((q) => q.animeId && (q.status === 'downloading' || q.status === 'queued'))
+      .map((q) => q.animeId)
+  );
+
+  let matched = 0;
+  for (const anime of userAnime) {
+    if ((anime.format || '').toUpperCase() === 'MOVIE') continue;
+    const match =
+      (anime.sonarr_series_id && seriesList.find((s) => Number(s.id) === Number(anime.sonarr_series_id))) ||
+      (anime.tvdb_id && seriesList.find((s) => Number(s.tvdbId) === Number(anime.tvdb_id))) ||
+      seriesList.find((s) => tokenJaccard(s.title, anime.title) >= 0.78);
+
+    if (!match) continue;
+    matched += 1;
+
+    const fileCount = Number(match.statistics?.episodeFileCount || 0);
+    const epCount = Number(match.statistics?.episodeCount || match.statistics?.totalEpisodeCount || 0);
+    const isDownloading = downloadingAnimeIds.has(anime.id);
+    const state = computeAcquisitionState({
+      monitored: Boolean(match.monitored),
+      episodeCount: epCount,
+      episodeFileCount: fileCount,
+      isDownloading,
+      plexAvailable: anime.plex_available,
+      jellyfinAvailable: anime.jellyfin_available,
+    });
+    const arrStatus =
+      state === 'downloading'
+        ? 'DOWNLOADING'
+        : state === 'fully_acquired' || state === 'available_locally'
+        ? 'AVAILABLE'
+        : match.monitored
+        ? 'MONITORED'
+        : null;
+
+    await db.run(
+      `UPDATE anime SET
+         sonarr_series_id = ?,
+         tvdb_id = COALESCE(tvdb_id, ?),
+         sonarr_monitored = ?,
+         sonarr_episode_file_count = ?,
+         sonarr_episode_count = ?,
+         sonarr_season_summary = ?,
+         arr_status = ?,
+         updated_at = datetime('now')
+       WHERE id = ?`,
+      match.id,
+      match.tvdbId || null,
+      match.monitored ? 1 : 0,
+      fileCount,
+      epCount,
+      JSON.stringify(match.seasons || []),
+      arrStatus,
+      anime.id
+    );
+  }
+
+  await addSyncLog('sonarr', 'ok', `Synced Sonarr monitoring status for ${matched} series`);
+  return { ok: true, matched, activeDownloads: downloadingAnimeIds.size };
 }

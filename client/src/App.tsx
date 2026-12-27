@@ -11,15 +11,15 @@ import { DiscoverPage, type DiscoverSubView } from './pages/DiscoverPage';
 import { WatchlistPage } from './pages/WatchlistPage';
 import { TierListPage } from './pages/TierListPage';
 import { AddAnimePage } from './pages/AddAnimePage';
+import { AccountCenterPage } from './pages/AccountCenterPage';
 import { DropModal } from './components/DropModal';
 import { AnimeDetailModal } from './components/AnimeDetailModal';
-import { AccountModal } from './components/AccountModal';
 import { TasteExportModal } from './components/TasteExportModal';
 
 function readInitialTab(): NavTab {
   if (typeof window === 'undefined') return 'discover';
   const hash = window.location.hash.replace('#', '');
-  if (hash === 'watchlist' || hash === 'tiers' || hash === 'add' || hash === 'discover') {
+  if (hash === 'watchlist' || hash === 'tiers' || hash === 'add' || hash === 'discover' || hash === 'account') {
     return hash;
   }
   return 'discover';
@@ -41,8 +41,8 @@ export default function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<ScoredAnime | null>(null);
-  const [accountOpen, setAccountOpen] = useState(false);
   const [tasteExportOpen, setTasteExportOpen] = useState(false);
+  const [prevNonAccountTab, setPrevNonAccountTab] = useState<Exclude<NavTab, 'account'>>('discover');
 
   // Actionable Undo Toast Stack (up to 3 simultaneous)
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -50,6 +50,9 @@ export default function App() {
   const discoverRefreshTimerRef = useRef<number | null>(null);
 
   const setActiveTab = useCallback((tab: NavTab) => {
+    if (tab !== 'account') {
+      setPrevNonAccountTab(tab);
+    }
     setActiveTabState(tab);
     setFiltersOpen(false);
     if (typeof window !== 'undefined' && window.location.hash !== `#${tab}`) {
@@ -61,6 +64,25 @@ export default function App() {
   useLayoutEffect(() => {
     window.scrollTo(0, 0);
   }, [activeTab, discoverSubView]);
+
+  // Apply the appearance settings saved on the account
+  const appearance = auth?.user;
+  const showLiveDownloads = (() => {
+    const prefs: unknown = appearance?.display_prefs;
+    try {
+      const parsed = typeof prefs === 'string' ? JSON.parse(prefs || '{}') : prefs || {};
+      return (parsed as { show_live_downloads?: boolean }).show_live_downloads !== false;
+    } catch {
+      return true;
+    }
+  })();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = appearance?.profile_theme || 'midnight';
+    root.dataset.accent = appearance?.accent_color || 'violet';
+    root.dataset.downloads = showLiveDownloads ? 'on' : 'off';
+  }, [appearance, showLiveDownloads]);
 
   // Sync browser back/forward hash navigation
   useEffect(() => {
@@ -210,7 +232,7 @@ export default function App() {
       // Clear local state even if already expired
     }
     invalidateCache();
-    setAccountOpen(false);
+    setActiveTab('discover');
     setFiltersOpen(false);
     setCommandOpen(false);
     await checkAuth();
@@ -461,7 +483,20 @@ export default function App() {
       triggerRefresh();
       pushToast(r.summary || 'Plex synced', { tone: 'success' });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Plex sync failed — configure Plex in Settings', {
+      pushToast(err instanceof Error ? err.message : 'Plex sync failed — configure Plex in Account Center', {
+        tone: 'error',
+      });
+    }
+  }, [pushToast, triggerRefresh]);
+
+  const handleSyncJellyfin = useCallback(async () => {
+    pushToast('Syncing Jellyfin library…');
+    try {
+      const r = await api.syncJellyfin();
+      triggerRefresh();
+      pushToast(r.summary || 'Jellyfin synced', { tone: 'success' });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Jellyfin sync failed — configure Jellyfin in Account Center', {
         tone: 'error',
       });
     }
@@ -499,7 +534,7 @@ export default function App() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       // Skip single-key shortcuts when any modal/command menu is open
-      if (commandOpen || dropTarget || detailId || accountOpen || tasteExportOpen) return;
+      if (commandOpen || dropTarget || detailId || tasteExportOpen) return;
 
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
@@ -526,7 +561,6 @@ export default function App() {
     commandOpen,
     dropTarget,
     detailId,
-    accountOpen,
     tasteExportOpen,
     setActiveTab,
     handleSkip,
@@ -535,7 +569,7 @@ export default function App() {
 
   if (!auth) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#060711] text-sm text-slate-400">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-sm text-slate-400">
         <img src="/logo-symbol-white.svg" alt="Moonlit Anime" className="h-10 w-10 animate-pulse opacity-85" />
         <span>Loading Moonlit Anime…</span>
       </div>
@@ -562,7 +596,7 @@ export default function App() {
   const latestUndoToast = [...toasts].reverse().find((t) => Boolean(t.onUndo));
 
   return (
-    <div className="mobile-page-pb min-h-[100dvh] bg-[#060711] text-[#F5F7FF] sm:pb-0">
+    <div className="mobile-page-pb min-h-[100dvh] bg-[var(--bg-canvas)] text-[#F5F7FF] sm:pb-0">
       {/* Floating Glass Top Bar + Mobile Floating Bottom Pill Dock */}
       <FloatingNav
         activeTab={activeTab}
@@ -577,7 +611,7 @@ export default function App() {
         }}
         onOpenAccount={() => {
           setFiltersOpen(false);
-          setAccountOpen(true);
+          setActiveTab('account');
         }}
       />
 
@@ -631,6 +665,7 @@ export default function App() {
           <WatchlistPage
             refreshKey={refreshKey}
             activeGenre={genreFocus}
+            showLiveDownloads={showLiveDownloads}
             onOpenFilters={() => setFiltersOpen(true)}
             onOpenDetail={(a) => setDetailId(a.id)}
             onOpenDrop={(a) => setDropTarget(a)}
@@ -660,6 +695,19 @@ export default function App() {
             }}
           />
         )}
+
+        {activeTab === 'account' && (
+          <AccountCenterPage
+            user={auth.user}
+            onUserUpdated={(updatedUser) => {
+              setAuth((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+            }}
+            onLogout={handleLogout}
+            onChanged={triggerRefresh}
+            onOpenTasteExport={() => setTasteExportOpen(true)}
+            onBack={() => setActiveTab(prevNonAccountTab)}
+          />
+        )}
       </main>
 
       {/* Spotlight Command Menu (Cmd+K / Ctrl+K / `/`) */}
@@ -685,13 +733,14 @@ export default function App() {
         onChangeGenre={(g) => setGenreFocus(g)}
         onChangeMood={(m) => setMoodFocus(m)}
         onToggleFilters={() => setFiltersOpen((v) => !v)}
-        onOpenAccount={() => setAccountOpen(true)}
+        onOpenAccount={() => setActiveTab('account')}
         onOpenTasteExport={() => setTasteExportOpen(true)}
         onExportPng={() => {
           setActiveTab('tiers');
           setExportPngTrigger((n) => n + 1);
         }}
         onSyncPlex={handleSyncPlex}
+        onSyncJellyfin={handleSyncJellyfin}
         onSearchAniList={(q) => {
           setAddInitialQuery(q);
           setActiveTab('add');
@@ -728,15 +777,6 @@ export default function App() {
             }
           );
         }}
-      />
-
-      <AccountModal
-        open={accountOpen}
-        user={auth.user}
-        onClose={() => setAccountOpen(false)}
-        onLogout={handleLogout}
-        onChanged={triggerRefresh}
-        onOpenTasteExport={() => setTasteExportOpen(true)}
       />
 
       <TasteExportModal open={tasteExportOpen} onClose={() => setTasteExportOpen(false)} />

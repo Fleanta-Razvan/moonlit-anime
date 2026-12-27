@@ -1,4 +1,10 @@
+import { zipSync, strToU8 } from 'fflate';
+import db, { getAllAnimeForUser, getUserDealbreakers, getAllEpisodeRatingsForUser } from './db.js';
 import { DROP_REASON_CHIPS, GENRE_PROFILES } from './tasteRubric.js';
+import { getRatingTemplatesForUser, getAllSubRatingsForUser } from './ratings/templates.js';
+import { getAllWatchSessionsForUser } from './rewatches/sessions.js';
+import { getUserTasteProfile, TASTE_AXES } from './ai/tasteProfile.js';
+import { getRecommendationFeedbackForUser } from './ai/recommender.js';
 
 const CHIP_MAP = new Map(DROP_REASON_CHIPS.map((c) => [c.id, c.label]));
 
@@ -8,50 +14,129 @@ function escapeCsv(val) {
   return s;
 }
 
-export function buildTasteMarkdown(user, data) {
+function toCsv(headers, rows) {
+  const lines = [headers.map(escapeCsv).join(',')];
+  for (const row of rows) {
+    lines.push(row.map(escapeCsv).join(','));
+  }
+  return lines.join('\n');
+}
+
+function appendAnimeNotesMarkdown(lines, a, subRatingsByAnime, sessionsByAnime) {
+  const ratingStr =
+    a.weighted_score !== null && a.weighted_score !== undefined
+      ? ` · Score: ${a.weighted_score}/${a.weighted_score_scale || 10}`
+      : a.personal_rating
+      ? ` · Score: ${a.personal_rating}/10`
+      : '';
+  const rewatchStr = Number(a.rewatch_count || 0) > 0 ? ` · Rewatched ${a.rewatch_count}×` : '';
+  lines.push(
+    `- **${a.title}**${a.release_year ? ` (${a.release_year})` : ''} [${a.watch_status}${a.tier ? ` · Tier ${a.tier}` : ''}${ratingStr}${rewatchStr}]`
+  );
+
+  // NEVER omit any note field even if others are present!
+  if (a.liked_summary) lines.push(`  - *What I liked:* ${a.liked_summary}`);
+  if (a.disliked_summary) lines.push(`  - *What I disliked:* ${a.disliked_summary}`);
+  if (a.wish_different) lines.push(`  - *What I wish was different:* ${a.wish_different}`);
+  if (a.favorite_characters) lines.push(`  - *Favorite characters:* ${a.favorite_characters}`);
+  if (a.favorite_moments) lines.push(`  - *Favorite moments:* ${a.favorite_moments}`);
+  if (a.relationship_notes) lines.push(`  - *Relationship dynamics:* ${a.relationship_notes}`);
+  if (a.story_notes) lines.push(`  - *Story elements:* ${a.story_notes}`);
+  if (a.personal_notes) lines.push(`  - *General notes:* ${a.personal_notes.replace(/\n+/g, ' ')}`);
+  if (a.drop_reasons?.length) {
+    lines.push(`  - *Drop reasons:* ${a.drop_reasons.map((r) => CHIP_MAP.get(r) || r).join(', ')}`);
+  }
+
+  const subs = (subRatingsByAnime?.get(a.id) || []).filter((s) => s.score !== null);
+  if (subs.length > 0) {
+    lines.push(
+      `  - *Sub-ratings:* ${subs.map((s) => `${s.label} ${s.score}/${s.scale_max} (w:${s.weight})`).join(' · ')}`
+    );
+  }
+
+  const sessions = (sessionsByAnime?.get(a.id) || []).filter((s) => s.notes || s.session_number > 1);
+  for (const s of sessions) {
+    const label = s.session_number === 1 ? 'First watch' : `Rewatch #${s.session_number - 1}`;
+    const notePart = s.notes ? ` — "${s.notes.replace(/\n+/g, ' ')}"` : '';
+    const rPart = s.rating !== null ? ` (${s.rating}/10)` : '';
+    lines.push(`  - *${label}${rPart}:* ${s.status}${notePart}`);
+  }
+}
+
+/**
+ * Rich, structured AI preference export guaranteed to include ALL written notes,
+ * sub-ratings, tier positions, rewatches, explicit taste axes, and dealbreakers.
+ */
+export function buildTasteMarkdown(user, data, extras = {}) {
   const dateStr = new Date().toISOString().slice(0, 10);
-  const { idealDimsByGenre, counts, dropReasonCounts } = data.tierSummary;
+  const { idealDimsByGenre, dropReasonCounts } = data.tierSummary;
+  const subRatingsByAnime = extras.subRatingsByAnime || new Map();
+  const sessionsByAnime = extras.sessionsByAnime || new Map();
+  const tasteProfile = extras.tasteProfile || null;
+  const feedbackRows = extras.feedbackRows || [];
 
   const lines = [
-    `# Anime Taste Profile — ${user.display_name}`,
+    `# Anime Taste Profile & Written Notes — ${user.display_name}`,
     ``,
-    `> Exported from **Moonlit Anime** on ${dateStr}`,
-    `> Anchored shows: **${data.counts.totalAnchored}** · Watchable queue: **${data.counts.eligibleQueue}** · Hidden (no EN dub): **${data.counts.hiddenNoDub}**`,
+    `> Exported from **Moonlit Anime v5.0** on ${dateStr}`,
+    `> Anchored shows: **${data.counts.totalAnchored}** · Watchable queue: **${data.counts.eligibleQueue}** · Total library: **${data.counts.totalLibrary}**`,
     ``,
     `---`,
     ``,
-    `## 1. Target S-Tier Taste DNA (per genre)`,
+    `## 1. Explicit Taste Profile & Personal Dealbreakers`,
     ``,
     `### Active Dealbreaker Rules`,
     `- Hard-hide anime with no English dub: **${data.dealbreakers.hide_no_dub ? 'ON' : 'OFF'}**`,
-    `- Penalize slow-burn stalemates (24+ eps): **${data.dealbreakers.penalize_slow_burn ? 'ON' : 'OFF'}**`,
-    `- Penalize high cringe / expressionless comedy: **${data.dealbreakers.penalize_cringe ? 'ON' : 'OFF'}**`,
-    `- Penalize missing romantic milestones: **${data.dealbreakers.penalize_no_milestones ? 'ON' : 'OFF'}**`,
+    `- Penalize slow-burn stalemates: **${data.dealbreakers.penalize_slow_burn ? 'ON' : 'OFF'}**`,
+    `- Penalize high cringe / awkward comedy: **${data.dealbreakers.penalize_cringe ? 'ON' : 'OFF'}**`,
+    `- Penalize missing romantic milestones / confession stalling: **${data.dealbreakers.penalize_no_milestones ? 'ON' : 'OFF'}**`,
     `- Penalize repetitive episodic loops: **${data.dealbreakers.penalize_episodic_loop ? 'ON' : 'OFF'}**`,
     `- Penalize excessive fanservice / ecchi: **${data.dealbreakers.penalize_fanservice ? 'ON' : 'OFF'}**`,
     `- Penalize harem / love-triangle fatigue: **${data.dealbreakers.penalize_harem ? 'ON' : 'OFF'}**`,
-    `- Penalize incomplete / no ending: **${data.dealbreakers.penalize_incomplete ? 'ON' : 'OFF'}**`,
+    `- Penalize incomplete / unresolved endings: **${data.dealbreakers.penalize_incomplete ? 'ON' : 'OFF'}**`,
     `- Penalize excessive gore: **${data.dealbreakers.penalize_gore ? 'ON' : 'OFF'}**`,
     `- Penalize distracting CGI: **${data.dealbreakers.penalize_cgi ? 'ON' : 'OFF'}**`,
     `- Penalize filler / dragged arcs: **${data.dealbreakers.penalize_filler ? 'ON' : 'OFF'}**`,
     ``,
   ];
 
-  // One ideal-dimension table per genre the user actually has anchors for.
-  let genreTableCount = 0;
+  const exp = tasteProfile?.explicit_preferences;
+  if (exp) {
+    if (exp.freeform_taste_statement) {
+      lines.push(`### Personal Taste Statement`, ``, `> ${exp.freeform_taste_statement}`, ``);
+    }
+    const execFlags = Object.entries(exp.execution_preferences || {})
+      .filter(([, v]) => Boolean(v))
+      .map(([k]) => k.replace(/_/g, ' '));
+    if (execFlags.length > 0) {
+      lines.push(`### Execution Preferences`, ...execFlags.map((f) => `- ${f}`), ``);
+    }
+    const axisNotes = [];
+    for (const axis of TASTE_AXES) {
+      const val = exp.axes?.[axis.key];
+      if (!val) continue;
+      const parts = [];
+      if (Array.isArray(val.loved) && val.loved.length) parts.push(`Loved: ${val.loved.join(', ')}`);
+      if (Array.isArray(val.avoided) && val.avoided.length) parts.push(`Avoided: ${val.avoided.join(', ')}`);
+      if (Array.isArray(val.list) && val.list.length) parts.push(val.list.join(', '));
+      if (val.preferred) parts.push(val.preferred);
+      if (val.notes) parts.push(val.notes);
+      if (parts.length) axisNotes.push(`- **${axis.label}:** ${parts.join(' · ')}`);
+    }
+    if (axisNotes.length > 0) {
+      lines.push(`### Detailed Taste Axes`, ...axisNotes, ``);
+    }
+  }
+
   for (const [key, dims] of Object.entries(idealDimsByGenre || {})) {
     const profile = GENRE_PROFILES[key];
     if (!profile) continue;
-    genreTableCount += 1;
-    lines.push(`### ${profile.label}`, ``, `| Dimension | Target (0–10) |`, `| :--- | :---: |`);
+    lines.push(`### ${profile.label} Target DNA`, ``, `| Dimension | Target (0–10) |`, `| :--- | :---: |`);
     for (const def of profile.dimDefs) {
       const val = Number(dims?.[def.key] ?? (def.inverted ? 2 : 8.2)).toFixed(1);
       lines.push(`| ${def.label}${def.inverted ? ' *(lower is better)*' : ''} | ${val}/10 |`);
     }
     lines.push(``);
-  }
-  if (genreTableCount === 0) {
-    lines.push(`_No genre anchors yet — rate a few S/A+ shows to calibrate your taste DNA._`, ``);
   }
 
   const activeDrops = Object.entries(dropReasonCounts || {}).filter(([, c]) => c > 0);
@@ -63,7 +148,7 @@ export function buildTasteMarkdown(user, data) {
     lines.push(``);
   }
 
-  lines.push(`---`, ``, `## 2. Tier List Rankings & Liked / Disliked Summaries`, ``);
+  lines.push(`---`, ``, `## 2. Tier List Rankings, Sub-Ratings & Full Personal Notes`, ``);
 
   const tierLabels = [
     ['S', 'S Tier (Peak Favorites)'],
@@ -74,33 +159,50 @@ export function buildTasteMarkdown(user, data) {
     ['DROPPED', 'Dropped (Hard Negative Anchors)'],
   ];
 
+  const includedIds = new Set();
   for (const [key, label] of tierLabels) {
     const items = data.tierBoard[key] || [];
     if (!items.length) continue;
     lines.push(`### ${label} (${items.length})`);
     for (const a of items) {
-      lines.push(`- **${a.title}**${a.release_year ? ` (${a.release_year})` : ''}`);
-      if (a.liked_summary) lines.push(`  - *Liked:* ${a.liked_summary}`);
-      if (a.disliked_summary) lines.push(`  - *Didn't like:* ${a.disliked_summary}`);
-      if (a.drop_reasons?.length) {
-        lines.push(`  - *Drop reasons:* ${a.drop_reasons.map((r) => CHIP_MAP.get(r) || r).join(', ')}`);
-      }
-      if (a.personal_notes && !a.liked_summary && !a.disliked_summary) {
-        lines.push(`  - *Note:* ${a.personal_notes.replace(/\n+/g, ' ')}`);
-      }
+      includedIds.add(a.id);
+      appendAnimeNotesMarkdown(lines, a, subRatingsByAnime, sessionsByAnime);
     }
     lines.push(``);
   }
 
-  lines.push(`---`, ``, `## 3. Top Watchlist Recommendations (Predicted)`, ``);
-  lines.push(`| # | Title | Predicted | Match | Dub | Pacing Check |`);
-  lines.push(`| :---: | :--- | :---: | :---: | :---: | :--- |`);
-  data.rankedQueue.slice(0, 15).forEach((a, idx) => {
-    const effDub = a.effective_dub_status || a.dub_status;
-    lines.push(
-      `| ${idx + 1} | ${a.title} | ${a.predicted_tier} | ${a.match_score}% | ${effDub === 'available' ? 'EN Dub' : effDub} | ${a.pacing_note} |`
-    );
-  });
+  // Include ALL remaining watched / watching / wishlist anime that have ratings, sub-ratings, or written notes!
+  const unrankedWithContext = (data.scoredAll || []).filter(
+    (a) =>
+      !includedIds.has(a.id) &&
+      (a.watch_status === 'completed' ||
+        a.watch_status === 'watching' ||
+        a.personal_rating ||
+        a.liked_summary ||
+        a.disliked_summary ||
+        a.wish_different ||
+        a.favorite_characters ||
+        a.favorite_moments ||
+        a.relationship_notes ||
+        a.story_notes ||
+        a.personal_notes ||
+        (subRatingsByAnime.get(a.id) || []).length > 0)
+  );
+  if (unrankedWithContext.length > 0) {
+    lines.push(`### Other Watched / Noted Anime (${unrankedWithContext.length})`);
+    for (const a of unrankedWithContext) {
+      appendAnimeNotesMarkdown(lines, a, subRatingsByAnime, sessionsByAnime);
+    }
+    lines.push(``);
+  }
+
+  if (feedbackRows.length > 0) {
+    lines.push(`---`, ``, `## 3. Recommendation Feedback History`, ``);
+    for (const fb of feedbackRows.slice(0, 30)) {
+      lines.push(`- **${fb.title}** — \`${fb.feedback_type}\`${fb.reason_note ? `: ${fb.reason_note}` : ''}`);
+    }
+    lines.push(``);
+  }
 
   lines.push(`---`, ``, `## 4. Episode & Note Signals`, ``);
   const signalContext = data.signalContext || { byAnime: new Map(), calibration: {}, episodesByAnime: new Map() };
@@ -118,81 +220,83 @@ export function buildTasteMarkdown(user, data) {
     }
   }
 
-  if (allEpisodes.length === 0 && allSignals.length === 0) {
-    lines.push(`_No episode scores or note signals yet. Rate episodes 1–10 in the detail modal or add liked/disliked summaries to calibrate live predictions._`, ``);
-  } else {
-    if (allEpisodes.length > 0) {
-      lines.push(`### Per-Episode 1–10 Ratings (${allEpisodes.length})`, ``);
-      lines.push(`| Show | Ep | Score |`, `| :--- | :---: | :---: |`);
-      for (const ep of allEpisodes) {
-        lines.push(`| ${ep.title} | S${ep.season_number}E${ep.episode_number} | ${Number(ep.rating).toFixed(0)}/10 |`);
-      }
-      lines.push(``);
+  if (allEpisodes.length > 0) {
+    lines.push(`### Per-Episode 1–10 Ratings (${allEpisodes.length})`, ``);
+    lines.push(`| Show | Ep | Score |`, `| :--- | :---: | :---: |`);
+    for (const ep of allEpisodes) {
+      lines.push(`| ${ep.title} | S${ep.season_number}E${ep.episode_number} | ${Number(ep.rating).toFixed(0)}/10 |`);
     }
-    if (allSignals.length > 0) {
-      lines.push(`### Extracted Note Signals (${allSignals.length})`, ``);
-      lines.push(`| Show | Signal | Direction | Source | Field | Status |`, `| :--- | :--- | :---: | :--- | :--- | :--- |`);
-      for (const s of allSignals) {
-        lines.push(
-          `| ${s.title} | ${s.label} | ${s.direction === 1 ? '+' : '−'} | ${s.source} | ${s.source_field} | ${s.dismissed ? 'dismissed' : 'active'} |`
-        );
-      }
-      lines.push(``);
+    lines.push(``);
+  }
+
+  if (allSignals.length > 0) {
+    lines.push(`### Extracted Note Signals (${allSignals.length})`, ``);
+    lines.push(`| Show | Signal | Direction | Field | Status |`, `| :--- | :--- | :---: | :--- | :--- |`);
+    for (const s of allSignals) {
+      lines.push(
+        `| ${s.title} | ${s.label} | ${s.direction === 1 ? '+' : '−'} | ${s.source_field} | ${s.dismissed ? 'dismissed' : 'active'} |`
+      );
     }
-    const calib = Object.entries(signalContext.calibration || {});
-    if (calib.length > 0) {
-      lines.push(`### Learned Phrase Weights (Local Calibration)`, ``);
-      for (const [key, c] of calib) {
-        lines.push(`- **${key}**: weight ×${Number(c.weight).toFixed(2)} (seen ${c.seen_count}×, dismissed ${c.dismissed_count}×)`);
-      }
-      lines.push(``);
-    }
-    const textDbs = Object.entries(data.tierSummary?.signalSummary?.textDealbreakers || {});
-    if (textDbs.length > 0) {
-      lines.push(`### Text-Derived Dealbreaker Boosts`, ``);
-      for (const [key, count] of textDbs) lines.push(`- **${key.replace(/_/g, ' ')}** ×${count}`);
-      lines.push(``);
-    }
+    lines.push(``);
   }
 
   lines.push(
     ``,
     `---`,
-    `*Prompt hint: Paste this profile into any LLM and ask for 5 anime recommendations aligned with your per-genre S/A+ Taste DNA, active dealbreakers, and liked/disliked summaries.*`
+    `*Prompt hint: Use my explicit taste profile, positive & negative written notes, sub-ratings, and tier anchors above to recommend anime that match my preferred narrative execution and avoid my specific dislikes.*`
   );
 
   return lines.join('\n');
 }
 
-export function buildMlDatasetRecords(allScored) {
+export function buildMlDatasetRecords(allScored, extras = {}) {
   const tierToLabel = { S: 5, 'A+': 4, A: 3, B: 2, C: 1, DROPPED: 0 };
+  const subRatingsByAnime = extras.subRatingsByAnime || new Map();
+  const sessionsByAnime = extras.sessionsByAnime || new Map();
   return allScored.map((a) => {
     const dimObj = {};
     for (const bar of a.fit_bars || []) dimObj[bar.key] = bar.value;
     return {
       id: a.id,
+      anilist_id: a.anilist_id,
+      mal_id: a.mal_id,
+      anidb_id: a.anidb_id,
+      tvdb_id: a.tvdb_id,
       title: a.title,
       genre_key: a.genre_key || 'default',
       genre_profile_label: a.genre_profile_label || 'General',
       release_year: a.release_year,
       format: a.format,
+      episodes_watched: a.episodes_watched,
       episodes_total: a.episodes_total,
       dub_status: a.effective_dub_status || a.dub_status,
       genres: a.genres,
       tags: (a.tags || []).map((t) => (typeof t === 'string' ? t : t.name)),
+      user_tags: a.user_tags || [],
       community_rating: a.community_rating,
+      personal_rating: a.personal_rating,
+      weighted_score: a.weighted_score,
       watch_status: a.watch_status,
       tier: a.tier,
+      tier_position: a.tier_position ?? 0,
       tier_numeric_target: a.tier ? tierToLabel[a.tier] ?? null : null,
       predicted_tier: a.predicted_tier,
       match_score: a.match_score,
+      rewatch_count: a.rewatch_count || 0,
       taste_dimensions: dimObj,
       warnings: (a.warnings || []).map((w) => w.code),
       drop_reasons: a.drop_reasons || [],
       liked_summary: a.liked_summary || '',
       disliked_summary: a.disliked_summary || '',
+      wish_different: a.wish_different || '',
+      favorite_characters: a.favorite_characters || '',
+      favorite_moments: a.favorite_moments || '',
+      relationship_notes: a.relationship_notes || '',
+      story_notes: a.story_notes || '',
       personal_notes: a.personal_notes || '',
       synopsis: a.synopsis || '',
+      sub_ratings: subRatingsByAnime.get(a.id) || [],
+      watch_sessions: sessionsByAnime.get(a.id) || [],
       episode_ratings: a.episode_ratings || [],
       note_signals: a.note_signals || [],
     };
@@ -201,43 +305,246 @@ export function buildMlDatasetRecords(allScored) {
 
 export function buildPreferencesCsv(records) {
   const headers = [
+    'ID',
+    'AniList ID',
+    'MAL ID',
+    'TVDB ID',
     'Title',
     'Tier',
-    'Tier Score (0-5)',
+    'Tier Position',
     'Watch Status',
+    'Episodes Watched',
+    'Episodes Total',
+    'Personal Rating',
+    'Weighted Score',
+    'Rewatches',
     'Predicted Tier',
     'Match %',
     'Dub Status',
-    'Episodes',
     'Year',
     'Genres',
     'Liked Summary',
     'Disliked Summary',
+    'Wish Different',
+    'Favorite Characters',
+    'Favorite Moments',
+    'Relationship Notes',
+    'Story Notes',
+    'General Notes',
     'Drop Reasons',
-    'Notes',
+    'User Tags',
   ];
-  const lines = [headers.join(',')];
-  for (const r of records) {
-    lines.push(
-      [
-        r.title,
-        r.tier || '',
-        r.tier_numeric_target ?? '',
-        r.watch_status,
-        r.predicted_tier,
-        r.match_score,
-        r.dub_status,
-        r.episodes_total ?? '',
-        r.release_year ?? '',
-        (r.genres || []).join('; '),
-        r.liked_summary,
-        r.disliked_summary,
-        (r.drop_reasons || []).join('; '),
-        r.personal_notes,
-      ]
-        .map(escapeCsv)
-        .join(',')
-    );
+  const rows = records.map((r) => [
+    r.id ?? '',
+    r.anilist_id ?? '',
+    r.mal_id ?? '',
+    r.tvdb_id ?? '',
+    r.title,
+    r.tier || '',
+    r.tier_position ?? '',
+    r.watch_status,
+    r.episodes_watched ?? 0,
+    r.episodes_total ?? '',
+    r.personal_rating ?? '',
+    r.weighted_score ?? '',
+    r.rewatch_count ?? 0,
+    r.predicted_tier || '',
+    r.match_score ?? '',
+    r.dub_status || '',
+    r.release_year ?? '',
+    (r.genres || []).join('; '),
+    r.liked_summary || '',
+    r.disliked_summary || '',
+    r.wish_different || '',
+    r.favorite_characters || '',
+    r.favorite_moments || '',
+    r.relationship_notes || '',
+    r.story_notes || '',
+    r.personal_notes || '',
+    (r.drop_reasons || []).join('; '),
+    (r.user_tags || []).join('; '),
+  ]);
+  return toCsv(headers, rows);
+}
+
+/**
+ * Authoritative Versioned Lossless JSON Export (Schema v5.0).
+ * Preserves every single user table so export -> re-import is 100% lossless.
+ */
+export async function buildLosslessExportJson(user) {
+  const userId = user.id;
+  const [
+    anime,
+    dealbreakers,
+    tasteProfile,
+    ratingTemplates,
+    subRatingsData,
+    watchSessions,
+    episodesProgress,
+    watchHistory,
+    recommendationFeedback,
+    noteSignals,
+  ] = await Promise.all([
+    getAllAnimeForUser(userId),
+    getUserDealbreakers(userId),
+    getUserTasteProfile(userId),
+    getRatingTemplatesForUser(userId),
+    getAllSubRatingsForUser(userId),
+    getAllWatchSessionsForUser(userId),
+    db.all(
+      `SELECT ep.*, a.title AS anime_title FROM episodes_progress ep
+       JOIN anime a ON a.id = ep.anime_id
+       WHERE a.user_id = ?
+       ORDER BY ep.anime_id ASC, ep.season_number ASC, ep.episode_number ASC`,
+      userId
+    ),
+    db.all(
+      `SELECT wh.*, a.title AS anime_title FROM watch_history wh
+       JOIN anime a ON a.id = wh.anime_id
+       WHERE wh.user_id = ?
+       ORDER BY wh.anime_id ASC, wh.session_number ASC, wh.season_number ASC, wh.episode_number ASC`,
+      userId
+    ),
+    getRecommendationFeedbackForUser(userId),
+    db.all('SELECT * FROM anime_signals WHERE user_id = ? ORDER BY anime_id, id', userId),
+  ]);
+
+  const titleById = new Map(anime.map((a) => [a.id, a.title]));
+  const subRatings = [];
+  for (const [animeId, list] of subRatingsData.byAnime.entries()) {
+    for (const s of list) {
+      subRatings.push({
+        anime_id: animeId,
+        anime_title: titleById.get(animeId) || '',
+        ...s,
+      });
+    }
   }
-  return lines.join('\n');
+
+  return {
+    schemaVersion: '5.0',
+    format: 'moonlit-anime-lossless',
+    exportedAt: new Date().toISOString(),
+    user: {
+      username: user.username,
+      display_name: user.display_name,
+      bio: user.bio || '',
+      profile_theme: user.profile_theme || 'midnight',
+      accent_color: user.accent_color || 'violet',
+      language: user.language || 'en',
+      timezone: user.timezone || 'UTC',
+      display_prefs: user.display_prefs || {},
+      privacy_prefs: user.privacy_prefs || {},
+    },
+    dealbreakers,
+    tasteProfile: {
+      explicit_preferences: tasteProfile.explicit_preferences,
+    },
+    ratingTemplates,
+    anime,
+    subRatings,
+    watchSessions: watchSessions.map((s) => ({ ...s, anime_title: titleById.get(s.anime_id) || '' })),
+    episodesProgress,
+    watchHistory,
+    recommendationFeedback,
+    noteSignals,
+  };
+}
+
+/**
+ * Generates a multi-table CSV ZIP archive containing separate documented CSV files
+ * for relational completeness.
+ */
+export function buildLosslessCsvZip(losslessPayload) {
+  const animeCsv = toCsv(
+    [
+      'id', 'anilist_id', 'mal_id', 'anidb_id', 'tvdb_id', 'tmdb_id', 'imdb_id',
+      'title', 'format', 'watch_status', 'tier', 'tier_position',
+      'episodes_watched', 'episodes_total', 'rewatch_count',
+      'personal_rating', 'weighted_score', 'weighted_score_scale',
+      'release_year', 'genres', 'user_tags',
+      'liked_summary', 'disliked_summary', 'wish_different',
+      'favorite_characters', 'favorite_moments', 'relationship_notes', 'story_notes', 'personal_notes',
+      'drop_reasons', 'date_added', 'date_completed',
+    ],
+    (losslessPayload.anime || []).map((a) => [
+      a.id, a.anilist_id ?? '', a.mal_id ?? '', a.anidb_id ?? '', a.tvdb_id ?? '', a.tmdb_id ?? '', a.imdb_id ?? '',
+      a.title, a.format, a.watch_status, a.tier || '', a.tier_position ?? 0,
+      a.episodes_watched, a.episodes_total ?? '', a.rewatch_count ?? 0,
+      a.personal_rating ?? '', a.weighted_score ?? '', a.weighted_score_scale ?? 10,
+      a.release_year ?? '', (a.genres || []).join('; '), (a.user_tags || []).join('; '),
+      a.liked_summary || '', a.disliked_summary || '', a.wish_different || '',
+      a.favorite_characters || '', a.favorite_moments || '', a.relationship_notes || '', a.story_notes || '', a.personal_notes || '',
+      (a.drop_reasons || []).join('; '), a.date_added || '', a.date_completed || '',
+    ])
+  );
+
+  const sessionsCsv = toCsv(
+    ['anime_id', 'anime_title', 'session_number', 'status', 'started_at', 'completed_at', 'rating', 'episodes_watched', 'notes', 'source'],
+    (losslessPayload.watchSessions || []).map((s) => [
+      s.anime_id, s.anime_title || '', s.session_number, s.status, s.started_at || '', s.completed_at || '',
+      s.rating ?? '', s.episodes_watched ?? 0, s.notes || '', s.source || '',
+    ])
+  );
+
+  const subRatingsCsv = toCsv(
+    ['anime_id', 'anime_title', 'template_name', 'criterion_key', 'criterion_label', 'weight', 'scale_max', 'score', 'score_10', 'note'],
+    (losslessPayload.subRatings || []).map((s) => [
+      s.anime_id, s.anime_title || '', s.template_name || '', s.key || '', s.label || '',
+      s.weight ?? '', s.scale_max ?? 10, s.score ?? '', s.score10 ?? '', s.note || '',
+    ])
+  );
+
+  const templatesRows = [];
+  for (const t of losslessPayload.ratingTemplates || []) {
+    for (const c of t.criteria || []) {
+      templatesRows.push([t.id, t.name, t.scale_max, t.scale_step, t.is_default ? 'true' : 'false', c.key, c.label, c.weight, c.sort_order]);
+    }
+  }
+  const templatesCsv = toCsv(
+    ['template_id', 'template_name', 'scale_max', 'scale_step', 'is_default', 'criterion_key', 'criterion_label', 'weight', 'sort_order'],
+    templatesRows
+  );
+
+  const episodesCsv = toCsv(
+    ['anime_id', 'anime_title', 'season_number', 'episode_number', 'episode_title', 'watched', 'watched_at', 'rating', 'rated_at'],
+    (losslessPayload.episodesProgress || []).map((e) => [
+      e.anime_id, e.anime_title || '', e.season_number, e.episode_number, e.episode_title || '',
+      e.watched ? '1' : '0', e.watched_at || '', e.rating ?? '', e.rated_at || '',
+    ])
+  );
+
+  const feedbackCsv = toCsv(
+    ['anime_id', 'anilist_id', 'title', 'feedback_type', 'reason_note', 'created_at'],
+    (losslessPayload.recommendationFeedback || []).map((f) => [
+      f.anime_id ?? '', f.anilist_id ?? '', f.title || '', f.feedback_type, f.reason_note || '', f.created_at || '',
+    ])
+  );
+
+  const readmeTxt = [
+    'Moonlit Anime v5.0 — Multi-Table CSV Export',
+    `Exported: ${losslessPayload.exportedAt}`,
+    `User: ${losslessPayload.user?.username || ''}`,
+    '',
+    'Files included:',
+    '- anime.csv: Full anime library with external IDs, tiers, ratings, and all written notes.',
+    '- watch_sessions.csv: First watches and subsequent rewatch sessions.',
+    '- sub_ratings.csv: Individual weighted criterion ratings per anime.',
+    '- rating_templates.csv: Custom rating templates and criterion weights.',
+    '- episodes_progress.csv: Per-episode watch status and 1-10 ratings.',
+    '- recommendation_feedback.csv: User feedback on recommendations.',
+    '',
+    'Note: For 100% lossless round-trip restoration, use the Moonlit Lossless JSON export.',
+  ].join('\n');
+
+  const zipped = zipSync({
+    'README.txt': strToU8(readmeTxt),
+    'anime.csv': strToU8(animeCsv),
+    'watch_sessions.csv': strToU8(sessionsCsv),
+    'sub_ratings.csv': strToU8(subRatingsCsv),
+    'rating_templates.csv': strToU8(templatesCsv),
+    'episodes_progress.csv': strToU8(episodesCsv),
+    'recommendation_feedback.csv': strToU8(feedbackCsv),
+  });
+  return Buffer.from(zipped);
 }

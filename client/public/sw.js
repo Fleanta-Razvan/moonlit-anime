@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moonlit-anime-shell-v16-stable-tabs';
+const CACHE_NAME = 'moonlit-anime-shell-v17-mobile-pwa-fixes';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

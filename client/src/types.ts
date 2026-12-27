@@ -1,12 +1,35 @@
 export type WatchStatus = 'wishlist' | 'watching' | 'completed' | 'dropped' | 'on_hold';
 export type DubStatus = 'available' | 'sub_only' | 'unavailable' | 'unknown';
 export type TierKey = 'S' | 'A+' | 'A' | 'B' | 'C' | 'DROPPED';
+export type AcquisitionState =
+  | 'not_monitored'
+  | 'monitored'
+  | 'missing'
+  | 'downloading'
+  | 'available_locally'
+  | 'fully_acquired';
+export type RecommendationFeedbackType =
+  | 'excellent'
+  | 'not_interested'
+  | 'already_watched'
+  | 'not_my_taste'
+  | 'wrong_reasons';
 
 export interface AuthUser {
   id: number;
   username: string;
   display_name: string;
   role: 'admin' | 'user';
+  bio?: string;
+  avatar_url?: string | null;
+  has_avatar?: boolean;
+  profile_theme?: string;
+  accent_color?: string;
+  language?: string;
+  timezone?: string;
+  display_prefs?: Record<string, unknown>;
+  privacy_prefs?: Record<string, unknown>;
+  notification_prefs?: Record<string, unknown>;
   created_at?: string;
 }
 
@@ -16,6 +39,16 @@ export interface AuthStatus {
   registrationOpen: boolean;
   userCount: number;
   user: AuthUser | null;
+}
+
+export interface UserSessionInfo {
+  id: string;
+  user_agent: string;
+  ip_address: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
 }
 
 export interface DealbreakerSettings {
@@ -67,6 +100,24 @@ export interface AnchorRef {
   title: string;
   tier: string;
   similarity: number;
+  rewatchCount?: number;
+}
+
+export interface RecommendationExplanation {
+  why_selected: string;
+  matched_preferences: string[];
+  resembles: AnchorRef[];
+  influenced_by_notes: {
+    polarity: 'positive' | 'negative';
+    sourceTitle: string;
+    snippet: string;
+    impact: string;
+  }[];
+  potential_conflicts: string[];
+  confidence: number;
+  confidence_label: string;
+  score_breakdown: Record<string, number>;
+  user_feedback: RecommendationFeedbackType | null;
 }
 
 export interface ScoredAnime {
@@ -82,12 +133,19 @@ export interface ScoredAnime {
   skipped_at: string | null;
   liked_summary?: string;
   disliked_summary?: string;
+  wish_different?: string;
+  favorite_characters?: string;
+  favorite_moments?: string;
+  relationship_notes?: string;
+  story_notes?: string;
+  user_tags?: string[];
   airing_status: string;
   release_year: number | null;
   episodes_watched: number;
   episodes_total: number | null;
   seasons_count: number | null;
   current_season: number;
+  rewatch_count?: number;
   runtime_min: number | null;
   genres: string[];
   tags: { name: string; rank: number; category?: string }[];
@@ -95,11 +153,12 @@ export interface ScoredAnime {
   poster_url: string | null;
   banner_url: string | null;
   personal_rating: number | null;
+  weighted_score?: number | null;
+  weighted_score_scale?: number;
   personal_notes: string;
   dub_status: DubStatus;
   dub_source: string;
   original_language: string;
-  // v3: Plex, Sonarr/Radarr, Dub Confidence, Airing, Ep 1-3 Gate
   plex_rating_key?: string | null;
   plex_machine_id?: string | null;
   plex_available?: boolean;
@@ -107,6 +166,11 @@ export interface ScoredAnime {
   plex_total_episodes?: number | null;
   plex_has_en_audio?: number | null;
   plex_audio_languages?: string[];
+  jellyfin_item_id?: string | null;
+  jellyfin_available?: boolean;
+  jellyfin_watched_count?: number;
+  jellyfin_total_episodes?: number | null;
+  jellyfin_audio_languages?: string[];
   dub_override?: 'DUB' | 'SUB' | null;
   dub_confidence?: 'CONFIRMED' | 'LIKELY' | 'UNKNOWN';
   dub_sources?: string[];
@@ -114,6 +178,9 @@ export interface ScoredAnime {
   effective_dub_confidence?: 'CONFIRMED' | 'LIKELY' | 'UNKNOWN';
   sonarr_series_id?: number | null;
   radarr_movie_id?: number | null;
+  sonarr_monitored?: boolean | null;
+  sonarr_episode_file_count?: number;
+  sonarr_episode_count?: number;
   arr_status?: 'REQUESTED' | 'MONITORED' | 'DOWNLOADING' | 'AVAILABLE' | null;
   next_airing_at?: string | null;
   next_airing_episode?: number | null;
@@ -122,13 +189,14 @@ export interface ScoredAnime {
   ep_feedback_at?: string | null;
   mal_id: number | null;
   anilist_id: number | null;
+  anidb_id?: number | null;
+  tvdb_id?: number | null;
   mal_score: number | null;
   anilist_score: number | null;
   imdb_score: number | null;
   external_links: Record<string, string>;
   is_enriched: boolean;
 
-  // Tier-List-Anchored Engine fields
   community_rating: number | null;
   match_score: number;
   predicted_tier: 'S' | 'A+' | 'A' | 'B' | 'C';
@@ -144,8 +212,8 @@ export interface ScoredAnime {
   hidden_by_dub_rule: boolean;
   closest_s_tiers: AnchorRef[];
   closest_warning_anchor: { title: string; tier: string; similarity: number } | null;
+  recommendation_explanation?: RecommendationExplanation;
 
-  // v3.2: per-episode 1–10 ratings & live prediction
   episodes?: EpisodeProgress[];
   prediction?: LivePrediction;
 }
@@ -160,6 +228,7 @@ export interface EpisodeProgress {
   watched_at?: string | null;
   rating: number | null;
   rated_at?: string | null;
+  completion_percent?: number;
 }
 
 export interface NoteSignal {
@@ -169,7 +238,7 @@ export interface NoteSignal {
   kind: 'dim' | 'dealbreaker';
   direction: 1 | -1;
   strength: number;
-  source_field: 'liked_summary' | 'disliked_summary' | 'personal_notes';
+  source_field: string;
   phrase: string;
   source: 'lexicon' | 'llm';
   dismissed: number | boolean;
@@ -209,6 +278,7 @@ export interface LivePrediction {
   active_signals: NoteSignal[];
   calibration: Record<string, { phrase_key: string; seen_count: number; dismissed_count: number; weight: number }>;
   text_dealbreakers: Record<string, number>;
+  recommendation_explanation?: RecommendationExplanation | null;
 }
 
 export interface DropReasonChip {
@@ -295,8 +365,10 @@ export interface IntegrationSettingsResponse {
   calendarToken: string;
   isAdmin: boolean;
   plexConfigured: boolean;
+  jellyfinConfigured: boolean;
   sonarrConfigured: boolean;
   radarrConfigured: boolean;
+  allowNonAdminArr?: boolean;
 }
 
 export interface UnimportedPlexItem {
@@ -306,6 +378,254 @@ export interface UnimportedPlexItem {
   year: number | null;
   episodes: number;
   watched: number;
+}
+
+export interface UnimportedJellyfinItem {
+  itemId: string;
+  type: string;
+  title: string;
+  year: number | null;
+  episodes: number;
+  played: boolean;
+}
+
+export interface SyncRunRecord {
+  id: number;
+  provider: string;
+  trigger_type: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  imported_count: number;
+  updated_count: number;
+  skipped_count: number;
+  duplicates_prevented: number;
+  failed_count: number;
+  summary: string;
+  errors: { title?: string; error: string }[];
+}
+
+export interface UserMediaServerLink {
+  provider: 'plex' | 'jellyfin';
+  server_id: string;
+  external_user_id: string;
+  external_username: string;
+  enabled: boolean;
+  auto_sync: boolean;
+  sync_progress: boolean;
+  last_synced_at: string | null;
+  last_status: string;
+  last_stats: Record<string, number>;
+  last_error: string | null;
+}
+
+export interface ArrDownloadItem {
+  queueId: string;
+  service: 'sonarr' | 'radarr';
+  animeId: number | null;
+  animeTitle: string;
+  posterUrl: string | null;
+  releaseTitle: string;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  episodeTitle: string;
+  status: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed';
+  percent: number;
+  sizeBytes: number;
+  downloadedBytes: number;
+  sizeFormatted: string;
+  downloadedFormatted: string;
+  speedFormatted: string | null;
+  timeleft: string | null;
+  indexer: string;
+  protocol: string;
+  errorMessage: string | null;
+}
+
+export interface ArrReleaseItem {
+  guid: string;
+  indexerId: number;
+  indexer: string;
+  title: string;
+  quality: string;
+  languages: string[];
+  size: number;
+  sizeFormatted: string;
+  protocol: string;
+  seeders: number | null;
+  leechers: number | null;
+  ageHours: number | null;
+  fullSeason: boolean;
+  approved: boolean;
+  rejected: boolean;
+  rejections: string[];
+}
+
+export interface ArrAnimeDetails {
+  configured: boolean;
+  service: 'sonarr' | 'radarr';
+  inLibrary?: boolean;
+  canManageDownloads?: boolean;
+  sonarrSeriesId?: number;
+  radarrMovieId?: number;
+  tvdbId?: number;
+  title?: string;
+  monitored?: boolean;
+  hasFile?: boolean;
+  targetSeason?: number;
+  episodeOffset?: number;
+  acquisitionState?: AcquisitionState;
+  seasons?: {
+    seasonNumber: number;
+    monitored: boolean;
+    episodeFileCount: number;
+    episodeCount: number;
+    totalEpisodeCount: number;
+    percentOfEpisodes: number;
+    isTargetSeason: boolean;
+  }[];
+  episodes?: {
+    id: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    absoluteEpisodeNumber: number | null;
+    title: string;
+    airDateUtc: string | null;
+    monitored: boolean;
+    hasFile: boolean;
+  }[];
+}
+
+export interface RatingCriterion {
+  id: number;
+  template_id?: number;
+  key: string;
+  label: string;
+  description: string;
+  weight: number;
+  sort_order: number;
+  normalized_weight_pct?: number;
+}
+
+export interface RatingTemplate {
+  id: number;
+  name: string;
+  description: string;
+  scale_max: number;
+  scale_step: number;
+  is_default: boolean;
+  criteria: RatingCriterion[];
+}
+
+export interface AnimeSubRatingsResponse {
+  template: RatingTemplate;
+  templates: RatingTemplate[];
+  weightedScore: number | null;
+  normalizedScore10: number | null;
+  ratedCount: number;
+  totalCount: number;
+  completionPct: number;
+  suggestedTier: TierKey | null;
+  breakdown: {
+    criterion_id: number;
+    key: string;
+    label: string;
+    description: string;
+    weight: number;
+    score: number | null;
+    note: string;
+    effectiveWeightPct: number;
+    templateWeightPct: number;
+    contribution: number | null;
+  }[];
+  comparison: {
+    userScore10: number | null;
+    malScore: number | null;
+    malDelta: number | null;
+    anilistScore: number | null;
+    anilistDelta: number | null;
+  };
+}
+
+export interface WatchSession {
+  id: number;
+  anime_id: number;
+  session_number: number;
+  is_rewatch: boolean;
+  status: 'watching' | 'completed' | 'dropped' | 'paused';
+  started_at: string | null;
+  completed_at: string | null;
+  rating: number | null;
+  notes: string;
+  episodes_watched: number;
+  source: string;
+}
+
+export interface CanonicalMappingResponse {
+  canonical: {
+    id: number;
+    primary_title: string;
+    anilist_id: number | null;
+    mal_id: number | null;
+    anidb_id: number | null;
+    tvdb_id: number | null;
+    tmdb_id: string | null;
+    imdb_id: string | null;
+    sonarr_series_id: number | null;
+    default_tvdb_season: number;
+    tvdb_episode_offset: number;
+    mapping_source: string;
+    mapping_confidence: number;
+    manual_override: boolean;
+  };
+  hints: {
+    episodeType: string;
+    inferredTvdbSeason: number;
+    inferredEpisodeOffset: number;
+    isSplitCour: boolean;
+    reason: string;
+  };
+  mappings: {
+    id: number;
+    provider: string;
+    canonical_season: number;
+    canonical_episode: number;
+    external_season: number;
+    external_episode: number;
+    absolute_episode: number | null;
+    episode_type: string;
+    episode_title: string;
+    air_date: string | null;
+    mapping_source: string;
+    confidence: number;
+    is_manual_override: boolean;
+    notes: string;
+  }[];
+}
+
+export interface SeasonalAnimeItem {
+  anilist_id: number;
+  mal_id: number | null;
+  title: string;
+  format: string;
+  airing_status: string;
+  season: string;
+  release_year: number;
+  episodes_total: number | null;
+  anilist_score: number | null;
+  genres: string[];
+  poster_url: string | null;
+  synopsis: string;
+  next_airing_at: string | null;
+  next_airing_episode: number | null;
+  in_library: boolean;
+  anime_id: number | null;
+  watch_status: WatchStatus | null;
+  sonarr_series_id: number | null;
+  sonarr_monitored: boolean;
+  plex_available: boolean;
+  jellyfin_available: boolean;
+  acquisition_state: AcquisitionState;
 }
 
 export interface DiscoveryCandidate {
@@ -336,6 +656,41 @@ export interface CalendarEpisodeItem {
   next_airing_at: string | null;
   next_airing_episode: number | null;
   plex_available: boolean;
+  jellyfin_available?: boolean;
+  sonarr_monitored?: boolean;
   arr_status: string | null;
+  acquisition_state?: AcquisitionState;
   airing_banner_dismissed: boolean;
+}
+
+export interface ImportPreviewResult {
+  format: string;
+  filename: string;
+  totalItems: number;
+  toAdd: number;
+  toUpdate: number;
+  toMerge: number;
+  toSkip: number;
+  errors: { index: number; error: string }[];
+  hasTemplates: boolean;
+  hasSubRatings: boolean;
+  hasWatchSessions: boolean;
+  hasFeedback: boolean;
+  conflicts: {
+    title: string;
+    existingTitle: string;
+    existingStatus: string;
+    incomingStatus: string;
+    existingRating: number | null;
+    incomingRating: number | null;
+    resolution: string;
+  }[];
+  previewItems: {
+    action: string;
+    title: string;
+    existingTitle?: string;
+    watch_status?: string;
+    rating?: number | null;
+    tier?: string | null;
+  }[];
 }

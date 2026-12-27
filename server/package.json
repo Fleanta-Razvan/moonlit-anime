@@ -1,18 +1,22 @@
 {
   "name": "anime-compass-server",
-  "version": "4.1.0",
+  "version": "5.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "smoke": "node scripts/smoke-test.mjs",
-    "test": "node scripts/engine-unit-tests.mjs && node scripts/smoke-test.mjs"
+    "test": "node scripts/engine-unit-tests.mjs && node scripts/v5-platform-tests.mjs && node scripts/smoke-test.mjs"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "cors": "^2.8.5",
     "csv-parse": "^5.6.0",
     "express": "^4.21.2",
-    "multer": "^2.0.2"
+    "fast-xml-parser": "^5.12.2",
+    "fflate": "^0.8.4",
+    "multer": "^2.0.2",
+    "pg": "^8.23.1"
   }
 }

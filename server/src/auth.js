@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import db, { isRegistrationOpen } from './db.js';
+import db, { isRegistrationOpen, safeJsonParse } from './db.js';
 
 export const SESSION_COOKIE = 'ac_session';
 const SESSION_DAYS = 30;
@@ -19,7 +19,7 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(keyBuf, derived);
 }
 
-function hashToken(rawToken) {
+export function hashToken(rawToken) {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
@@ -42,15 +42,65 @@ export function parseCookies(cookieHeader) {
   return cookies;
 }
 
-export function revokeOtherUserSessions(req, userId) {
+export function hydrateUserProfile(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    username: row.username,
+    display_name: row.display_name,
+    role: row.role,
+    bio: row.bio || '',
+    avatar_url: row.avatar_path ? `/api/profile/avatar/${row.id}?v=${encodeURIComponent(row.avatar_updated_at || '1')}` : null,
+    has_avatar: Boolean(row.avatar_path),
+    profile_theme: row.profile_theme || 'midnight',
+    accent_color: row.accent_color || 'violet',
+    language: row.language || 'en',
+    timezone: row.timezone || 'UTC',
+    display_prefs: safeJsonParse(row.display_prefs, {}),
+    privacy_prefs: safeJsonParse(row.privacy_prefs, {}),
+    notification_prefs: safeJsonParse(row.notification_prefs, {}),
+    created_at: row.created_at,
+  };
+}
+
+export async function revokeOtherUserSessions(req, userId) {
   const cookies = parseCookies(req?.headers?.cookie);
   const rawToken = cookies[SESSION_COOKIE];
   if (rawToken) {
     const currentHash = hashToken(rawToken);
-    db.prepare('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?').run(userId, currentHash);
+    await db.run('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?', userId, currentHash);
   } else {
-    db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+    await db.run('DELETE FROM auth_sessions WHERE user_id = ?', userId);
   }
+}
+
+export async function listUserSessions(req, userId) {
+  const cookies = parseCookies(req?.headers?.cookie);
+  const currentHash = cookies[SESSION_COOKIE] ? hashToken(cookies[SESSION_COOKIE]) : null;
+  const rows = await db.all(
+    `SELECT token_hash, user_agent, ip_address, created_at, last_seen_at, expires_at
+     FROM auth_sessions
+     WHERE user_id = ?
+     ORDER BY last_seen_at DESC`,
+    userId
+  );
+  return rows.map((r) => ({
+    id: r.token_hash.slice(0, 16),
+    user_agent: r.user_agent || 'Unknown device',
+    ip_address: r.ip_address || '',
+    created_at: r.created_at,
+    last_seen_at: r.last_seen_at,
+    expires_at: r.expires_at,
+    current: r.token_hash === currentHash,
+  }));
+}
+
+export async function revokeSessionByPrefix(userId, idPrefix) {
+  const rows = await db.all('SELECT token_hash FROM auth_sessions WHERE user_id = ?', userId);
+  const match = rows.find((r) => r.token_hash.startsWith(String(idPrefix || '')));
+  if (!match) return false;
+  await db.run('DELETE FROM auth_sessions WHERE user_id = ? AND token_hash = ?', userId, match.token_hash);
+  return true;
 }
 
 export function createAuthRateLimiter({ windowMs = 15 * 60 * 1000, maxAttempts = 25 } = {}) {
@@ -80,16 +130,22 @@ export function createAuthRateLimiter({ windowMs = 15 * 60 * 1000, maxAttempts =
   };
 }
 
-export function createSessionCookie(res, userId, req) {
+export async function createSessionCookie(res, userId, req) {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+  const ipAddress = String(req.ip || req.socket?.remoteAddress || '').slice(0, 80);
 
-  db.prepare(`
-    INSERT INTO auth_sessions (token_hash, user_id, expires_at, user_agent)
-    VALUES (?, ?, ?, ?)
-  `).run(tokenHash, userId, expiresAt, userAgent);
+  await db.run(
+    `INSERT INTO auth_sessions (token_hash, user_id, expires_at, user_agent, ip_address)
+     VALUES (?, ?, ?, ?, ?)`,
+    tokenHash,
+    userId,
+    expiresAt,
+    userAgent,
+    ipAddress
+  );
 
   const isSecure =
     process.env.COOKIE_SECURE === 'true' ||
@@ -108,69 +164,71 @@ export function createSessionCookie(res, userId, req) {
   return rawToken;
 }
 
-export function clearSessionCookie(res, req) {
+export async function clearSessionCookie(res, req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[SESSION_COOKIE];
   if (rawToken) {
-    db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashToken(rawToken));
+    await db.run('DELETE FROM auth_sessions WHERE token_hash = ?', hashToken(rawToken));
   }
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-export function getUserFromRequest(req) {
+export async function getUserFromRequest(req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[SESSION_COOKIE];
   if (!rawToken) return null;
 
   const tokenHash = hashToken(rawToken);
-  const row = db
-    .prepare(`
-      SELECT s.expires_at, u.id, u.username, u.display_name, u.role, u.created_at
-      FROM auth_sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ?
-    `)
-    .get(tokenHash);
-
-  if (!row) return null;
-  if (new Date(row.expires_at).getTime() < Date.now()) {
-    db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
-    return null;
-  }
-
-  db.prepare(`UPDATE auth_sessions SET last_seen_at = datetime('now') WHERE token_hash = ?`).run(
+  const row = await db.get(
+    `SELECT s.expires_at,
+            u.id, u.username, u.display_name, u.role, u.created_at,
+            u.bio, u.avatar_path, u.avatar_updated_at, u.profile_theme,
+            u.accent_color, u.language, u.timezone, u.display_prefs,
+            u.privacy_prefs, u.notification_prefs
+     FROM auth_sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ?`,
     tokenHash
   );
 
-  return {
-    id: row.id,
-    username: row.username,
-    display_name: row.display_name,
-    role: row.role,
-    created_at: row.created_at,
-  };
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    await db.run('DELETE FROM auth_sessions WHERE token_hash = ?', tokenHash);
+    return null;
+  }
+
+  await db.run(`UPDATE auth_sessions SET last_seen_at = datetime('now') WHERE token_hash = ?`, tokenHash);
+  return hydrateUserProfile(row);
 }
 
-export function requireAuth(req, res, next) {
-  const user = getUserFromRequest(req);
-  if (!user) {
-    return res.status(401).json({ error: 'Authentication required' });
+export async function requireAuth(req, res, next) {
+  try {
+    const user = await getUserFromRequest(req);
+    if (!user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    req.user = user;
+    return next();
+  } catch (err) {
+    return next(err);
   }
-  req.user = user;
-  next();
 }
 
-export function requireAdmin(req, res, next) {
-  if (!req.user) {
-    req.user = getUserFromRequest(req);
+export async function requireAdmin(req, res, next) {
+  try {
+    if (!req.user) {
+      req.user = await getUserFromRequest(req);
+    }
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+    return next();
+  } catch (err) {
+    return next(err);
   }
-  if (!req.user) {
-    return res.status(401).json({ error: 'Authentication required' });
-  }
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required' });
-  }
-  next();
 }
 
 export function validateCredentials(username, password) {
@@ -187,13 +245,14 @@ export function validateCredentials(username, password) {
   return { ok: true, cleanUser };
 }
 
-export function getAuthStatus(req) {
-  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
-  const user = getUserFromRequest(req);
+export async function getAuthStatus(req) {
+  const countRow = await db.get('SELECT COUNT(*) as c FROM users');
+  const userCount = Number(countRow?.c || 0);
+  const user = await getUserFromRequest(req);
   return {
     authenticated: Boolean(user),
     needsSetup: userCount === 0,
-    registrationOpen: isRegistrationOpen(),
+    registrationOpen: await isRegistrationOpen(),
     userCount,
     user,
   };

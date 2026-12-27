@@ -28,28 +28,28 @@ try {
   const { sanitizeHttpHeaderValue } = await import('../src/integrations/notifications.js');
 
   // 1. Idempotent DB init (run twice safely)
-  initDatabase();
-  initDatabase();
+  await initDatabase();
+  await initDatabase();
 
   // 2. Nested transaction SAVEPOINT support
-  db.exec(`CREATE TABLE IF NOT EXISTS _unit_tx (v TEXT)`);
-  db.transaction(() => {
-    db.prepare(`INSERT INTO _unit_tx (v) VALUES ('outer')`).run();
+  await db.exec(`CREATE TABLE IF NOT EXISTS _unit_tx (v TEXT)`);
+  await db.transaction(async (tx) => {
+    await tx.run(`INSERT INTO _unit_tx (v) VALUES ('outer')`);
     let innerFailed = false;
     try {
-      db.transaction(() => {
-        db.prepare(`INSERT INTO _unit_tx (v) VALUES ('inner_rollback')`).run();
+      await db.transaction(async (txInner) => {
+        await txInner.run(`INSERT INTO _unit_tx (v) VALUES ('inner_rollback')`);
         throw new Error('force inner rollback');
-      })();
+      });
     } catch {
       innerFailed = true;
     }
     assert(innerFailed, 'inner transaction threw and rolled back to savepoint');
-    db.transaction(() => {
-      db.prepare(`INSERT INTO _unit_tx (v) VALUES ('inner_commit')`).run();
-    })();
-  })();
-  const txRows = db.prepare(`SELECT v FROM _unit_tx`).all().map((r) => r.v);
+    await db.transaction(async (txInner2) => {
+      await txInner2.run(`INSERT INTO _unit_tx (v) VALUES ('inner_commit')`);
+    });
+  });
+  const txRows = (await db.all(`SELECT v FROM _unit_tx`)).map((r) => r.v);
   assert(
     txRows.length === 2 && txRows.includes('outer') && txRows.includes('inner_commit'),
     `nested SAVEPOINT transaction preserved outer+inner_commit only (got ${JSON.stringify(txRows)})`
@@ -204,21 +204,27 @@ try {
   assert(Number.isFinite(scoredWithSolo.match_score), '1-anchor cross-genre edge case scores cleanly');
 
   // 10. Signal dismissal off-by-one check in DB (seen first, then dismissed once -> weight 0.7)
-  const uInfo = db.prepare(`INSERT INTO users (username, display_name, password_hash, role) VALUES ('unituser', 'Unit', 'x:y', 'user')`).run();
-  const uid = Number(uInfo.lastInsertRowid);
-  recordSignalSeen(uid, 'pacing_fast');
-  const after1stDismiss = recordSignalDismissed(uid, 'pacing_fast');
+  const uid = await db.insertReturningId(
+    `INSERT INTO users (username, display_name, password_hash, role) VALUES ('unituser', 'Unit', 'x:y', 'user')`
+  );
+  await recordSignalSeen(uid, 'pacing_fast');
+  const after1stDismiss = await recordSignalDismissed(uid, 'pacing_fast');
   assert(
     after1stDismiss.dismissed_count === 1 && Math.abs(after1stDismiss.weight - 0.7) < 0.001,
     `1st dismissal after seen must yield weight 0.7 (got count=${after1stDismiss.dismissed_count}, weight=${after1stDismiss.weight})`
   );
 
   // 11. syncWatchedEpisodesProgress preserves existing ratings
-  const aInfo = db.prepare(`INSERT INTO anime (user_id, title, watch_status) VALUES (?, 'Plex Sync Test', 'watching')`).run(uid);
-  const aid = Number(aInfo.lastInsertRowid);
-  db.prepare(`INSERT INTO episodes_progress (anime_id, season_number, episode_number, watched, rating) VALUES (?, 1, 2, 1, 9)`).run(aid);
-  syncWatchedEpisodesProgress(aid, 1, 4);
-  const eps = getEpisodeProgress(aid);
+  const aid = await db.insertReturningId(
+    `INSERT INTO anime (user_id, title, watch_status) VALUES (?, 'Plex Sync Test', 'watching')`,
+    uid
+  );
+  await db.run(
+    `INSERT INTO episodes_progress (anime_id, season_number, episode_number, watched, rating) VALUES (?, 1, 2, 1, 9)`,
+    aid
+  );
+  await syncWatchedEpisodesProgress(aid, 1, 4);
+  const eps = await getEpisodeProgress(aid);
   assert(eps.length === 4, `syncWatchedEpisodesProgress created 4 rows (got ${eps.length})`);
   assert(eps.find((e) => e.episode_number === 2)?.rating === 9, 'existing rating on Ep 2 preserved during Plex backfill');
   assert(eps.find((e) => e.episode_number === 4)?.rating === null, 'backfilled Ep 4 has null rating (not 0)');

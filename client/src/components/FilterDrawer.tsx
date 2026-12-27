@@ -83,7 +83,7 @@ export function FilterDrawer({
             style={{ transformOrigin: 'top center' }}
             className="top-filter-drawer fixed inset-x-3 z-[35] mx-auto max-w-4xl sm:inset-x-6"
           >
-            <div className="ac-glass-heavy overflow-hidden rounded-[26px] border border-white/[0.12] p-5 shadow-[0_28px_70px_rgba(0,0,0,0.72)] sm:p-6">
+            <div className="ac-glass-heavy max-h-[calc(100dvh-7rem-var(--safe-top)-var(--safe-bottom))] overflow-y-auto rounded-[26px] border border-white/[0.12] p-5 shadow-[0_28px_70px_rgba(0,0,0,0.72)] sm:p-6">
               <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-[0.14em] text-violet-300">

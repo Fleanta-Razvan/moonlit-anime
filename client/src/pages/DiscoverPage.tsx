@@ -17,11 +17,13 @@ import {
   Sparkles,
   Compass,
   Calendar,
+  CalendarRange,
   Tv,
   Check,
 } from 'lucide-react';
-import type { CalendarEpisodeItem, DiscoverResponse, ScoredAnime, TierKey } from '../types';
+import type { CalendarEpisodeItem, DiscoverResponse, RecommendationFeedbackType, ScoredAnime, TierKey } from '../types';
 import { api } from '../api';
+import { MoonPhase } from '../components/MoonPhase';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { getAmbientTint } from '../hooks/useSwrCache';
 import { EASE_OUT, SPRING_PILL, IconCrossfade } from '../motion/primitives';
@@ -29,9 +31,10 @@ import { PosterCard } from '../components/PosterCard';
 import { DiscoverHeroSkeleton } from '../components/Skeletons';
 import { DiscoverNewView } from '../components/DiscoverNewView';
 import { CalendarView } from '../components/CalendarView';
+import { SeasonalChartsView } from '../components/SeasonalChartsView';
 import type { NavTab } from '../components/FloatingNav';
 
-export type DiscoverSubView = 'for_you' | 'discover_new' | 'calendar';
+export type DiscoverSubView = 'for_you' | 'discover_new' | 'seasonal' | 'calendar';
 
 interface Props {
   data: DiscoverResponse | null;
@@ -157,7 +160,7 @@ export function DiscoverPage({
 
   // Derived streaming rails from real scored queue (zero fabricated data)
   const plexRail = useMemo(
-    () => (data?.alternatives || []).filter((a) => Boolean(a.plex_available)),
+    () => (data?.alternatives || []).filter((a) => Boolean(a.plex_available || a.jellyfin_available)),
     [data?.alternatives]
   );
   const quickBingeRail = useMemo(
@@ -227,12 +230,13 @@ export function DiscoverPage({
           <div
             role="tablist"
             aria-label="Discover sections"
-            className="inline-flex items-center gap-1 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08]"
+            className="ac-glass grid w-full grid-cols-4 gap-0.5 rounded-full border border-white/[0.11] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)] sm:inline-flex sm:w-auto sm:items-center sm:gap-1"
           >
             {(
               [
                 { id: 'for_you' as const, label: 'For You', icon: Sparkles },
                 { id: 'discover_new' as const, label: 'Discover New', icon: Compass },
+                { id: 'seasonal' as const, label: 'Seasonal', icon: CalendarRange },
                 { id: 'calendar' as const, label: 'Calendar', icon: Calendar },
               ] as const
             ).map((sv) => {
@@ -245,7 +249,7 @@ export function DiscoverPage({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onChangeSubView(sv.id)}
-                  className={`ac-press relative isolate inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition-colors sm:px-3.5 duration-150 ${
+                  className={`ac-press relative isolate inline-flex min-h-[34px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors duration-150 sm:min-h-[36px] sm:px-3.5 sm:text-xs ${
                     active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
@@ -253,11 +257,20 @@ export function DiscoverPage({
                     <m.span
                       layoutId="discover-sub-pill"
                       transition={SPRING_PILL}
-                      className="absolute inset-0 z-0 rounded-full bg-white/[0.13] ring-1 ring-inset ring-white/[0.14]"
+                      className="absolute inset-0 z-0 rounded-full bg-white/[0.14] ring-1 ring-inset ring-white/[0.16]"
                     />
                   )}
-                  <Icon className="relative z-10 hidden h-3.5 w-3.5 min-[380px]:block" />
-                  <span className="relative z-10">{sv.label}</span>
+                  <Icon className="relative z-10 hidden h-3.5 w-3.5 shrink-0 sm:block" />
+                  <span className="relative z-10 truncate">
+                    {sv.id === 'discover_new' ? (
+                      <>
+                        <span className="sm:hidden">New</span>
+                        <span className="hidden sm:inline">{sv.label}</span>
+                      </>
+                    ) : (
+                      sv.label
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -269,7 +282,7 @@ export function DiscoverPage({
       {subView === 'for_you' && (
         <section className="ac-under-subnav relative w-full overflow-hidden">
           {pick ? (
-            <div className="relative min-h-[520px] w-full sm:min-h-[600px] lg:min-h-[650px]">
+            <div className="relative min-h-[540px] w-full sm:min-h-[600px] lg:min-h-[650px]">
               {/* Overlapping Full-Bleed Artwork Layer */}
               <AnimatePresence mode="popLayout" initial={false}>
                 <m.div
@@ -287,15 +300,16 @@ export function DiscoverPage({
                       className="h-full w-full object-cover object-center opacity-55 sm:object-[center_24%] sm:opacity-65"
                     />
                   )}
-                  {/* Seamless Cinematic Vignette Melting Into #060711 */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#060711] via-[#060711]/55 to-[#060711]/50" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#060711] via-[#060711]/72 to-transparent sm:via-[#060711]/55" />
-                  <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#060711] to-transparent" />
+                  {/* Seamless Cinematic Vignette Melting Into Active Surface Theme */}
+                  <div className="absolute inset-x-0 top-0 h-52 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/45" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/72 to-transparent sm:via-canvas/55" />
+                  <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-canvas to-transparent" />
                 </m.div>
               </AnimatePresence>
 
-              {/* Hero Content Container — Aligned with Floating Nav */}
-              <div className="relative mx-auto flex min-h-[520px] max-w-6xl flex-col justify-end px-4 pb-10 pt-44 sm:min-h-[600px] sm:px-6 sm:pb-14 sm:pt-48 lg:min-h-[650px]">
+              {/* Hero Content Container — Guaranteed Clearance Below Sub-View Bar on All iOS/Android PWAs */}
+              <div className="pt-hero-safe relative mx-auto flex min-h-[540px] max-w-6xl flex-col justify-end px-4 pb-10 sm:min-h-[600px] sm:px-6 sm:pb-14 lg:min-h-[650px]">
                 {/* Mobile swipeable hero foreground (1:1 horizontal gesture, never blocks vertical scroll) */}
                 <m.div
                   key={`hero-copy-${pick.id}`}
@@ -325,6 +339,14 @@ export function DiscoverPage({
                         <span className="h-1 w-1 rounded-full bg-white/30" />
                         <span className="inline-flex items-center gap-1 text-amber-300">
                           <Tv className="h-3 w-3" /> On Plex
+                        </span>
+                      </>
+                    )}
+                    {pick.jellyfin_available && (
+                      <>
+                        <span className="h-1 w-1 rounded-full bg-white/30" />
+                        <span className="inline-flex items-center gap-1 text-purple-300">
+                          <Tv className="h-3 w-3" /> On Jellyfin
                         </span>
                       </>
                     )}
@@ -367,8 +389,45 @@ export function DiscoverPage({
                     transition={{ duration: 0.24, delay: reduce ? 0 : 0.07, ease: EASE_OUT }}
                     className="line-clamp-2 max-w-xl text-sm leading-relaxed text-slate-300/95 sm:text-[15px]"
                   >
-                    {pick.why_it_fits}
+                    {pick.recommendation_explanation?.why_selected || pick.why_it_fits}
                   </m.p>
+
+                  {/* Quick Recommendation Feedback Chips (Persistent learning loop) */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                    {(
+                      [
+                        { type: 'excellent' as RecommendationFeedbackType, label: 'Spot-on pick' },
+                        { type: 'not_my_taste' as RecommendationFeedbackType, label: 'Not my taste' },
+                        { type: 'wrong_reasons' as RecommendationFeedbackType, label: 'Wrong reasons' },
+                      ] as const
+                    ).map((fb) => (
+                      <button
+                        key={fb.type}
+                        type="button"
+                        onClick={async () => {
+                          setFeedbackError(null);
+                          try {
+                            await api.submitRecommendationFeedback({
+                              anime_id: pick.id,
+                              anilist_id: pick.anilist_id,
+                              title: pick.title,
+                              feedback_type: fb.type,
+                            });
+                            onRefreshAll();
+                          } catch (err) {
+                            setFeedbackError(err instanceof Error ? err.message : 'Failed to save feedback');
+                          }
+                        }}
+                        className={`ac-press rounded-full px-2.5 py-0.5 font-semibold ring-1 ring-inset transition-colors ${
+                          pick.recommendation_explanation?.user_feedback === fb.type
+                            ? 'bg-violet-500/35 text-white ring-violet-300/50'
+                            : 'bg-black/35 text-slate-300 ring-white/15 hover:bg-white/15 hover:text-white'
+                        }`}
+                      >
+                        {fb.label}
+                      </button>
+                    ))}
+                  </div>
 
                   {/* Clean Action Row: Watch Now (Von Restorff primary) + Next + Details + Subtle Drop */}
                   <m.div
@@ -424,8 +483,8 @@ export function DiscoverPage({
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-6xl px-4 pb-10 pt-44 sm:px-6 sm:pt-48">
-              <div className="rounded-[28px] border border-white/[0.08] bg-[#0B0E1E]/80 p-12 text-center">
+            <div className="pt-hero-safe mx-auto max-w-6xl px-4 pb-10 sm:px-6">
+              <div className="rounded-[28px] border border-white/[0.08] bg-[#0B0E1E]/80 p-8 text-center sm:p-12">
                 <Sparkles className="mx-auto h-9 w-9 text-violet-400/70" />
                 <h1 className="mt-4 font-display text-2xl font-bold text-white">
                   Your watchable queue is clear
@@ -507,6 +566,9 @@ export function DiscoverPage({
           )}
         {/* Sub-Views */}
         {subView === 'discover_new' && <DiscoverNewView onAddedToWatchlist={onRefreshAll} />}
+        {subView === 'seasonal' && (
+          <SeasonalChartsView onOpenAnimeById={onOpenAnimeById} onLibraryChanged={onRefreshAll} />
+        )}
         {subView === 'calendar' && <CalendarView onOpenAnimeById={onOpenAnimeById} />}
 
         {/* For You Rails */}
@@ -642,7 +704,7 @@ export function DiscoverPage({
                         </button>
                         <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
                           <span>
-                            Ep {cw.episodes_watched}/{cw.episodes_total || '?'}
+                            <MoonPhase pct={pct} />Ep {cw.episodes_watched}/{cw.episodes_total || '?'}
                           </span>
                           <span className="font-semibold text-violet-300">{cw.match_score}%</span>
                         </div>
@@ -722,11 +784,11 @@ export function DiscoverPage({
               </HorizontalRail>
             )}
 
-            {/* RAIL 3: READY ON PLEX (Only when real Plex-available items exist) */}
+            {/* RAIL 3: READY ON MEDIA SERVER (Plex or Jellyfin) */}
             {plexRail.length >= 2 && (
               <HorizontalRail
-                title="Ready on Plex"
-                subtitle="Instant playback from your homelab server"
+                title="Ready on Media Server"
+                subtitle="Instant playback from your Plex or Jellyfin server"
               >
                 {plexRail.map((anime, idx) => (
                   <PosterCard

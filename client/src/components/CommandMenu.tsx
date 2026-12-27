@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Settings,
   Calendar,
+  CalendarRange,
   Compass,
   Undo2,
   CornerDownLeft,
@@ -46,7 +47,7 @@ interface Props {
   onUndo: () => void;
   onOpenAnime: (animeId: number) => void;
   onNavigate: (tab: NavTab) => void;
-  onDiscoverSubView: (sub: 'for_you' | 'discover_new' | 'calendar') => void;
+  onDiscoverSubView: (sub: 'for_you' | 'discover_new' | 'seasonal' | 'calendar') => void;
   onWatchPick: () => void;
   onSkipPick: () => void;
   onToggleDubOnly: () => void;
@@ -57,6 +58,7 @@ interface Props {
   onOpenTasteExport: () => void;
   onExportPng: () => void;
   onSyncPlex: () => void;
+  onSyncJellyfin?: () => void;
   onSearchAniList: (query: string) => void;
 }
 
@@ -80,6 +82,7 @@ export function CommandMenu({
   onOpenTasteExport,
   onExportPng,
   onSyncPlex,
+  onSyncJellyfin,
   onSearchAniList,
 }: Props) {
   const reduce = useReducedMotion();
@@ -224,6 +227,21 @@ export function CommandMenu({
           onSyncPlex();
         },
       },
+      ...(onSyncJellyfin
+        ? [
+            {
+              id: 'act-jellyfin',
+              section: 'Actions' as const,
+              label: 'Sync Jellyfin Library',
+              subtitle: 'Idempotent episode progress & watch-history sync from Jellyfin',
+              icon: RefreshCw,
+              run: () => {
+                onClose();
+                onSyncJellyfin();
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-export-png',
         section: 'Actions',
@@ -323,6 +341,18 @@ export function CommandMenu({
         },
       },
       {
+        id: 'nav-seasonal',
+        section: 'Navigate',
+        label: 'Seasonal Charts & Sonarr Status',
+        subtitle: 'Browse seasonal anime with live monitoring & download badges',
+        icon: CalendarRange,
+        run: () => {
+          onClose();
+          onNavigate('discover');
+          onDiscoverSubView('seasonal');
+        },
+      },
+      {
         id: 'nav-calendar',
         section: 'Navigate',
         label: 'Airing Calendar',
@@ -404,6 +434,7 @@ export function CommandMenu({
     onToggleDubOnly,
     onToggleFilters,
     onSyncPlex,
+    onSyncJellyfin,
     onOpenTasteExport,
     onExportPng,
     onOpenAccount,
@@ -469,7 +500,7 @@ export function CommandMenu({
           animate={{ opacity: 1, transition: { duration: 0.08, ease: EASE_OUT } }}
           exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.07, ease: EASE_OUT } }}
           onClick={onClose}
-          className="fixed inset-0 z-[90] flex items-start justify-center bg-[#03040A]/85 px-3 pt-[10vh] sm:px-4 sm:pt-[13vh]"
+          className="fixed inset-0 z-[90] flex items-start justify-center bg-[#03040A]/85 px-3 pt-[max(calc(1rem+var(--safe-top)),10dvh)] sm:px-4 sm:pt-[13dvh]"
         >
           {/* Near-instant high-frequency spotlight shell (per Raycast / Emil Kowalski rule) */}
           <m.div
@@ -477,7 +508,7 @@ export function CommandMenu({
             initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1, transition: { duration: 0.09, ease: EASE_OUT } }}
             exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none', transition: { duration: 0.07, ease: EASE_OUT } }}
-            className="ac-glass-heavy flex max-h-[72vh] w-full max-w-xl flex-col overflow-hidden rounded-[24px] border border-white/[0.13] shadow-[0_32px_90px_rgba(0,0,0,0.8)]"
+            className="ac-glass-heavy flex max-h-[76dvh] w-full max-w-xl flex-col overflow-hidden rounded-[24px] border border-white/[0.13] shadow-[0_32px_90px_rgba(0,0,0,0.8)]"
           >
             {/* Input Bar */}
             <div className="flex items-center gap-3 border-b border-white/[0.08] px-4 py-3.5">

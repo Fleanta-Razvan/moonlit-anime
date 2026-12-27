@@ -850,7 +850,7 @@ export function TierListPage({
                     key={t.id}
                     type="button"
                     onClick={() => setTrayTab(t.id as typeof trayTab)}
-                    className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-3.5 text-xs font-bold transition ${
+                    className={`ac-press inline-flex min-h-[36px] items-center justify-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold transition ${
                       trayTab === t.id ? 'bg-white text-[#07090D]' : 'text-slate-400'
                     }`}
                   >

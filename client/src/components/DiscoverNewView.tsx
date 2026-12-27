@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Sparkles, RefreshCw, Plus, X, Check, Headphones, Loader2 } from 'lucide-react';
 import { api } from '../api';
 import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
-import type { DiscoveryCandidate } from '../types';
+import type { DiscoveryCandidate, RecommendationFeedbackType } from '../types';
 
 interface Props {
   onAddedToWatchlist: () => void;
@@ -64,10 +64,17 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
     }
   }
 
-  async function handleDismiss(cand: DiscoveryCandidate) {
+  async function handleDismiss(cand: DiscoveryCandidate, feedbackType: RecommendationFeedbackType = 'not_interested') {
     setBusyId(cand.id);
     try {
-      await api.dismissDiscoveryCandidate(cand.id);
+      await Promise.all([
+        api.dismissDiscoveryCandidate(cand.id),
+        api.submitRecommendationFeedback({
+          anilist_id: cand.anilist_id,
+          title: cand.title,
+          feedback_type: feedbackType,
+        }),
+      ]);
       const next = items.filter((x) => x.id !== cand.id);
       setItems(next);
       setCachedValue('discovery', next);
@@ -166,18 +173,37 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                     )}
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
-                      <Headphones className="h-3 w-3 text-emerald-400" />
-                      Dub: {cand.dub_confidence}
-                    </span>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                        <Headphones className="h-3 w-3 text-emerald-400" />
+                        Dub: {cand.dub_confidence}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busyId === cand.id}
+                        onClick={() => handleDismiss(cand, 'not_my_taste')}
+                        className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                      >
+                        Not my taste
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === cand.id}
+                        onClick={() => handleDismiss(cand, 'already_watched')}
+                        className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-white/[0.12] hover:text-white"
+                      >
+                        Seen it
+                      </button>
+                    </div>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         disabled={busyId === cand.id}
-                        onClick={() => handleDismiss(cand)}
+                        onClick={() => handleDismiss(cand, 'not_interested')}
                         aria-label="Not interested"
-                        className="ac-press inline-flex h-10 w-10 items-center justify-center rounded-lg bg-white/[0.05] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                        title="Not interested"
+                        className="ac-press inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.05] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

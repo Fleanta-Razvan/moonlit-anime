@@ -1,4 +1,11 @@
-﻿import { inferTasteProfile, DROP_REASON_CHIPS, DEALBREAKER_DEFS, detectGenreKey, getDimDefsForGenre, getMoodOptionsForGenre, normalizeDimsForGenre, DIM_ROLE_MAP } from './tasteRubric.js';
+﻿import {
+  inferTasteProfile,
+  DROP_REASON_CHIPS,
+  DEALBREAKER_DEFS,
+  detectGenreKey,
+  getDimDefsForGenre,
+  normalizeDimsForGenre,
+} from './tasteRubric.js';
 import {
   getSignalContext,
   applySignalsToIdeal,
@@ -8,6 +15,11 @@ import {
   getEpisodeProgress,
   SIGNAL_VOCAB,
 } from './feedback.js';
+import {
+  buildHybridRecommendationContext,
+  applyHybridSemanticScoring,
+  diversifyRecommendations,
+} from './ai/recommender.js';
 
 export const TIERS = ['S', 'A+', 'A', 'B', 'C', 'DROPPED'];
 
@@ -20,7 +32,9 @@ const TIER_ANCHOR_WEIGHTS = {
   DROPPED: -1.1,
 };
 
-function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
 
 function getCommunityRating(anime) {
   const scores = [];
@@ -39,9 +53,10 @@ export function getAnimeGenreKey(anime) {
 function getEffectiveProfile(anime) {
   const base = inferTasteProfile(anime);
   const genreKey = base.genreKey || detectGenreKey(anime);
-  const stored = anime.taste_dimensions && typeof anime.taste_dimensions === 'object'
-    ? normalizeDimsForGenre(anime.taste_dimensions, genreKey)
-    : null;
+  const stored =
+    anime.taste_dimensions && typeof anime.taste_dimensions === 'object'
+      ? normalizeDimsForGenre(anime.taste_dimensions, genreKey)
+      : null;
   if (stored) {
     return { ...base, dims: { ...base.dims, ...stored } };
   }
@@ -49,7 +64,6 @@ function getEffectiveProfile(anime) {
 }
 
 function dimVectorSimilarity(aDims, bDims, dimDefs) {
-  // Normalized inverse L1 distance on 0..10 scale -> 0..1 similarity
   let diffSum = 0;
   const keys = dimDefs.map((d) => d.key);
   for (const k of keys) {
@@ -82,16 +96,44 @@ function genreAffinityKeys(ga, gb) {
   return (related[ga] || []).includes(gb) ? 0.45 : 0;
 }
 
-/**
- * Builds the user's Tier-List-Anchored Taste Model from all anime placed in S, A+, A, B, C, or DROPPED.
- * Keeps per-genre ideal dims so romance anchors don't bleed into action scoring etc.
- */
-export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
-  const signalContext = signalContextOrUserId && typeof signalContextOrUserId === 'object'
-    ? signalContextOrUserId
-    : getSignalContext(signalContextOrUserId || null);
+function dimRole(key) {
+  const k = String(key);
+  if (k.includes('cringe') || k.includes('frustration') || k.includes('heaviness') || k.includes('confusion')) return 'risk';
+  if (k.includes('pacing') || k === 'comedy_timing') return 'pacing';
+  if (k.includes('payoff') || k.includes('hype') || k.includes('emotional')) return 'payoff';
+  if (k.includes('chemistry') || k.includes('charm') || k.includes('character') || k.includes('team')) return 'character';
+  if (k.includes('atmosphere') || k.includes('visual') || k.includes('world')) return 'vibe';
+  if (k.includes('story') || k.includes('tension') || k.includes('freshness')) return 'engagement';
+  return k;
+}
 
-  // Precompute effective profiles once per anime (avoids O(G*N) redundant inference)
+function getDimValueForAnchor(profile, targetDef, targetGenreKey) {
+  const dims = profile.dims || {};
+  if (typeof dims[targetDef.key] === 'number') return dims[targetDef.key];
+  const role = dimRole(targetDef.key);
+  const srcDefs = getDimDefsForGenre(profile.genreKey || targetGenreKey);
+  for (const sd of srcDefs) {
+    if (dimRole(sd.key) === role && typeof dims[sd.key] === 'number') return dims[sd.key];
+  }
+  if (targetDef.inverted) {
+    for (const sd of srcDefs) {
+      if (sd.inverted && typeof dims[sd.key] === 'number') return dims[sd.key];
+    }
+    return 3;
+  }
+  return null;
+}
+
+/**
+ * Pure synchronous builder for the user's Tier-List-Anchored Taste Model.
+ * Pass a pre-fetched `signalContext` object (from `await getSignalContext(userId)`).
+ */
+export function buildTierAnchorModel(allAnime, signalContextInput = null) {
+  const signalContext =
+    signalContextInput && typeof signalContextInput === 'object'
+      ? signalContextInput
+      : { byAnime: new Map(), calibration: {}, episodesByAnime: new Map(), textDealbreakers: {} };
+
   const profileCache = new Map();
   const animeWithProfiles = allAnime.map((a) => {
     const profile = getEffectiveProfile(a);
@@ -105,7 +147,7 @@ export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
     .map(({ anime: a, profile, genreKey }) => ({
       anime: a,
       tier: a.tier,
-      weight: TIER_ANCHOR_WEIGHTS[a.tier],
+      weight: TIER_ANCHOR_WEIGHTS[a.tier] * (1 + Math.min(0.6, Number(a.rewatch_count || 0) * 0.2)),
       profile,
       genreKey,
     }));
@@ -113,7 +155,6 @@ export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
   const topAnchors = anchored.filter((x) => x.tier === 'S' || x.tier === 'A+');
   const negativeAnchors = anchored.filter((x) => x.tier === 'B' || x.tier === 'C' || x.tier === 'DROPPED');
 
-  // Pre-group episode stats & signals by genre once
   const episodesByGenre = new Map();
   const signalsByGenre = new Map();
   let totalRatedEpisodes = 0;
@@ -136,36 +177,43 @@ export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
     }
   }
 
-  // ideal dims per genre (fallback to global-ish defaults per genre profile)
   const idealDimsByGenre = {};
   function getIdealForGenre(genreKey) {
     if (idealDimsByGenre[genreKey]) return idealDimsByGenre[genreKey];
     const defs = getDimDefsForGenre(genreKey);
     const ideal = {};
-    // defaults: high for positive dims, low for inverted
     for (const d of defs) ideal[d.key] = d.inverted ? 2.0 : 8.2;
-    // romance keeps original calibrated defaults
     if (genreKey === 'romance') {
-      Object.assign(ideal, { romance_pacing: 9.0, post_confession: 8.5, chemistry: 9.4, atmosphere: 8.8, emotional_payoff: 9.2, cringe_risk: 2.0 });
+      Object.assign(ideal, {
+        romance_pacing: 9.0,
+        post_confession: 8.5,
+        chemistry: 9.4,
+        atmosphere: 8.8,
+        emotional_payoff: 9.2,
+        cringe_risk: 2.0,
+      });
     }
     const sameGenreTop = topAnchors.filter((x) => x.genreKey === genreKey);
-    const source = sameGenreTop.length > 0 ? sameGenreTop : topAnchors; // fallback to all top anchors (cross-genre, mapped)
+    const source = sameGenreTop.length > 0 ? sameGenreTop : topAnchors;
     if (source.length > 0) {
       for (const d of defs) {
-        let wSum = 0; let valSum = 0;
+        let wSum = 0;
+        let valSum = 0;
         for (const a of source) {
-          const w = (a.tier === 'S' ? 1.0 : 0.55) * (a.genreKey === genreKey ? 1.0 : 0.35);
-          // map anchor dim into this dim space by position/name best-effort
+          const w =
+            (a.tier === 'S' ? 1.0 : 0.55) *
+            (a.genreKey === genreKey ? 1.0 : 0.35) *
+            (1 + Math.min(0.5, Number(a.anime.rewatch_count || 0) * 0.2));
           const val = getDimValueForAnchor(a.profile, d, genreKey);
-          if (typeof val === 'number') { valSum += val * w; wSum += w; }
+          if (typeof val === 'number') {
+            valSum += val * w;
+            wSum += w;
+          }
         }
         if (wSum > 0) ideal[d.key] = Number((valSum / wSum).toFixed(2));
       }
     }
 
-    // v3.2+: supporting (lower-weight) signals from episode trajectories and notes.
-    // Capture the S/A+ anchor baseline BEFORE nudges so combined multi-anime
-    // trajectory + note drift is strictly bounded per dimension.
     const anchorBaseline = { ...ideal };
     for (const { profile, stats } of episodesByGenre.get(genreKey) || []) {
       applyTrajectoryToIdeal(ideal, profile, stats, 0.9, anchorBaseline);
@@ -203,9 +251,9 @@ export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
     signalSummary: {
       textDealbreakers: signalContext.textDealbreakers || {},
       calibration: signalContext.calibration || {},
-      activeSignalCount: (signalContext.byAnime
+      activeSignalCount: signalContext.byAnime
         ? [...signalContext.byAnime.values()].reduce((s, rows) => s + rows.filter((r) => !r.dismissed).length, 0)
-        : 0),
+        : 0,
       totalRatedEpisodes,
       avgEpisodeScore: totalRatedEpisodes > 0 ? Number((ratedEpisodeSum / totalRatedEpisodes).toFixed(1)) : null,
       genreCounts,
@@ -223,46 +271,18 @@ export function buildTierAnchorModel(allAnime, signalContextOrUserId = null) {
   };
 }
 
-function getDimValueForAnchor(profile, targetDef, targetGenreKey) {
-  const dims = profile.dims || {};
-  if (typeof dims[targetDef.key] === 'number') return dims[targetDef.key];
-  // cross-genre mapping by semantic role
-  const role = dimRole(targetDef.key);
-  const srcDefs = getDimDefsForGenre(profile.genreKey || targetGenreKey);
-  for (const sd of srcDefs) {
-    if (dimRole(sd.key) === role && typeof dims[sd.key] === 'number') return dims[sd.key];
-  }
-  // inverted fallback
-  if (targetDef.inverted) {
-    for (const sd of srcDefs) {
-      if (sd.inverted && typeof dims[sd.key] === 'number') return dims[sd.key];
-    }
-    return 3;
-  }
-  return null;
-}
-
-function dimRole(key) {
-  const k = String(key);
-  if (k.includes('cringe') || k.includes('frustration') || k.includes('heaviness') || k.includes('confusion')) return 'risk';
-  if (k.includes('pacing') || k === 'comedy_timing') return 'pacing';
-  if (k.includes('payoff') || k.includes('hype') || k.includes('emotional')) return 'payoff';
-  if (k.includes('chemistry') || k.includes('charm') || k.includes('character') || k.includes('team')) return 'character';
-  if (k.includes('atmosphere') || k.includes('visual') || k.includes('world')) return 'vibe';
-  if (k.includes('story') || k.includes('tension') || k.includes('freshness')) return 'engagement';
-  return k;
-}
-
 function applyMoodBoost(score, anime, dims, genreKey, mood) {
   if (!mood || mood === 'any') return score;
   const eps = anime.episodes_total || 12;
   const hasComedy = (anime.genres || []).some((g) => g.toLowerCase() === 'comedy');
   const hasAction = (anime.genres || []).some((g) => ['action', 'sports'].includes(g.toLowerCase()));
-  const hasDark = (anime.tags || []).some((t) => String(typeof t === 'string' ? t : t.name).toLowerCase().match(/dark|psychological|tragedy|gore/));
+  const hasDark = (anime.tags || []).some((t) =>
+    String(typeof t === 'string' ? t : t.name).toLowerCase().match(/dark|psychological|tragedy|gore/)
+  );
 
-  // universal moods
   if (mood === 'quick_binge') {
-    if (eps <= 13 || anime.format === 'MOVIE') score += 9; else if (eps >= 25) score -= 7;
+    if (eps <= 13 || anime.format === 'MOVIE') score += 9;
+    else if (eps >= 25) score -= 7;
     return score;
   }
   if (mood === 'dark_gritty') {
@@ -295,78 +315,108 @@ function applyMoodBoost(score, anime, dims, genreKey, mood) {
     score += ((dims.character_depth ?? 6) - 6.5) * 1.2;
     return score;
   }
-
-  // romance-specific moods (preserve existing behavior)
   if (genreKey === 'romance') {
     if (mood === 'sweet_fluffy') {
-      score += ((dims.post_confession ?? 6) - 6) * 2.2 + ((dims.chemistry ?? 7) - 7) * 1.5 - ((dims.cringe_risk ?? 3) - 3) * 1.0;
+      score +=
+        ((dims.post_confession ?? 6) - 6) * 2.2 +
+        ((dims.chemistry ?? 7) - 7) * 1.5 -
+        ((dims.cringe_risk ?? 3) - 3) * 1.0;
     } else if (mood === 'romcom_banter') {
       score += (hasComedy ? 6 : -4) + ((dims.chemistry ?? 7) - 7) * 1.8 - ((dims.cringe_risk ?? 3) - 3) * 1.2;
     }
     return score;
   }
-  // comedy
   if (genreKey === 'comedy') {
     if (mood === 'romcom_banter') score += ((dims.charm ?? 6) - 6) * 2.0 + (hasComedy ? 4 : 0);
     if (mood === 'chaotic') score += ((dims.freshness ?? 6) - 6) * 2.0 + ((dims.comedy_timing ?? 6) - 6) * 1.5;
   }
   return score;
 }
-export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood = 'any') {
+
+function getGenreProfileLabel(key) {
+  const labels = {
+    romance: 'Romance',
+    action: 'Action / Sci-Fi',
+    fantasy: 'Fantasy / Isekai',
+    comedy: 'Comedy',
+    drama: 'Drama / Slice of Life',
+    thriller: 'Thriller / Mystery',
+    sports: 'Sports',
+    default: 'General',
+  };
+  return labels[key] || 'General';
+}
+
+export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood = 'any', hybridCtx = null) {
   const cached = model?.profileCache?.get(anime.id);
   const profile = cached ? cached.profile : getEffectiveProfile(anime);
   const { dims, flags } = profile;
-  const genreKey = cached ? cached.genreKey : (profile.genreKey || detectGenreKey(anime));
+  const genreKey = cached ? cached.genreKey : profile.genreKey || detectGenreKey(anime);
   const dimDefs = getDimDefsForGenre(genreKey);
   const communityRating = getCommunityRating(anime);
 
-  const idealDims = model.getIdealForGenre ? model.getIdealForGenre(genreKey) : (model.idealDimsByGenre?.[genreKey] || {});
+  const idealDims = model.getIdealForGenre ? model.getIdealForGenre(genreKey) : model.idealDimsByGenre?.[genreKey] || {};
   const centroidSim = dimVectorSimilarity(dims, idealDims, dimDefs);
 
-  // Compare against anchors, preferring same-genre anchors heavily.
   const anchorComparisons = (model.topAnchors || [])
     .filter((x) => x.anime.id !== anime.id)
     .map((x) => {
-      // compare in candidate's dim space
       const anchorDimsInCandidateSpace = {};
-      for (const def of dimDefs) anchorDimsInCandidateSpace[def.key] = getDimValueForAnchor(x.profile, def, genreKey) ?? 6.5;
+      for (const def of dimDefs) {
+        anchorDimsInCandidateSpace[def.key] = getDimValueForAnchor(x.profile, def, genreKey) ?? 6.5;
+      }
       const dSim = dimVectorSimilarity(dims, anchorDimsInCandidateSpace, dimDefs);
       const tSim = tagOverlapSimilarity(anime, x.anime);
       const gAff = genreAffinityKeys(genreKey, x.genreKey);
       const sameGenreBoost = x.genreKey === genreKey ? 0.12 : 0;
-      const combined = clamp(dSim * 0.62 + tSim * 0.18 + gAff * 0.20 + sameGenreBoost, 0, 1);
-      return { id: x.anime.id, title: x.anime.title, tier: x.tier, similarity: Number(combined.toFixed(3)), genreKey: x.genreKey };
+      const combined = clamp(dSim * 0.62 + tSim * 0.18 + gAff * 0.2 + sameGenreBoost, 0, 1);
+      return {
+        id: x.anime.id,
+        title: x.anime.title,
+        tier: x.tier,
+        similarity: Number(combined.toFixed(3)),
+        genreKey: x.genreKey,
+      };
     })
     .sort((a, b) => b.similarity - a.similarity);
 
   const closestTopAnchors = anchorComparisons.slice(0, 2);
-  const topAnchorAvg = closestTopAnchors.length > 0
-    ? closestTopAnchors.reduce((s, x) => s + x.similarity, 0) / closestTopAnchors.length
-    : centroidSim;
+  const topAnchorAvg =
+    closestTopAnchors.length > 0
+      ? closestTopAnchors.reduce((s, x) => s + x.similarity, 0) / closestTopAnchors.length
+      : centroidSim;
 
-  // Quality index: average of positive dims (inverted dims contribute as 10-value)
-  let posSum = 0; let posCount = 0;
+  let posSum = 0;
+  let posCount = 0;
   for (const def of dimDefs) {
     const v = dims[def.key] ?? 6.5;
-    posSum += def.inverted ? (10 - v) : v;
+    posSum += def.inverted ? 10 - v : v;
     posCount += 1;
   }
-  const qualityIndex = ((posSum / Math.max(1, posCount)) * 10); // 0-100
+  const qualityIndex = (posSum / Math.max(1, posCount)) * 10;
 
   let score = centroidSim * 42 + topAnchorAvg * 26 + qualityIndex * 0.32;
 
-  // Negative-anchor repulsion (same-genre stronger)
   let closestWarningAnchor = null;
   if ((model.negativeAnchors || []).length > 0) {
     const negComparisons = model.negativeAnchors
       .filter((x) => x.anime.id !== anime.id)
       .map((x) => {
         const anchorDimsInCandidateSpace = {};
-        for (const def of dimDefs) anchorDimsInCandidateSpace[def.key] = getDimValueForAnchor(x.profile, def, genreKey) ?? 6.5;
+        for (const def of dimDefs) {
+          anchorDimsInCandidateSpace[def.key] = getDimValueForAnchor(x.profile, def, genreKey) ?? 6.5;
+        }
         const dSim = dimVectorSimilarity(dims, anchorDimsInCandidateSpace, dimDefs);
         const tSim = tagOverlapSimilarity(anime, x.anime);
         const gAff = genreAffinityKeys(genreKey, x.genreKey);
-        return { id: x.anime.id, title: x.anime.title, tier: x.tier, similarity: dSim * 0.65 + tSim * 0.15 + gAff * 0.20, dropReasons: x.anime.drop_reasons || [], genreKey: x.genreKey };
+        return {
+          id: x.anime.id,
+          title: x.anime.title,
+          tier: x.tier,
+          similarity: dSim * 0.65 + tSim * 0.15 + gAff * 0.2,
+          dropReasons: x.anime.drop_reasons || [],
+          genreKey: x.genreKey,
+        };
       })
       .sort((a, b) => b.similarity - a.similarity);
     const worst = negComparisons[0];
@@ -398,7 +448,6 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     warnings.push({ code: 'ep_feedback_down', severity: 'high', label: 'Not Feeling It (Ep 1-3)' });
   }
 
-  // ROMANCE-SPECIFIC (kept for romance only)
   if (isRomance && (flags.slow_burn_stalemate || (dims.romance_pacing ?? 10) <= 4.5)) {
     warnings.push({ code: 'slow_burn', severity: 'high', label: 'Slow-Burn Stalemate Risk' });
     if (dealbreakers.penalize_slow_burn) score -= 16 + (dr.slow_pacing || 0) * 4;
@@ -412,7 +461,6 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     if (dealbreakers.penalize_cringe) score -= 16 + ((dr.too_cringy || 0) + (dr.expressionless || 0)) * 4;
   }
 
-  // GENERAL / CROSS-GENRE dealbreakers
   if (flags.episodic_loop) {
     warnings.push({ code: 'episodic_loop', severity: 'medium', label: 'Episodic / Repetitive Loop' });
     if (dealbreakers.penalize_episodic_loop) score -= 8 + (dr.repetitive_loop || 0) * 3;
@@ -429,7 +477,7 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     warnings.push({ code: 'incomplete', severity: 'high', label: 'Incomplete / No Real Ending' });
     if (dealbreakers.penalize_incomplete) score -= 14 + (dr.incomplete_ending || 0) * 4;
   }
-  if (flags.heavy_gore && (genreKey === 'action' || genreKey === 'fantasy' || genreKey === 'thriller' || genreKey === 'default')) {
+  if (flags.heavy_gore && ['action', 'fantasy', 'thriller', 'default'].includes(genreKey)) {
     warnings.push({ code: 'gore', severity: 'medium', label: 'Heavy Gore / Violence' });
     if (dealbreakers.penalize_gore) score -= 12 + (dr.too_gory || 0) * 4;
   }
@@ -442,7 +490,6 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     if (dealbreakers.penalize_filler) score -= 10 + (dr.filler_drag || 0) * 3;
   }
 
-  // v3.2: text-derived dealbreakers (only when the candidate actually carries that flag)
   const textDb = model.signalSummary?.textDealbreakers || {};
   const textFlagMap = {
     cringe: flags.high_cringe,
@@ -480,22 +527,30 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
   let predictedTier = 'B';
   let predictedTierNote = 'Risky Fit';
   const highWarnCount = warnings.filter((w) => w.severity === 'high' || w.severity === 'critical').length;
-  if (matchScore >= 85 && highWarnCount === 0) { predictedTier = 'S'; predictedTierNote = 'S-Tier Potential'; }
-  else if (matchScore >= 75 && highWarnCount <= 1) { predictedTier = 'A+'; predictedTierNote = 'Strong A+ Fit'; }
-  else if (matchScore >= 60) { predictedTier = 'A'; predictedTierNote = 'Solid A Fit'; }
-  else if (matchScore >= 44) { predictedTier = 'B'; predictedTierNote = 'Mixed / B-Tier Risk'; }
-  else { predictedTier = 'C'; predictedTierNote = 'Likely Drop Risk'; }
+  if (matchScore >= 85 && highWarnCount === 0) {
+    predictedTier = 'S';
+    predictedTierNote = 'S-Tier Potential';
+  } else if (matchScore >= 75 && highWarnCount <= 1) {
+    predictedTier = 'A+';
+    predictedTierNote = 'Strong A+ Fit';
+  } else if (matchScore >= 60) {
+    predictedTier = 'A';
+    predictedTierNote = 'Solid A Fit';
+  } else if (matchScore >= 44) {
+    predictedTier = 'B';
+    predictedTierNote = 'Mixed / B-Tier Risk';
+  } else {
+    predictedTier = 'C';
+    predictedTierNote = 'Likely Drop Risk';
+  }
 
   const benchmarkNames = closestTopAnchors.map((x) => x.title).join(' & ');
-
-  // build "why it fits" using genre-appropriate strengths
   const strengths = [];
   for (const def of dimDefs) {
     if (def.inverted) continue;
     const v = dims[def.key] ?? 0;
     if (v >= 8.4) strengths.push(def.label.toLowerCase());
   }
-  // also note low risk
   for (const def of dimDefs) {
     if (!def.inverted) continue;
     const v = dims[def.key] ?? 10;
@@ -524,13 +579,10 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     inverted: def.inverted,
   }));
 
-  // expose genre label for UI
-  const genreProfileLabel = (getGenreProfileLabel(genreKey));
-
-  return {
+  const baseScored = {
     ...anime,
     genre_key: genreKey,
-    genre_profile_label: genreProfileLabel,
+    genre_profile_label: getGenreProfileLabel(genreKey),
     community_rating: communityRating,
     match_score: matchScore,
     predicted_tier: predictedTier,
@@ -545,26 +597,28 @@ export function scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood =
     closest_s_tiers: closestTopAnchors.filter((x) => x.tier === 'S').slice(0, 2),
     closest_warning_anchor: closestWarningAnchor,
   };
+
+  return hybridCtx ? applyHybridSemanticScoring(baseScored, anime, hybridCtx) : baseScored;
 }
 
-function getGenreProfileLabel(key) {
-  const labels = { romance: 'Romance', action: 'Action / Sci-Fi', fantasy: 'Fantasy / Isekai', comedy: 'Comedy', drama: 'Drama / Slice of Life', thriller: 'Thriller / Mystery', sports: 'Sports', default: 'General' };
-  return labels[key] || 'General';
-}
-
-export function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride = null, genreOverride = null, userId = null) {
+export async function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride = null, genreOverride = null, userId = null) {
   const mood = moodOverride || dealbreakers.active_mood || 'any';
   const activeGenre = genreOverride && genreOverride !== 'all' ? genreOverride : 'all';
-  const model = buildTierAnchorModel(allAnime, userId);
 
-  const scoredAll = allAnime.map((a) => scoreCandidateWithTierAnchors(a, model, dealbreakers, mood));
+  const [signalContext, hybridCtx] = await Promise.all([
+    getSignalContext(userId),
+    userId ? buildHybridRecommendationContext(userId, allAnime) : Promise.resolve(null),
+  ]);
+
+  const model = buildTierAnchorModel(allAnime, signalContext);
+  const scoredAll = allAnime.map((a) => scoreCandidateWithTierAnchors(a, model, dealbreakers, mood, hybridCtx));
 
   const queueAll = scoredAll.filter(
     (a) => a.watch_status !== 'completed' && a.watch_status !== 'dropped' && a.tier !== 'DROPPED'
   );
 
   const hiddenNoDub = queueAll.filter((a) => a.hidden_by_dub_rule);
-  const eligible = queueAll
+  const eligibleRaw = queueAll
     .filter((a) => !a.hidden_by_dub_rule)
     .sort((a, b) => {
       const aSkip = a.skipped_at ? new Date(a.skipped_at).getTime() : 0;
@@ -574,13 +628,18 @@ export function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride = nul
       return (b.community_rating || 0) - (a.community_rating || 0);
     });
 
+  // Apply MMR diversity to unskipped top picks so alternatives aren't repetitive clones
+  const unskipped = eligibleRaw.filter((a) => !a.skipped_at);
+  const skipped = eligibleRaw.filter((a) => Boolean(a.skipped_at));
+  const diversifiedUnskipped = diversifyRecommendations(unskipped, hybridCtx, { lambda: 0.8, limit: 15 });
+  const eligible = [...diversifiedUnskipped, ...skipped];
+
   let focusedEligible = eligible;
   let rankedQueue = [...queueAll.filter((a) => !a.hidden_by_dub_rule)].sort((a, b) => {
     if (b.match_score !== a.match_score) return b.match_score - a.match_score;
     return (b.community_rating || 0) - (a.community_rating || 0);
   });
 
-  // Genre focus: filter only the discovery/watchlist queue. Tier board stays complete.
   if (activeGenre !== 'all') {
     focusedEligible = eligible.filter((a) => a.genre_key === activeGenre);
     rankedQueue = rankedQueue.filter((a) => a.genre_key === activeGenre);
@@ -631,45 +690,40 @@ export function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride = nul
       totalLibrary: scoredAll.length,
     },
     scoredAll,
+    signalContext,
+    hybridCtx,
   };
 }
-/**
- * Live prediction for the detail modal: recomputes this show's fit AND the
- * learned taste model, returning tier + confidence + top reasons + 3-ep forecast.
- * Accepts optional precomputed `{ signalContext, model, scored, episodes }` to avoid
- * redundant work when called from detail / episode-rating routes.
- */
-export function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood = 'any', precomputed = null) {
-  const signalContext = precomputed?.signalContext || getSignalContext(userId);
+
+export async function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood = 'any', precomputed = null) {
+  const signalContext = precomputed?.signalContext || (await getSignalContext(userId));
+  const hybridCtx = precomputed?.hybridCtx || (userId ? await buildHybridRecommendationContext(userId, allAnime) : null);
   const model = precomputed?.model || buildTierAnchorModel(allAnime, signalContext);
-  const scored = precomputed?.scored || scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood);
-  const episodes = precomputed?.episodes || getEpisodeProgress(anime.id);
+  const scored = precomputed?.scored || scoreCandidateWithTierAnchors(anime, model, dealbreakers, mood, hybridCtx);
+  const episodes = precomputed?.episodes || (await getEpisodeProgress(anime.id));
   const stats = computeEpisodeStats(episodes);
   const priorScore = clamp(1 + scored.match_score / 11.1, 1, 10);
   const forecast = forecastRatings(anime, stats, priorScore, 3);
 
   const sampleConf = stats.confidence || 0;
-  const episodeImpliedScore = stats.rated_count > 0
-    ? clamp((stats.recent_avg ?? stats.avg) + stats.slope, 1, 10)
-    : priorScore;
+  const episodeImpliedScore =
+    stats.rated_count > 0 ? clamp((stats.recent_avg ?? stats.avg) + stats.slope, 1, 10) : priorScore;
   const agreement = clamp(1 - Math.abs(episodeImpliedScore - priorScore) / 4, 0, 1);
-  const confidence = stats.rated_count === 0
-    ? 32
-    : Math.round(clamp(0.22 + 0.46 * sampleConf + 0.32 * agreement, 0, 0.98) * 100);
+  const confidence =
+    stats.rated_count === 0
+      ? scored.recommendation_explanation?.confidence ?? 36
+      : Math.round(clamp(0.22 + 0.46 * sampleConf + 0.32 * agreement, 0, 0.98) * 100);
   const isEarly = stats.rated_count <= 3;
-  const confidenceLabel = stats.rated_count === 0
-    ? 'Taste-model baseline'
-    : isEarly
-    ? 'Early signal'
-    : confidence >= 75
-    ? 'Confident'
-    : 'Calibrating';
+  const confidenceLabel =
+    stats.rated_count === 0
+      ? scored.recommendation_explanation?.confidence_label || 'Taste-model baseline'
+      : isEarly
+      ? 'Early signal'
+      : confidence >= 75
+      ? 'Confident'
+      : 'Calibrating';
 
-  const blendedMatch = Math.round(clamp(
-    scored.match_score * 0.7 + (forecast[0]?.predicted ?? priorScore) * 10 * 0.3,
-    10,
-    99
-  ));
+  const blendedMatch = Math.round(clamp(scored.match_score * 0.72 + (forecast[0]?.predicted ?? priorScore) * 10 * 0.28, 10, 99));
   const highWarnCount = scored.warnings.filter((w) => w.severity === 'high' || w.severity === 'critical').length;
   let predictedTier = 'B';
   if (blendedMatch >= 85 && highWarnCount === 0) predictedTier = 'S';
@@ -680,13 +734,13 @@ export function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood 
   const topReasons = [];
   if (stats.rated_count > 0) {
     const trendWord = stats.trend === 'rising' ? 'Rising' : stats.trend === 'falling' ? 'Falling' : 'Steady';
-    topReasons.push(`${trendWord} 1–10 curve (${stats.avg}/10 avg, ${stats.slope >= 0 ? '+' : ''}${stats.slope}/ep across ${stats.rated_count} ep${stats.rated_count === 1 ? '' : 's'})`);
+    topReasons.push(
+      `${trendWord} 1–10 curve (${stats.avg}/10 avg, ${stats.slope >= 0 ? '+' : ''}${stats.slope}/ep across ${stats.rated_count} ep${stats.rated_count === 1 ? '' : 's'})`
+    );
   } else {
-    topReasons.push('No episode scores yet — prediction from S/A+ taste anchors');
+    topReasons.push(scored.recommendation_explanation?.why_selected || 'Prediction from your S/A+ anchors & local embeddings');
   }
   if (isEarly && stats.rated_count > 0) topReasons.push('Early signal: Ep 1–3 carry reduced weight');
-  if (agreement >= 0.7 && stats.rated_count > 0) topReasons.push('Your episode curve agrees with your tier anchors');
-  else if (agreement < 0.4 && stats.rated_count > 0) topReasons.push('Episode curve differs from tier anchors — still calibrating');
 
   const signals = signalContext.byAnime?.get(anime.id) || [];
   const activeSignals = signals.filter((s) => !s.dismissed);
@@ -694,8 +748,8 @@ export function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood 
   const complaints = activeSignals.filter((s) => s.direction === -1).slice(0, 2).map((s) => `−${s.label}`);
   if (praise.length) topReasons.push(`Notes: ${praise.join(', ')}`);
   if (complaints.length) topReasons.push(`Notes: ${complaints.join(', ')}`);
-  if (topReasons.length < 2 && scored.closest_s_tiers?.length) {
-    topReasons.push(`Closest S-tier anchors: ${scored.closest_s_tiers.map((a) => a.title).join(', ')}`);
+  if (scored.recommendation_explanation?.potential_conflicts?.length) {
+    topReasons.push(`Watch-out: ${scored.recommendation_explanation.potential_conflicts[0]}`);
   }
 
   return {
@@ -705,7 +759,7 @@ export function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood 
     confidence,
     confidence_label: confidenceLabel,
     early_signal: isEarly,
-    top_reasons: topReasons.slice(0, 4),
+    top_reasons: topReasons.slice(0, 5),
     episode_stats: stats,
     forecast,
     signals,
@@ -715,6 +769,7 @@ export function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood 
     fit_bars: scored.fit_bars,
     warnings: scored.warnings,
     why_it_fits: scored.why_it_fits,
+    recommendation_explanation: scored.recommendation_explanation || null,
   };
 }
 

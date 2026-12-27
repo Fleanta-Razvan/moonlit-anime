@@ -1,30 +1,56 @@
 services:
-  anime-compass-redesign:
+  moonlit-anime:
     build:
       context: .
       dockerfile: Dockerfile
       args:
         BUILD_TIME: ${BUILD_TIME:-local}
-    image: anime-compass-redesign:latest
-    container_name: anime-compass-redesign
+    image: moonlit-anime:latest
+    container_name: moonlit-anime
     restart: unless-stopped
     ports:
-      - "${PORT:-3003}:3003"
+      - "${PORT:-3001}:${PORT:-3001}"
     environment:
       - NODE_ENV=production
-      - PORT=3003
+      - PORT=${PORT:-3001}
+      - HOST=0.0.0.0
       - DATA_DIR=/app/data
-      # Set to "true" if serving over HTTPS (e.g. behind Nginx Proxy Manager, Caddy, Traefik, or Cloudflare Tunnel)
+      # Leave DATABASE_URL empty to use built-in SQLite (/app/data/anime_compass.sqlite) out of the box.
+      # For PostgreSQL, run with `--profile postgres` and set DATABASE_URL=postgres://moonlit:moonlit@postgres:5432/moonlit
+      - DATABASE_URL=${DATABASE_URL:-}
+      # Set to "true" if serving over HTTPS (e.g. behind Caddy, Traefik, Nginx Proxy Manager, or Cloudflare Tunnel)
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
-      # Set to "false" after creating your admin account to lock down registration on your homelab
+      # Set to "false" after creating your admin account to lock down registration
       - REGISTRATION_OPEN=${REGISTRATION_OPEN:-true}
-      - TZ=${TZ:-Europe/Bucharest}
+      - LOCAL_EMBEDDINGS_MODEL=${LOCAL_EMBEDDINGS_MODEL:-Xenova/all-MiniLM-L6-v2}
+      - TZ=${TZ:-UTC}
     volumes:
-      # Isolated persistent SQLite database for port 3003 streaming preview
+      # Persists SQLite database, uploaded avatars, cached local ONNX models, and config
       - ./data:/app/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3003/api/health"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${PORT:-3001}/api/health >/dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 15s
+
+  # Optional PostgreSQL backend: start with `docker compose --profile postgres up -d`
+  postgres:
+    image: postgres:16-alpine
+    container_name: moonlit-postgres
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-moonlit}
+      - POSTGRES_USER=${POSTGRES_USER:-moonlit}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-moonlit_change_me}
+    volumes:
+      - moonlit_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moonlit} -d ${POSTGRES_DB:-moonlit}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  moonlit_pgdata:
