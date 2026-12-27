@@ -62,6 +62,7 @@ import {
   buildMlDatasetRecords,
   buildPreferencesCsv,
 } from './exporters.js';
+import { listSessions, startRewatch, updateSession } from './sessions.js';
 import {
   testPlexConnection,
   syncPlexForUser,
@@ -1229,7 +1230,7 @@ app.get('/api/export/json', requireAuth, (req, res) => {
     user: req.user.username,
     dealbreakers,
     tierSummary: data.tierSummary,
-    anime: data.scoredAll,
+    anime: data.scoredAll.map((a) => ({ ...a, watch_sessions: listSessions(a.id) })),
   });
 });
 
@@ -1456,6 +1457,36 @@ app.post('/api/anime/:id/dismiss-airing-banner', requireAuth, (req, res) => {
 });
 
 // === v3.2: Per-episode 1–10 ratings, live prediction, note signals & calibration ===
+
+// Rewatch sessions (ownership is checked through the show)
+function ownedAnime(req, res) {
+  const anime = getAnimeByIdForUser(Number(req.params.id), req.user.id);
+  if (!anime) res.status(404).json({ error: 'Anime not found' });
+  return anime;
+}
+
+app.get('/api/anime/:id/sessions', requireAuth, (req, res) => {
+  const anime = ownedAnime(req, res);
+  if (anime) res.json({ sessions: listSessions(anime.id) });
+});
+
+app.post('/api/anime/:id/sessions', requireAuth, (req, res) => {
+  const anime = ownedAnime(req, res);
+  if (anime) res.json({ session: startRewatch(anime) });
+});
+
+app.patch('/api/anime/:id/sessions/:sessionId', requireAuth, (req, res) => {
+  const anime = ownedAnime(req, res);
+  if (!anime) return;
+  try {
+    const session = updateSession(anime.id, Number(req.params.sessionId), req.body || {});
+    if (!session) return res.status(404).json({ error: 'Session not found' });
+    res.json({ session });
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    res.status(400).json({ error: err.message });
+  }
+});
 
 app.put('/api/anime/:id/episode-rating', requireAuth, (req, res) => {
   const id = Number(req.params.id);

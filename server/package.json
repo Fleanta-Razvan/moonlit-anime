@@ -7,7 +7,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "smoke": "node scripts/smoke-test.mjs",
-    "test": "node scripts/engine-unit-tests.mjs && node scripts/smoke-test.mjs"
+    "test": "node scripts/migration-tests.mjs && node scripts/plex-sync-tests.mjs && node scripts/session-tests.mjs && node scripts/engine-unit-tests.mjs && node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
