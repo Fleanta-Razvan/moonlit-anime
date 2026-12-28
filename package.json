@@ -1,6 +1,6 @@
 {
-  "name": "anime-compass",
-  "version": "1.0.0",
+  "name": "moonlit-anime",
+  "version": "6.0.0",
   "private": true,
   "scripts": {
     "server": "npm --prefix server start",

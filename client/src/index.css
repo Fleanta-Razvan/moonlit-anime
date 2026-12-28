@@ -418,6 +418,28 @@
 :root[data-theme='light'] .text-slate-400 {
   color: #475569;
 }
+:root[data-theme='light'] .text-violet-100,
+:root[data-theme='light'] .text-violet-200 {
+  color: #5B21B6;
+}
+:root[data-theme='light'] .text-sky-200 {
+  color: #0369A1;
+}
+:root[data-theme='light'] .text-emerald-200 {
+  color: #047857;
+}
+:root[data-theme='light'] .text-rose-200 {
+  color: #BE123C;
+}
+:root[data-theme='light'] img[src*="logo-horizontal-white.svg"],
+:root[data-theme='light'] img[src*="logo-stacked-white.svg"] {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+:root[data-theme='light'] [class*="bg-[#0B0E1F]"],
+:root[data-theme='light'] [class*="bg-[#060711]"] {
+  background-color: #FFFFFF;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
 :root[data-theme='light'] .bg-\[\#0C0E1D\],
 :root[data-theme='light'] .bg-\[\#0D1021\],
 :root[data-theme='light'] .bg-\[\#0B0D1C\],

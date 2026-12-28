@@ -233,6 +233,15 @@ export default function App() {
     { enabled: Boolean(activeUid), staleMs: 30_000, refreshToken: refreshKey }
   );
 
+  // Complete library across all statuses (Completed, Watching, Wishlist, On Hold, Dropped)
+  // for Insights Compare/Journal, Media Center Release Search, and Ctrl+K Command Menu
+  const { data: cachedFullLibrary } = useSwrCache<WatchlistResponse>(
+    activeUid ? `watchlist:u${activeUid}:library` : null,
+    () => api.getWatchlist({ filter: 'library' }),
+    { enabled: Boolean(activeUid), staleMs: 30_000, refreshToken: refreshKey }
+  );
+  const fullLibraryItems = cachedFullLibrary?.items || cachedWatchlist?.items || [];
+
   const triggerRefresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
     setDiscoverRefreshKey((k) => k + 1);
@@ -827,7 +836,7 @@ export default function App() {
           {activeTab === 'media' && (
             <MediaCenterPage
               user={auth.user}
-              libraryItems={cachedWatchlist?.items || []}
+              libraryItems={fullLibraryItems}
               onOpenAnime={(id) => setDetailId(id)}
               onChanged={triggerRefresh}
             />
@@ -835,7 +844,7 @@ export default function App() {
 
           {activeTab === 'insights' && (
             <InsightsPage
-              libraryItems={cachedWatchlist?.items || []}
+              libraryItems={fullLibraryItems}
               onOpenAnime={(id) => setDetailId(id)}
             />
           )}
@@ -872,7 +881,7 @@ export default function App() {
             open={commandOpen}
             onClose={() => setCommandOpen(false)}
             discover={discover}
-            libraryItems={cachedWatchlist?.items || []}
+            libraryItems={fullLibraryItems}
             canUndo={Boolean(latestUndoToast)}
             onUndo={() => {
               if (latestUndoToast) handleTriggerUndo(latestUndoToast);

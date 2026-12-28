@@ -443,7 +443,7 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">Media Center</h1>
           <p className="text-xs text-slate-400">
-            Unified control plane for Plex, Jellyfin, Sonarr, Radarr, 7-state availability, and acquisition.
+            Unified control plane for Plex, Jellyfin, Sonarr, Radarr, 10-state availability, and acquisition.
           </p>
         </div>
         <button

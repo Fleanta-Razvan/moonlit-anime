@@ -106,9 +106,9 @@ const __dirname = path.dirname(__filename);
 
 const PKG_VERSION = (() => {
   try {
-    return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf-8')).version || '5.0.0';
+    return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf-8')).version || '6.0.0';
   } catch {
-    return '5.0.0';
+    return '6.0.0';
   }
 })();
 const BUILD_TIME = process.env.BUILD_TIME || new Date().toISOString();
@@ -519,9 +519,9 @@ app.get('/api/watchlist', requireAuth, async (req, res, next) => {
       getUserDealbreakers(req.user.id),
     ]);
 
-    // Fast path for non-ranked history/status views (O(N) even at 10,000+ anime!)
-    if (filter === 'completed' || filter === 'dropped' || filter === 'on_hold') {
-      let items = allAnime.filter((a) => a.watch_status === filter);
+    // Fast path for full library & non-ranked history/status views (O(N) even at 10,000+ anime!)
+    if (filter === 'library' || filter === 'completed' || filter === 'dropped' || filter === 'on_hold') {
+      let items = filter === 'library' ? [...allAnime] : allAnime.filter((a) => a.watch_status === filter);
       if (genreFilter !== 'all') items = items.filter((a) => getAnimeGenreKey(a) === genreFilter);
       if (search) {
         items = items.filter(
