@@ -13,28 +13,82 @@ import {
 } from './tasteProfile.js';
 import { getAllSubRatingsForUser } from '../ratings/templates.js';
 import { getAllWatchSessionsForUser } from '../rewatches/sessions.js';
+import { emitAppEvent } from '../events/bus.js';
 
 function clamp(n, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
 export const FEEDBACK_TYPES = [
+  // Core & legacy types
   'excellent',
   'not_interested',
   'already_watched',
   'not_my_taste',
   'wrong_reasons',
+  // Expanded granular feedback loop types
+  'interested',
+  'added_to_watchlist',
+  'watched_enjoyed',
+  'watched_disliked',
+  'not_relevant',
+  'more_like_this',
+  'something_different',
+  'hide',
 ];
+
+export const FEEDBACK_REASON_CODES = [
+  { code: 'not_my_genre', label: 'Not my genre' },
+  { code: 'too_slow', label: 'Too slow' },
+  { code: 'too_much_romance', label: 'Too much romance' },
+  { code: 'weak_characters', label: 'Not enough character development' },
+  { code: 'seen_similar', label: 'Already seen something similar' },
+  { code: 'premise', label: 'Not interested in the premise' },
+  { code: 'too_dark', label: 'Too dark or heavy' },
+  { code: 'unresolved_ending', label: 'Unresolved / incomplete ending' },
+];
+
+/**
+ * Configurable feedback weights separating explicit rejection, explicit enjoyment,
+ * watchlist interest (light signal, never proof of enjoyment), neutral watched state,
+ * and discovery steering.
+ */
+export const FEEDBACK_WEIGHTS = {
+  excellent: { directDelta: 12, similarityWeight: 0.9, polarity: 1, dismissCandidate: false, hide: false },
+  watched_enjoyed: { directDelta: 14, similarityWeight: 1.0, polarity: 1, dismissCandidate: false, hide: false },
+  more_like_this: { directDelta: 10, similarityWeight: 1.1, polarity: 1, dismissCandidate: false, hide: false },
+  interested: { directDelta: 6, similarityWeight: 0.45, polarity: 1, dismissCandidate: false, hide: false },
+  added_to_watchlist: { directDelta: 4, similarityWeight: 0.25, polarity: 1, dismissCandidate: false, hide: false },
+  already_watched: { directDelta: -20, similarityWeight: 0, polarity: 0, dismissCandidate: true, hide: false },
+  something_different: { directDelta: -8, similarityWeight: 0.55, polarity: -1, dismissCandidate: false, hide: false },
+  wrong_reasons: { directDelta: -15, similarityWeight: 0.5, polarity: -1, dismissCandidate: false, hide: false },
+  not_relevant: { directDelta: -18, similarityWeight: 0.65, polarity: -1, dismissCandidate: true, hide: false },
+  not_interested: { directDelta: -22, similarityWeight: 0.75, polarity: -1, dismissCandidate: true, hide: false },
+  not_my_taste: { directDelta: -28, similarityWeight: 0.95, polarity: -1, dismissCandidate: true, hide: false },
+  watched_disliked: { directDelta: -30, similarityWeight: 1.0, polarity: -1, dismissCandidate: true, hide: false },
+  hide: { directDelta: -35, similarityWeight: 0.6, polarity: -1, dismissCandidate: true, hide: true },
+};
 
 export async function recordRecommendationFeedback(
   userId,
-  { animeId = null, anilistId = null, title = '', feedbackType, reasonNote = '', context = {} }
+  {
+    animeId = null,
+    anilistId = null,
+    title = '',
+    feedbackType,
+    reasonCode = '',
+    reasonNote = '',
+    context = {},
+  }
 ) {
   if (!FEEDBACK_TYPES.includes(feedbackType)) {
     throw new Error(`Invalid feedback type. Allowed: ${FEEDBACK_TYPES.join(', ')}`);
   }
 
-  return db.transaction(async (tx) => {
+  const weightCfg = FEEDBACK_WEIGHTS[feedbackType] || FEEDBACK_WEIGHTS.interested;
+  const cleanReasonCode = String(reasonCode || '').trim().slice(0, 64);
+
+  const saved = await db.transaction(async (tx) => {
     let resolvedAnimeId = animeId ? Number(animeId) : null;
     let resolvedAnilistId = anilistId ? Number(anilistId) : null;
     let resolvedTitle = String(title || '').slice(0, 200);
@@ -68,7 +122,7 @@ export async function recordRecommendationFeedback(
       ? `anilist:${resolvedAnilistId}`
       : `title:${resolvedTitle.trim().toLowerCase() || 'unknown'}`;
 
-    // Also absorb any legacy row keyed solely by anilist:<id> when the anime was later added to the user's library
+    // Absorb any legacy row keyed solely by anilist:<id> when the anime was later added to the user's library
     if (resolvedAnimeId && resolvedAnilistId) {
       await tx.run(
         `DELETE FROM recommendation_feedback
@@ -81,14 +135,17 @@ export async function recordRecommendationFeedback(
 
     await tx.run(
       `INSERT INTO recommendation_feedback (
-         user_id, anime_id, anilist_id, target_key, title, feedback_type, reason_note, context_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         user_id, anime_id, anilist_id, target_key, title, feedback_type, reason_code, reason_note, strength, hidden, context_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
        ON CONFLICT(user_id, target_key) DO UPDATE SET
          anime_id = COALESCE(excluded.anime_id, recommendation_feedback.anime_id),
          anilist_id = COALESCE(excluded.anilist_id, recommendation_feedback.anilist_id),
          title = COALESCE(NULLIF(excluded.title, ''), recommendation_feedback.title),
          feedback_type = excluded.feedback_type,
+         reason_code = excluded.reason_code,
          reason_note = excluded.reason_note,
+         strength = excluded.strength,
+         hidden = excluded.hidden,
          context_json = excluded.context_json,
          updated_at = datetime('now')`,
       userId,
@@ -97,16 +154,27 @@ export async function recordRecommendationFeedback(
       targetKey,
       resolvedTitle,
       feedbackType,
+      cleanReasonCode,
       String(reasonNote || '').slice(0, 400),
+      weightCfg.similarityWeight,
+      weightCfg.hide ? 1 : 0,
       JSON.stringify(context || {})
     );
 
-    if (resolvedAnilistId && ['not_interested', 'already_watched', 'not_my_taste'].includes(feedbackType)) {
-      await tx.run(
-        'UPDATE discovery_candidates SET dismissed = 1 WHERE user_id = ? AND anilist_id = ?',
-        userId,
-        resolvedAnilistId
-      );
+    if (resolvedAnilistId) {
+      if (weightCfg.dismissCandidate) {
+        await tx.run(
+          'UPDATE discovery_candidates SET dismissed = 1 WHERE user_id = ? AND anilist_id = ?',
+          userId,
+          resolvedAnilistId
+        );
+      } else if (weightCfg.polarity > 0) {
+        await tx.run(
+          'UPDATE discovery_candidates SET dismissed = 0 WHERE user_id = ? AND anilist_id = ?',
+          userId,
+          resolvedAnilistId
+        );
+      }
     }
 
     return tx.get(
@@ -114,6 +182,56 @@ export async function recordRecommendationFeedback(
       userId,
       targetKey
     );
+  });
+
+  emitAppEvent('recommendation.feedback', {
+    userId,
+    payload: {
+      feedbackId: saved?.id ? Number(saved.id) : null,
+      animeId: saved?.anime_id ? Number(saved.anime_id) : null,
+      anilistId: saved?.anilist_id ? Number(saved.anilist_id) : null,
+      title: saved?.title || title,
+      feedbackType,
+      reasonCode: cleanReasonCode,
+    },
+  }).catch(() => {});
+
+  return saved;
+}
+
+export async function deleteRecommendationFeedback(userId, feedbackId) {
+  const existing = await db.get(
+    'SELECT * FROM recommendation_feedback WHERE id = ? AND user_id = ?',
+    Number(feedbackId),
+    userId
+  );
+  if (!existing) return { deleted: false };
+  await db.transaction(async (tx) => {
+    await tx.run('DELETE FROM recommendation_feedback WHERE id = ? AND user_id = ?', Number(feedbackId), userId);
+    if (existing.anilist_id) {
+      await tx.run(
+        'UPDATE discovery_candidates SET dismissed = 0 WHERE user_id = ? AND anilist_id = ?',
+        userId,
+        Number(existing.anilist_id)
+      );
+    }
+  });
+  return { deleted: true, undone: existing };
+}
+
+export async function resetRecommendationLearning(userId) {
+  return db.transaction(async (tx) => {
+    const fbDel = await tx.run('DELETE FROM recommendation_feedback WHERE user_id = ?', userId);
+    let prefDel = { changes: 0 };
+    if (await tx.tableExists('user_inferred_preferences')) {
+      prefDel = await tx.run('DELETE FROM user_inferred_preferences WHERE user_id = ? AND edited_by_user = 0', userId);
+    }
+    await tx.run('UPDATE discovery_candidates SET dismissed = 0 WHERE user_id = ?', userId).catch(() => {});
+    return {
+      ok: true,
+      clearedFeedback: Number(fbDel.changes || 0),
+      clearedInferredPreferences: Number(prefDel.changes || 0),
+    };
   });
 }
 
@@ -127,6 +245,9 @@ export async function getRecommendationFeedbackForUser(userId) {
     id: Number(r.id),
     anime_id: r.anime_id ? Number(r.anime_id) : null,
     anilist_id: r.anilist_id ? Number(r.anilist_id) : null,
+    reason_code: r.reason_code || '',
+    strength: r.strength !== null && r.strength !== undefined ? Number(r.strength) : null,
+    hidden: Boolean(r.hidden),
     context: safeJsonParse(r.context_json, {}),
   }));
 }
@@ -497,29 +618,46 @@ export function applyHybridSemanticScoring(baseScored, candidateAnime, hybridCtx
   breakdown.explicitPreferenceDelta = Number(clampedExp.toFixed(1));
   semanticDelta += clampedExp;
 
-  // 8. Recommendation Feedback Loop (direct & similarity-based)
+  // 8. Recommendation Feedback Loop (direct & bounded similarity-based learning)
   const directFb =
     (candidateAnime.id && hybridCtx.feedbackByAnimeId.get(candidateAnime.id)) ||
     (candidateAnime.anilist_id && hybridCtx.feedbackByAniListId.get(Number(candidateAnime.anilist_id))) ||
     null;
 
   let fbDelta = 0;
+  let isHiddenByFeedback = false;
   if (directFb) {
-    if (directFb.feedback_type === 'excellent') {
-      fbDelta += 10;
-      matchedPreferences.push('Marked "Excellent" in recommendation feedback');
-    } else if (directFb.feedback_type === 'not_my_taste') {
-      fbDelta -= 28;
-      potentialConflicts.push('You previously marked this "Not my taste"');
-    } else if (directFb.feedback_type === 'not_interested') {
-      fbDelta -= 22;
-      potentialConflicts.push('You marked this "Not interested"');
-    } else if (directFb.feedback_type === 'wrong_reasons') {
-      fbDelta -= 15;
-      potentialConflicts.push('You flagged this as "Recommended for the wrong reasons"');
-    } else if (directFb.feedback_type === 'already_watched') {
-      fbDelta -= 20;
+    const cfg = FEEDBACK_WEIGHTS[directFb.feedback_type];
+    if (cfg) {
+      fbDelta += cfg.directDelta;
+      isHiddenByFeedback = Boolean(cfg.hide || directFb.hidden);
+      if (cfg.polarity > 0) {
+        matchedPreferences.push(`Positive feedback ("${directFb.feedback_type.replace(/_/g, ' ')}")`);
+      } else if (cfg.polarity < 0) {
+        const reasonSuffix = directFb.reason_code ? ` (${directFb.reason_code.replace(/_/g, ' ')})` : '';
+        potentialConflicts.push(`Feedback: ${directFb.feedback_type.replace(/_/g, ' ')}${reasonSuffix}`);
+      }
     }
+  }
+
+  // Similarity propagation from other feedback items (bounded so negative signals never overwhelm discovery!)
+  if (Array.isArray(hybridCtx.feedbackRows) && hybridCtx.feedbackRows.length > 0) {
+    let simFbNudge = 0;
+    for (const fb of hybridCtx.feedbackRows) {
+      if (directFb && fb.id === directFb.id) continue;
+      const cfg = FEEDBACK_WEIGHTS[fb.feedback_type];
+      if (!cfg || !cfg.polarity || !cfg.similarityWeight) continue;
+      const ctxGenres = (fb.context?.genres || []).map((g) => String(g).toLowerCase());
+      const ctxTags = (fb.context?.tags || []).map((t) => String(t).toLowerCase());
+      const ctxText = `${fb.title || ''} ${ctxGenres.join(' ')} ${ctxTags.join(' ')} ${fb.context?.synopsis || ''} ${fb.reason_note || ''}`.trim();
+      if (!ctxText) continue;
+      const sim = cosineSimilarity(candidateDetVec, computeDeterministicSemanticVector(ctxText));
+      if (sim >= 0.24) {
+        simFbNudge += cfg.polarity * cfg.similarityWeight * (sim - 0.18) * 14;
+      }
+    }
+    // Cap propagated feedback cleanly within [-11, +9] to prevent filter bubbles
+    fbDelta += clamp(simFbNudge, -11, 9);
   }
   breakdown.feedbackDelta = Number(fbDelta.toFixed(1));
   semanticDelta += fbDelta;
@@ -546,13 +684,177 @@ export function applyHybridSemanticScoring(baseScored, candidateAnime, hybridCtx
     predictedTierNote = 'Likely Drop Risk';
   }
 
-  // Confidence reflects amount of evidence (anchors + notes + sub-ratings)
+  // Confidence strictly measures evidence density — NEVER confused with predicted enjoyment (`finalScore`)
   const evidencePts =
     Math.min(40, hybridCtx.lovedAnchors.length * 8) +
     Math.min(25, (positiveNotes.length + negativeNotes.length) * 5) +
     Math.min(20, Object.keys(subSummary).length * 4) +
     (candidateAnime.is_enriched || (candidateAnime.tags || []).length > 0 ? 15 : 5);
   const confidence = Math.round(clamp(evidencePts, 28, 97));
+
+  const topSim = lovedSims[0]?.sim || 0;
+  const isExploratory =
+    (topSim < 0.22 && finalScore >= 58 && potentialConflicts.length === 0) ||
+    (expGenresLoved.length > 0 && !candGenres.some((g) => expGenresLoved.includes(g)) && finalScore >= 64);
+
+  const confidenceTier = confidence >= 78 ? 'high' : isExploratory ? 'exploratory' : 'limited';
+  const recommendationType = isExploratory ? 'exploratory' : finalScore >= 80 && confidence >= 72 ? 'safe' : 'balanced';
+  const matchTier =
+    isExploratory
+      ? 'exploratory'
+      : finalScore >= 82
+      ? 'strong'
+      : finalScore >= 68
+      ? 'moderate'
+      : 'potential';
+
+  // Distinguish explicit preferences vs inferred preferences cleanly
+  const explicitMatches = [];
+  const inferredMatches = [];
+  for (const m of [...new Set(matchedPreferences)]) {
+    if (m.startsWith('Loved genre:') || m.startsWith('Positive feedback') || m.startsWith('Marked ')) {
+      explicitMatches.push(m);
+    } else {
+      inferredMatches.push(m);
+    }
+  }
+
+  // Build Similar-Anime Overlap & Difference Reasoning grounded in real genres/tags/lengths
+  const candGenreSet = new Set(candidateAnime.genres || []);
+  const candTagSet = new Set((candidateAnime.tags || []).map((t) => (typeof t === 'string' ? t : t.name)));
+  const similarAnimeReasoning = lovedSims
+    .slice(0, 2)
+    .filter(({ sim }) => sim >= 0.14)
+    .map(({ anc, sim }) => {
+      const aGenres = anc.anime.genres || [];
+      const aTags = (anc.anime.tags || []).map((t) => (typeof t === 'string' ? t : t.name));
+      const overlap = [
+        ...aGenres.filter((g) => candGenreSet.has(g)),
+        ...aTags.filter((t) => candTagSet.has(t)).slice(0, 3),
+      ].slice(0, 5);
+      const uniqueCand = [...candGenreSet].filter((g) => !aGenres.includes(g)).slice(0, 3);
+      const differences = [];
+      if (uniqueCand.length > 0) differences.push(`Adds ${uniqueCand.join(' & ')} elements`);
+      if (candidateAnime.episodes_total && anc.anime.episodes_total) {
+        const diffEps = Number(candidateAnime.episodes_total) - Number(anc.anime.episodes_total);
+        if (Math.abs(diffEps) >= 10) {
+          differences.push(
+            diffEps < 0
+              ? `Tighter commitment (${candidateAnime.episodes_total} vs ${anc.anime.episodes_total} eps)`
+              : `Longer journey (${candidateAnime.episodes_total} vs ${anc.anime.episodes_total} eps)`
+          );
+        }
+      }
+      if (differences.length === 0) differences.push('Fresh cast, setting, and narrative arc');
+
+      const whyDespite =
+        overlap.length > 0
+          ? `Shares core ${overlap.slice(0, 2).join(' and ')} appeal while offering ${differences[0].toLowerCase()}.`
+          : `Semantic metadata & tone align closely (${Math.round(clamp(sim * 100, 10, 99))}%) with why you rated ${anc.anime.title} highly.`;
+
+      return {
+        id: anc.anime.id,
+        title: anc.anime.title,
+        tier: anc.anime.tier,
+        rewatchCount: anc.rewatchCount,
+        similarity: Math.round(clamp(sim * 100, 10, 99)),
+        overlap,
+        differences,
+        why_despite_differences: whyDespite,
+      };
+    });
+
+  // Understandable relative-contribution Dimension Breakdown (never meaningless raw model numbers)
+  const describeDelta = (val) =>
+    val >= 5 ? 'strong_positive' : val > 0.5 ? 'positive' : val <= -4 ? 'negative' : 'neutral';
+  const relPct = (val, maxAbs = 14) => Math.round(clamp((Math.abs(val) / maxAbs) * 100, 8, 100));
+
+  const dimensionBreakdown = [];
+  if (candGenres.length > 0) {
+    const matchedG = (candidateAnime.genres || []).filter((g) => expGenresLoved.includes(g.toLowerCase()));
+    const avoidedG = (candidateAnime.genres || []).filter((g) => expGenresAvoid.includes(g.toLowerCase()));
+    dimensionBreakdown.push({
+      key: 'genre_compatibility',
+      label: 'Genre Compatibility',
+      contribution: avoidedG.length > 0 ? 'negative' : matchedG.length > 0 ? 'strong_positive' : 'positive',
+      relative_pct: avoidedG.length > 0 ? 78 : matchedG.length > 0 ? 88 : 58,
+      description:
+        avoidedG.length > 0
+          ? `Contains avoided genre (${avoidedG.join(', ')})`
+          : matchedG.length > 0
+          ? `Matches your explicit favorite genres (${matchedG.join(', ')})`
+          : `Aligned with your watched genres (${(candidateAnime.genres || []).slice(0, 3).join(', ')})`,
+      source: matchedG.length > 0 || avoidedG.length > 0 ? 'explicit' : 'history',
+    });
+  }
+  if (resembles.length > 0) {
+    dimensionBreakdown.push({
+      key: 'loved_similarity',
+      label: 'Similarity to Favorites',
+      contribution: describeDelta(breakdown.lovedSimilarityBoost),
+      relative_pct: relPct(breakdown.lovedSimilarityBoost, 12),
+      description: `Close thematic/story resonance with ${resembles.map((r) => r.title).join(' & ')}`,
+      source: 'history',
+    });
+  }
+  if (Array.isArray(baseScored.fit_bars)) {
+    for (const bar of baseScored.fit_bars.slice(0, 4)) {
+      if (bar.inverted) continue;
+      const contrib = bar.value >= 8.2 ? 'strong_positive' : bar.value >= 6.8 ? 'positive' : bar.value < 5.0 ? 'negative' : 'neutral';
+      dimensionBreakdown.push({
+        key: bar.key,
+        label: bar.label,
+        contribution: contrib,
+        relative_pct: Math.round(clamp((bar.value / 10) * 100, 15, 98)),
+        description:
+          bar.value >= 8.0
+            ? `Strong alignment on ${bar.label.toLowerCase()} based on your ratings`
+            : `Moderate fit on ${bar.label.toLowerCase()}`,
+        source: 'inferred',
+      });
+    }
+  }
+  if (breakdown.positiveNotesDelta > 0) {
+    dimensionBreakdown.push({
+      key: 'positive_notes',
+      label: 'Personal Positive Notes',
+      contribution: describeDelta(breakdown.positiveNotesDelta),
+      relative_pct: relPct(breakdown.positiveNotesDelta, 15),
+      description: `Boosted by what you praised in ${influencedByNotes.find((n) => n.polarity === 'positive')?.sourceTitle || 'your notes'}`,
+      source: 'inferred',
+    });
+  }
+  if (breakdown.negativeNotesDelta < 0 || breakdown.dislikedSimilarityPenalty < 0) {
+    const negTotal = breakdown.negativeNotesDelta + breakdown.dislikedSimilarityPenalty;
+    dimensionBreakdown.push({
+      key: 'negative_penalties',
+      label: 'Negative Preference & Dealbreaker Check',
+      contribution: 'negative',
+      relative_pct: relPct(negTotal, 18),
+      description: potentialConflicts[0] || 'Shares traits you previously noted disliking',
+      source: 'inferred',
+    });
+  }
+  if (breakdown.subRatingAffinityDelta !== 0) {
+    dimensionBreakdown.push({
+      key: 'personal_rating_similarity',
+      label: 'Weighted Sub-Rating Alignment',
+      contribution: describeDelta(breakdown.subRatingAffinityDelta),
+      relative_pct: relPct(breakdown.subRatingAffinityDelta, 7),
+      description: 'Weighted toward the criteria you score highest in your custom rating rubric',
+      source: 'explicit',
+    });
+  }
+  if (isExploratory) {
+    dimensionBreakdown.push({
+      key: 'exploration_value',
+      label: 'Discovery & Exploration Value',
+      contribution: 'positive',
+      relative_pct: 72,
+      description: 'Expands beyond your usual cluster while avoiding known dealbreakers',
+      source: 'exploration',
+    });
+  }
 
   const whyParts = [];
   if (matchedPreferences.length > 0) whyParts.push(`Matches ${matchedPreferences.slice(0, 2).join(' & ')}`);
@@ -563,16 +865,64 @@ export function applyHybridSemanticScoring(baseScored, candidateAnime, hybridCtx
   }
   if (potentialConflicts.length > 0) whyParts.push(`Watch-out: ${potentialConflicts[0]}`);
 
+  // Grounded human-readable narrative sentence(s)
+  const narrativeParts = [];
+  if (resembles.length >= 2) {
+    narrativeParts.push(`Recommended because you enjoyed ${resembles[0].title} and ${resembles[1].title}.`);
+  } else if (resembles.length === 1) {
+    narrativeParts.push(`Recommended because you enjoyed ${resembles[0].title}${resembles[0].rewatchCount ? ' (rewatched)' : ''}.`);
+  } else if (explicitMatches.length > 0) {
+    narrativeParts.push(`Selected to match your explicit preference for ${explicitMatches[0].replace(/^Loved genre:\s*/i, '')}.`);
+  } else {
+    narrativeParts.push(
+      isExploratory
+        ? 'Exploratory discovery pick chosen to broaden your watchlist while respecting your dealbreakers.'
+        : 'Selected from your taste profile and watched history.'
+    );
+  }
+  if (matchedPreferences.length > 0) {
+    narrativeParts.push(`Highlights: ${[...new Set(matchedPreferences)].slice(0, 3).join(', ')}.`);
+  }
+  if (potentialConflicts.length > 0) {
+    narrativeParts.push(`Heads-up: ${potentialConflicts[0]}.`);
+  }
+
+  const normalizedDimensions = dimensionBreakdown.map((d) => ({
+    ...d,
+    direction: d.contribution === 'negative' ? 'negative' : d.contribution === 'neutral' ? 'neutral' : 'positive',
+    strength: d.contribution === 'strong_positive' ? 'strong' : d.contribution === 'neutral' ? 'mild' : 'moderate',
+    relativePct: d.relative_pct,
+  }));
+
   const explanation = {
     why_selected: whyParts.length > 0 ? `${whyParts.join('. ')}.` : baseScored.why_it_fits,
-    matched_preferences: [...new Set(matchedPreferences)].slice(0, 5),
+    narrative: narrativeParts.join(' '),
+    match_tier: matchTier,
+    recommendation_type: recommendationType,
+    is_exploratory: isExploratory,
+    matched_preferences: [...new Set(matchedPreferences)].slice(0, 6),
+    preference_sources: {
+      explicit: explicitMatches.slice(0, 4),
+      inferred: inferredMatches.slice(0, 4),
+    },
     resembles,
+    similar_anime_reasoning: similarAnimeReasoning,
+    dimension_breakdown: normalizedDimensions,
     influenced_by_notes: influencedByNotes.slice(0, 4),
     potential_conflicts: [...new Set(potentialConflicts)].slice(0, 4),
     confidence,
-    confidence_label: confidence >= 80 ? 'High confidence' : confidence >= 55 ? 'Moderate confidence' : 'Early profile',
+    confidence_tier: confidenceTier,
+    confidence_label:
+      confidenceTier === 'high'
+        ? 'High confidence'
+        : confidenceTier === 'exploratory'
+        ? 'Exploratory pick'
+        : 'Based on limited history',
     score_breakdown: breakdown,
     user_feedback: directFb ? directFb.feedback_type : null,
+    user_feedback_id: directFb ? directFb.id : null,
+    user_feedback_reason: directFb ? directFb.reason_code || directFb.reason_note || '' : '',
+    hidden: isHiddenByFeedback,
   };
 
   return {

@@ -72,9 +72,14 @@ import { getEmbeddingEngineStatus } from '../ai/embeddings.js';
 import { getUserTasteProfile, saveUserTasteProfile } from '../ai/tasteProfile.js';
 import {
   recordRecommendationFeedback,
+  deleteRecommendationFeedback,
+  resetRecommendationLearning,
   getRecommendationFeedbackForUser,
+  FEEDBACK_REASON_CODES,
+  FEEDBACK_WEIGHTS,
 } from '../ai/recommender.js';
-import { previewImport, executeImport } from '../importers/index.js';
+import { previewImport, executeImport, fetchAniListPublicList } from '../importers/index.js';
+import { emitAppEvent } from '../events/bus.js';
 import { buildLosslessExportJson, buildLosslessCsvZip } from '../exporters.js';
 import { canUseArrDownloads, scopeQueueForUser } from '../visibility.js';
 
@@ -984,7 +989,7 @@ export function registerV5Routes(app) {
   app.get('/api/recommendations/feedback', requireAuth, async (req, res, next) => {
     try {
       const feedback = await getRecommendationFeedbackForUser(req.user.id);
-      res.json({ feedback });
+      res.json({ feedback, reasonCodes: FEEDBACK_REASON_CODES, weights: FEEDBACK_WEIGHTS });
     } catch (err) {
       next(err);
     }
@@ -1011,10 +1016,59 @@ export function registerV5Routes(app) {
         anilistId: b.anilist_id || null,
         title,
         feedbackType: b.feedback_type,
+        reasonCode: b.reason_code || '',
         reasonNote: b.reason_note || '',
         context,
       });
       res.json({ ok: true, record });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/recommendations/feedback/:id', requireAuth, async (req, res, next) => {
+    try {
+      const result = await deleteRecommendationFeedback(req.user.id, Number(req.params.id));
+      if (!result.deleted) return res.status(404).json({ error: 'Feedback entry not found.' });
+      res.json({ ok: true, removed: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/recommendations/feedback/reset', requireAuth, async (req, res, next) => {
+    try {
+      const result = await resetRecommendationLearning(req.user.id);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Live AniList public username list fetch for Migration Wizard (official GraphQL API, zero passwords)
+  app.post('/api/import/fetch-anilist', requireAuth, async (req, res) => {
+    try {
+      const username = String(req.body?.username || '').trim();
+      if (!username || username.length > 60) {
+        return res.status(400).json({ error: 'Provide a valid AniList username.' });
+      }
+      const fetched = await fetchAniListPublicList(username);
+      const buf = Buffer.from(JSON.stringify(fetched.rawCollection), 'utf-8');
+      const preview = await previewImport({
+        contentBuffer: buf,
+        filename: `anilist-${username}.json`,
+        userId: req.user.id,
+        formatOverride: 'anilist_json',
+        conflictStrategy: req.body?.conflictStrategy || 'merge_safe',
+      });
+      res.json({
+        ok: true,
+        username,
+        content: JSON.stringify(fetched.rawCollection),
+        filename: `anilist-${username}.json`,
+        favoritesCount: fetched.favoritesCount,
+        preview,
+      });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

@@ -33,6 +33,8 @@ import { DiscoverNewView } from '../components/DiscoverNewView';
 import { CalendarView } from '../components/CalendarView';
 import { SeasonalChartsView } from '../components/SeasonalChartsView';
 import { NaturalDiscoveryBar } from '../components/NaturalDiscoveryBar';
+import { RecommendationExplanationDrawer } from '../components/RecommendationExplanationDrawer';
+import { RecommendationFeedbackMenu } from '../components/RecommendationFeedbackMenu';
 import type { NavTab } from '../components/FloatingNav';
 
 export type DiscoverSubView = 'for_you' | 'discover_new' | 'seasonal' | 'calendar';
@@ -383,52 +385,34 @@ export function DiscoverPage({
                     ))}
                   </m.div>
 
-                  {/* 1-Line Match Summary */}
+                  {/* 1-Line Match Summary + Progressive-Disclosure Explanation Drawer */}
                   <m.p
                     initial={reduce ? false : { opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.24, delay: reduce ? 0 : 0.07, ease: EASE_OUT }}
                     className="line-clamp-2 max-w-xl text-sm leading-relaxed text-slate-300/95 sm:text-[15px]"
                   >
-                    {pick.recommendation_explanation?.why_selected || pick.why_it_fits}
+                    {pick.recommendation_explanation?.narrative ||
+                      pick.recommendation_explanation?.why_selected ||
+                      pick.why_it_fits}
                   </m.p>
 
-                  {/* Quick Recommendation Feedback Chips (Persistent learning loop) */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
-                    {(
-                      [
-                        { type: 'excellent' as RecommendationFeedbackType, label: 'Spot-on pick' },
-                        { type: 'not_my_taste' as RecommendationFeedbackType, label: 'Not my taste' },
-                        { type: 'wrong_reasons' as RecommendationFeedbackType, label: 'Wrong reasons' },
-                      ] as const
-                    ).map((fb) => (
-                      <button
-                        key={fb.type}
-                        type="button"
-                        onClick={async () => {
-                          setFeedbackError(null);
-                          try {
-                            await api.submitRecommendationFeedback({
-                              anime_id: pick.id,
-                              anilist_id: pick.anilist_id,
-                              title: pick.title,
-                              feedback_type: fb.type,
-                            });
-                            onRefreshAll();
-                          } catch (err) {
-                            setFeedbackError(err instanceof Error ? err.message : 'Failed to save feedback');
-                          }
-                        }}
-                        className={`ac-press rounded-full px-2.5 py-0.5 font-semibold ring-1 ring-inset transition-colors ${
-                          pick.recommendation_explanation?.user_feedback === fb.type
-                            ? 'bg-violet-500/35 text-white ring-violet-300/50'
-                            : 'bg-black/35 text-slate-300 ring-white/15 hover:bg-white/15 hover:text-white'
-                        }`}
-                      >
-                        {fb.label}
-                      </button>
-                    ))}
-                  </div>
+                  <RecommendationExplanationDrawer
+                    explanation={pick.recommendation_explanation}
+                    matchScore={pick.match_score}
+                    compact
+                  />
+
+                  {/* Rich Recommendation Feedback Loop (Actions + Optional Reason + Undo) */}
+                  <RecommendationFeedbackMenu
+                    animeId={pick.id}
+                    anilistId={pick.anilist_id}
+                    title={pick.title}
+                    currentFeedback={pick.recommendation_explanation?.user_feedback}
+                    currentFeedbackId={pick.recommendation_explanation?.user_feedback_id}
+                    onChanged={onRefreshAll}
+                    compact
+                  />
 
                   {/* Clean Action Row: Watch Now (Von Restorff primary) + Next + Details + Subtle Drop */}
                   <m.div

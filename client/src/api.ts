@@ -47,6 +47,24 @@ import type {
   MediaActivityItem,
   QbittorrentItem,
   BackgroundJobItem,
+  AnimeRelationNode,
+  PersonalMemoriesResponse,
+  OnboardingStateResponse,
+  OnboardingRecItem,
+  RecommendationFeedbackRecord,
+  SocialOverviewResponse,
+  SocialUserBadge,
+  PublicProfileResponse,
+  PublicProfileSections,
+  SharedListSummary,
+  SharedListDetailResponse,
+  InstalledPluginItem,
+  DiscoveredPluginItem,
+  PluginPermissionDef,
+  PluginLogItem,
+  AutomationWorkflowItem,
+  AutomationExecutionItem,
+  AutomationMetaResponse,
 } from './types';
 import { enqueueOfflineMutation } from './utils/offlineQueue';
 
@@ -268,17 +286,24 @@ export const api = {
     anilist_id?: number | null;
     title?: string;
     feedback_type: RecommendationFeedbackType;
+    reason_code?: string;
     reason_note?: string;
     context?: Record<string, unknown>;
   }) =>
-    request<{ ok: boolean }>('/api/recommendations/feedback', {
+    request<{ ok: boolean; feedback?: RecommendationFeedbackRecord }>('/api/recommendations/feedback', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   getRecommendationFeedback: () =>
-    request<{ feedback: { id: number; title: string; feedback_type: RecommendationFeedbackType; reason_note: string; updated_at: string }[] }>(
-      '/api/recommendations/feedback'
-    ),
+    request<{
+      feedback: RecommendationFeedbackRecord[];
+      reasonCodes?: { code: string; label: string }[];
+      weights?: Record<string, number>;
+    }>('/api/recommendations/feedback'),
+  deleteRecommendationFeedback: (id: number) =>
+    request<{ ok: boolean; removed: boolean }>(`/api/recommendations/feedback/${id}`, { method: 'DELETE' }),
+  resetRecommendationLearning: () =>
+    request<{ ok: boolean; clearedFeedback: number }>('/api/recommendations/feedback/reset', { method: 'POST' }),
 
   // Weighted Sub-Rating Templates
   getRatingTemplates: () => request<{ templates: RatingTemplate[] }>('/api/rating-templates'),
@@ -780,43 +805,246 @@ export const api = {
   deleteBackup: (id: number) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
 
   // Analytics, Personal Journal & Side-by-Side Comparison
-  getAnalytics: (params?: { year?: number | null; from?: string; to?: string }) => {
+  getAnalytics: (params?: { year?: number | null; from?: string; to?: string; preset?: string; tzOffsetMin?: number; refresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.year) qs.set('year', String(params.year));
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
+    if (params?.preset) qs.set('preset', params.preset);
+    if (params?.tzOffsetMin !== undefined) qs.set('tzOffsetMin', String(params.tzOffsetMin));
+    if (params?.refresh) qs.set('refresh', '1');
     return request<AnalyticsResponse>(`/api/analytics${qs.toString() ? `?${qs.toString()}` : ''}`);
   },
-  getJournal: (params?: { animeId?: number; search?: string; year?: number; includeSpoilers?: boolean }) => {
+  getJournal: (params?: {
+    animeId?: number;
+    search?: string;
+    year?: number;
+    mood?: string;
+    tag?: string;
+    entryType?: string;
+    from?: string;
+    to?: string;
+    milestonesOnly?: boolean;
+    includeSpoilers?: boolean;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.animeId) qs.set('animeId', String(params.animeId));
     if (params?.search) qs.set('search', params.search);
     if (params?.year) qs.set('year', String(params.year));
+    if (params?.mood) qs.set('mood', params.mood);
+    if (params?.tag) qs.set('tag', params.tag);
+    if (params?.entryType) qs.set('entryType', params.entryType);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.milestonesOnly) qs.set('milestonesOnly', 'true');
     if (params?.includeSpoilers === false) qs.set('includeSpoilers', 'false');
-    return request<{ entries: JournalEntryItem[]; noteMatches: { anime_id: number; title: string; poster_url: string | null; personal_notes: string; liked_summary: string; disliked_summary: string }[] }>(
-      `/api/journal${qs.toString() ? `?${qs.toString()}` : ''}`
-    );
+    return request<{
+      entries: JournalEntryItem[];
+      totalCount?: number;
+      allTags?: string[];
+      allMoods?: string[];
+      noteHits?: { anime_id: number; anime_title: string; anime_poster_url: string | null; field: string; snippet: string }[];
+    }>(`/api/journal${qs.toString() ? `?${qs.toString()}` : ''}`);
   },
   createJournalEntry: (payload: {
     anime_id?: number | null;
     episode_number?: number | null;
+    session_id?: number | null;
     title?: string;
     body: string;
     mood_tag?: string;
+    rating?: number | null;
+    tags?: string[];
     has_spoiler?: boolean;
+    is_milestone?: boolean;
+    is_private?: boolean;
     favorite_scene?: string;
     favorite_character?: string;
     entry_type?: string;
+    watched_date?: string;
   }) =>
     request<{ ok: boolean; entry: JournalEntryItem }>('/api/journal', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateJournalEntry: (id: number, patch: Record<string, unknown>) =>
+    request<{ ok: boolean; entry: JournalEntryItem }>(`/api/journal/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   deleteJournalEntry: (id: number) => request<{ ok: boolean }>(`/api/journal/${id}`, { method: 'DELETE' }),
+  getJournalMemories: () => request<PersonalMemoriesResponse>('/api/journal/memories'),
+  getJournalExportUrl: (format: 'json' | 'markdown' = 'json') => `/api/journal/export?format=${format}`,
   getRetrospective: (year?: number) =>
     request<YearlyRetrospectiveResponse>(`/api/journal/retrospective${year ? `?year=${year}` : ''}`),
   compareAnime: (a: number, b: number) =>
     request<CompareAnimeResponse>(`/api/compare?a=${a}&b=${b}`),
+
+  // Franchise Graph Expansion & Quick Add
+  expandFranchiseNode: (anilistId: number) =>
+    request<{ anilistId: number; nodes: AnimeRelationNode[]; edges: { id: string; source: number; target: number; relation_type: string; relation_label: string; provider: string }[] }>(
+      `/api/franchise/expand/${anilistId}`
+    ),
+  addFranchiseNode: (node: Partial<AnimeRelationNode>, watchStatus = 'wishlist') =>
+    request<{ ok: boolean; created: boolean; anime: ScoredAnime }>('/api/franchise/add', {
+      method: 'POST',
+      body: JSON.stringify({ node, watchStatus }),
+    }),
+
+  // AniList Public Username Fetch for Migration Wizard
+  fetchAniListUsername: (username: string) =>
+    request<{ ok: boolean; username: string; count: number; exportJson: Record<string, unknown> }>(
+      '/api/import/fetch-anilist',
+      { method: 'POST', body: JSON.stringify({ username }) }
+    ),
+
+  // Adaptive Onboarding
+  getOnboardingState: () => request<OnboardingStateResponse>('/api/onboarding/state'),
+  saveOnboardingProgress: (patch: Record<string, unknown>) =>
+    request<OnboardingStateResponse>('/api/onboarding/progress', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  getOnboardingRecommendations: (limit = 6) =>
+    request<{ recommendations: OnboardingRecItem[]; profileSummary: Record<string, unknown> }>(
+      '/api/onboarding/recommendations',
+      { method: 'POST', body: JSON.stringify({ limit }) }
+    ),
+  completeOnboarding: (payload?: Record<string, unknown>) =>
+    request<{ ok: boolean; completed: boolean }>('/api/onboarding/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  restartOnboarding: () => request<OnboardingStateResponse>('/api/onboarding/restart', { method: 'POST' }),
+
+  // Opt-In Social Profiles & Friends
+  getSocialOverview: () => request<SocialOverviewResponse>('/api/social/overview'),
+  updateSocialSettings: (patch: { profile_visibility?: 'private' | 'friends' | 'public'; public_sections?: Partial<PublicProfileSections> }) =>
+    request<{ profile_visibility: 'private' | 'friends' | 'public'; public_sections: PublicProfileSections }>(
+      '/api/social/settings',
+      { method: 'PUT', body: JSON.stringify(patch) }
+    ),
+  searchSocialUsers: (q: string) =>
+    request<{ users: SocialUserBadge[] }>(`/api/social/search?q=${encodeURIComponent(q)}`),
+  getPublicProfile: (username: string) =>
+    request<PublicProfileResponse>(`/api/social/profile/${encodeURIComponent(username)}`),
+  sendFriendRequest: (username: string) =>
+    request<{ ok: boolean; status: string }>('/api/social/friends/request', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    }),
+  respondFriendRequest: (friendshipId: number, action: 'accept' | 'reject') =>
+    request<{ ok: boolean; status: string }>(`/api/social/friends/${friendshipId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  removeFriend: (userId: number) => request<{ ok: boolean }>(`/api/social/friends/${userId}`, { method: 'DELETE' }),
+  blockUser: (userId: number) =>
+    request<{ ok: boolean }>('/api/social/block', { method: 'POST', body: JSON.stringify({ userId }) }),
+  unblockUser: (userId: number) => request<{ ok: boolean }>(`/api/social/block/${userId}`, { method: 'DELETE' }),
+  reportUser: (userId: number, reason: string, detail = '') =>
+    request<{ ok: boolean }>('/api/social/report', {
+      method: 'POST',
+      body: JSON.stringify({ userId, reason, detail }),
+    }),
+
+  // Collaborative Shared Lists
+  getSharedLists: () =>
+    request<{ ownedLists: SharedListSummary[]; sharedWithMe: SharedListSummary[] }>('/api/shared-lists'),
+  getSharedListDetail: (listId: number) => request<SharedListDetailResponse>(`/api/shared-lists/${listId}`),
+  inviteSharedListMember: (listId: number, username: string, role: 'editor' | 'viewer') =>
+    request<{ ok: boolean }>(`/api/shared-lists/${listId}/invite`, {
+      method: 'POST',
+      body: JSON.stringify({ username, role }),
+    }),
+  respondSharedListInvite: (listId: number, accept: boolean) =>
+    request<{ ok: boolean; status: string }>(`/api/shared-lists/${listId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ accept }),
+    }),
+  updateSharedListMemberRole: (listId: number, userId: number, role: 'editor' | 'viewer') =>
+    request<{ ok: boolean; role: string }>(`/api/shared-lists/${listId}/members/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }),
+  removeSharedListMember: (listId: number, userId: number) =>
+    request<{ ok: boolean }>(`/api/shared-lists/${listId}/members/${userId}`, { method: 'DELETE' }),
+  addSharedListItem: (listId: number, animeId: number, note = '') =>
+    request<{ ok: boolean }>(`/api/shared-lists/${listId}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ animeId, note }),
+    }),
+  removeSharedListItem: (listId: number, animeId: number) =>
+    request<{ ok: boolean }>(`/api/shared-lists/${listId}/items/${animeId}`, { method: 'DELETE' }),
+  addSharedListComment: (listId: number, body: string, animeId: number | null = null) =>
+    request<{ ok: boolean; id: number }>(`/api/shared-lists/${listId}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ body, animeId }),
+    }),
+
+  // Controlled Plugin Architecture
+  getPlugins: () =>
+    request<{
+      apiVersion: string;
+      isAdmin: boolean;
+      permissions: PluginPermissionDef[];
+      extensionPoints: string[];
+      installed: InstalledPluginItem[];
+      available: DiscoveredPluginItem[];
+    }>('/api/plugins'),
+  installPlugin: (pluginId: string, grantedPermissions?: string[]) =>
+    request<{ ok: boolean; plugin: InstalledPluginItem }>('/api/plugins/install', {
+      method: 'POST',
+      body: JSON.stringify({ pluginId, grantedPermissions }),
+    }),
+  enablePlugin: (pluginId: string) =>
+    request<{ ok: boolean; plugin: InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(pluginId)}/enable`, {
+      method: 'POST',
+    }),
+  disablePlugin: (pluginId: string) =>
+    request<{ ok: boolean; plugin: InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(pluginId)}/disable`, {
+      method: 'POST',
+    }),
+  configurePlugin: (pluginId: string, payload: { config?: Record<string, unknown>; grantedPermissions?: string[] }) =>
+    request<{ ok: boolean; plugin: InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(pluginId)}/config`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  uninstallPlugin: (pluginId: string) =>
+    request<{ ok: boolean }>(`/api/plugins/${encodeURIComponent(pluginId)}`, { method: 'DELETE' }),
+  getPluginLogs: (pluginId: string) =>
+    request<{ logs: PluginLogItem[] }>(`/api/plugins/${encodeURIComponent(pluginId)}/logs`),
+  getPluginWidget: (pluginId: string) =>
+    request<{ supported: boolean; data: Record<string, unknown> | null }>(`/api/plugins/${encodeURIComponent(pluginId)}/widget`),
+
+  // Visual Automation Builder
+  getAutomationMeta: () => request<AutomationMetaResponse>('/api/automations/meta'),
+  getAutomations: () =>
+    request<{ workflows: AutomationWorkflowItem[]; executions: AutomationExecutionItem[] }>('/api/automations'),
+  createAutomation: (payload: Partial<AutomationWorkflowItem>) =>
+    request<{ ok: boolean; workflow: AutomationWorkflowItem }>('/api/automations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAutomation: (id: number, patch: Partial<AutomationWorkflowItem>) =>
+    request<{ ok: boolean; workflow: AutomationWorkflowItem }>(`/api/automations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteAutomation: (id: number) => request<{ ok: boolean }>(`/api/automations/${id}`, { method: 'DELETE' }),
+  testAutomation: (id: number, samplePayload?: Record<string, unknown>) =>
+    request<{
+      executed: boolean;
+      status: string;
+      dryRun: boolean;
+      conditions?: { matched: boolean; combinator?: string; trace?: Record<string, unknown>[] };
+      actionsLog: { type: string; ok: boolean; simulated?: boolean; detail?: string; error?: string }[];
+      error?: string | null;
+      durationMs?: number;
+    }>(`/api/automations/${id}/test`, {
+      method: 'POST',
+      body: JSON.stringify({ samplePayload: samplePayload || {} }),
+    }),
 
   // Unified Media Center & 7-State Availability
   getMediaCenterOverview: (probe = true) =>

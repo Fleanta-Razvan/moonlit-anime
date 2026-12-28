@@ -10,10 +10,26 @@ export type AcquisitionState =
   | 'fully_acquired';
 export type RecommendationFeedbackType =
   | 'excellent'
+  | 'interested'
   | 'not_interested'
   | 'already_watched'
+  | 'added_to_watchlist'
+  | 'watched_enjoyed'
+  | 'watched_disliked'
   | 'not_my_taste'
-  | 'wrong_reasons';
+  | 'not_relevant'
+  | 'wrong_reasons'
+  | 'more_like_this'
+  | 'something_different'
+  | 'hide';
+
+export interface PublicProfileSections {
+  favorites: boolean;
+  tiers: boolean;
+  stats: boolean;
+  watchlist: boolean;
+  goals: boolean;
+}
 
 export interface AuthUser {
   id: number;
@@ -30,6 +46,9 @@ export interface AuthUser {
   display_prefs?: Record<string, unknown>;
   privacy_prefs?: Record<string, unknown>;
   notification_prefs?: Record<string, unknown>;
+  onboarding_completed?: boolean;
+  profile_visibility?: 'private' | 'friends' | 'public';
+  public_sections?: PublicProfileSections;
   created_at?: string;
 }
 
@@ -105,8 +124,25 @@ export interface AnchorRef {
 
 export interface RecommendationExplanation {
   why_selected: string;
+  narrative?: string;
+  match_tier?: 'strong' | 'moderate' | 'potential' | 'exploratory';
+  recommendation_type?: 'safe' | 'balanced' | 'exploratory';
+  is_exploratory?: boolean;
   matched_preferences: string[];
+  preference_sources?: {
+    explicit: string[];
+    inferred: string[];
+  };
   resembles: AnchorRef[];
+  similar_anime_reasoning?: {
+    id: number;
+    title: string;
+    tier: string;
+    similarity: number;
+    overlap: string[];
+    differences: string[];
+    why_despite_differences: string;
+  }[];
   influenced_by_notes: {
     polarity: 'positive' | 'negative';
     sourceTitle: string;
@@ -116,8 +152,20 @@ export interface RecommendationExplanation {
   potential_conflicts: string[];
   confidence: number;
   confidence_label: string;
+  confidence_tier?: 'high' | 'limited' | 'exploratory';
   score_breakdown: Record<string, number>;
+  dimension_breakdown?: {
+    key: string;
+    label: string;
+    direction: 'positive' | 'negative' | 'neutral';
+    strength: 'strong' | 'moderate' | 'mild';
+    relativePct: number;
+    description: string;
+  }[];
   user_feedback: RecommendationFeedbackType | null;
+  user_feedback_id?: number | null;
+  user_feedback_reason?: string | null;
+  hidden?: boolean;
 }
 
 export interface ScoredAnime {
@@ -722,6 +770,13 @@ export interface ImportPreviewResult {
   hasFeedback: boolean;
   hasUserOverrides?: boolean;
   unsupportedFields?: string[];
+  ambiguousMatches?: {
+    title: string;
+    candidateTitle: string;
+    existingAnimeId?: number;
+    confidence: number;
+    reason: string;
+  }[];
   csvMeta?: {
     detectedHeaders: string[];
     suggestedMapping: Record<string, string>;
@@ -819,6 +874,20 @@ export interface AnimeRelationNode {
   local_anime_id: number | null;
   local_watch_status: WatchStatus | null;
   local_tier: TierKey | null;
+  order_confidence?: 'verified' | 'inferred' | 'uncertain';
+  order_reason?: string;
+  depth?: number;
+  is_root?: boolean;
+  provider?: string;
+}
+
+export interface FranchiseGraphEdge {
+  id: string;
+  source: number;
+  target: number;
+  relation_type: string;
+  relation_label: string;
+  provider: string;
 }
 
 export interface AnimeRelationsGraph {
@@ -826,6 +895,24 @@ export interface AnimeRelationsGraph {
   studio: string | null;
   relations: AnimeRelationNode[];
   watchOrder: AnimeRelationNode[];
+  watchOrders?: {
+    recommended: AnimeRelationNode[];
+    mainStory: AnimeRelationNode[];
+    release: AnimeRelationNode[];
+    chronological: AnimeRelationNode[];
+  };
+  graph?: {
+    rootId: number | null;
+    nodes: AnimeRelationNode[];
+    edges: FranchiseGraphEdge[];
+    truncated: boolean;
+    maxNodes: number;
+    cycleCount: number;
+  };
+  alerts?: {
+    missingPredecessors: AnimeRelationNode[];
+    unwatchedSequels: AnimeRelationNode[];
+  };
   counts: Record<string, number>;
 }
 
@@ -935,7 +1022,16 @@ export interface BackupSnapshotItem {
 }
 
 export interface AnalyticsResponse {
-  filters: { from: string | null; to: string | null; year: number | null };
+  filters: { from: string | null; to: string | null; year: number | null; preset?: string; label?: string };
+  watchTime?: {
+    estimatedMinutes: number;
+    estimatedHours: number;
+    estimatedDays: number;
+    trackedPlaybackSeconds: number;
+    trackedPlaybackMinutes: number;
+    trackedPlaybackHours: number;
+    trackedEventCount: number;
+  };
   overview: {
     totalAnime: number;
     completedCount: number;
@@ -944,9 +1040,15 @@ export interface AnalyticsResponse {
     onHoldCount: number;
     droppedCount: number;
     totalEpisodesWatched: number;
+    avgEpisodesPerDay?: number;
+    moviesWatched?: number;
+    specialsWatched?: number;
     estimatedHours: number;
     estimatedDays: number;
+    trackedPlaybackHours?: number;
     averageRating: number | null;
+    communityRatingAvg?: number | null;
+    personalVsCommunityDelta?: number | null;
     completionRatePct: number;
     dropRatePct: number;
     totalRewatches: number;
@@ -958,10 +1060,12 @@ export interface AnalyticsResponse {
     longestStreakDays: number;
     activeDaysTotal: number;
   };
+  heatmap?: { date: string; count: number; level: 0 | 1 | 2 | 3 | 4 }[];
   personalRecords: {
     longestAnime: { id: number; title: string; episodes: number } | null;
     mostRewatched: { id: number; title: string; rewatches: number } | null;
     highestRated: { id: number; title: string; rating: number } | null;
+    lowestRated?: { id: number; title: string; rating: number } | null;
     mostRecentCompleted: { id: number; title: string; date: string } | null;
   };
   distributions: {
@@ -970,12 +1074,30 @@ export interface AnalyticsResponse {
     ratings: { bucket: string; count: number }[];
     tiers: { tier: string; count: number }[];
     dropReasons: { reason: string; count: number }[];
+    decades?: { decade: string; count: number; avgRating: number | null }[];
+    formats?: { format: string; count: number; completed: number; avgRating: number | null }[];
+    subRatingDimensions?: { label: string; avgScore: number; sampleSize: number }[];
   };
   trends: {
     monthly: { month: string; completed: number; episodes: number; avgRating: number | null }[];
     yearly: { year: number; completed: number; avgRating: number | null }[];
-    seasonal: { season: string; count: number; avgRating: number | null }[];
+    seasonal: { season: string; count?: number; completed?: number; episodes?: number; avgRating?: number | null }[];
   };
+  rewatchRatingShifts?: {
+    animeId: number;
+    title: string;
+    firstRating: number;
+    latestRating: number;
+    delta: number;
+    sessionsCount: number;
+  }[];
+  observations?: {
+    id: string;
+    category: string;
+    period: string;
+    sampleSize: number;
+    text: string;
+  }[];
   recommendationPerformance: {
     totalFeedback: number;
     excellent: number;
@@ -988,17 +1110,67 @@ export interface JournalEntryItem {
   id: number;
   anime_id: number | null;
   anime_title: string | null;
-  anime_poster: string | null;
+  anime_poster?: string | null;
+  anime_poster_url?: string | null;
   episode_number: number | null;
+  session_id?: number | null;
   title: string;
   body: string;
   mood_tag: string;
+  rating?: number | null;
+  tags?: string[];
   has_spoiler: boolean;
+  is_milestone?: boolean;
+  is_private?: boolean;
   favorite_scene: string;
   favorite_character: string;
   entry_type: string;
   watched_date: string | null;
   created_at: string;
+}
+
+export interface PersonalMemoriesResponse {
+  highestRatedEpisodes: {
+    anime_id: number;
+    anime_title: string;
+    poster_url: string | null;
+    episode_number: number;
+    rating: number;
+    notes: string;
+    date: string;
+  }[];
+  favoriteMoments: {
+    source: string;
+    entry_id: number | null;
+    anime_id: number | null;
+    anime_title: string;
+    poster_url: string | null;
+    episode_number: number | null;
+    text: string;
+    date: string;
+  }[];
+  favoriteCharacters: {
+    source: string;
+    entry_id: number | null;
+    anime_id: number | null;
+    anime_title: string;
+    poster_url: string | null;
+    character: string;
+    date: string;
+  }[];
+  milestones: {
+    id: number;
+    title: string;
+    anime_id: number | null;
+    anime_title: string | null;
+    poster_url: string | null;
+    entry_type: string;
+    rating: number | null;
+    date: string;
+    snippet: string;
+  }[];
+  moodHighlights: { mood: string; count: number }[];
+  totalDiaryEntries: number;
 }
 
 export interface YearlyRetrospectiveResponse {
@@ -1198,4 +1370,315 @@ export interface BackgroundJobItem {
   created_at: string;
   updated_at?: string;
 }
+
+// =========================================================================
+// V9 EXPANSION: ONBOARDING, SOCIAL, SHARED LISTS, PLUGINS, AUTOMATIONS
+// =========================================================================
+
+export interface OnboardingStateResponse {
+  completed: boolean;
+  state: {
+    currentStep: number;
+    importedSource: string | null;
+    favorites: { anilist_id?: number | null; title: string; genres?: string[]; poster_url?: string | null }[];
+    lovedGenres: string[];
+    executionTraits: string[];
+    dislikes: string[];
+    customDislikes: string[];
+    avoidedGenres: string[];
+    calibrationRatings: Record<string, number>;
+  };
+  adaptive: {
+    importedCount: number;
+    ratedCount: number;
+    skippedSteps: string[];
+    suggestedStartStep: number;
+    hasEnoughHistoryForInstantPicks: boolean;
+  };
+  options: {
+    genres: string[];
+    executionTraits: { key: string; label: string }[];
+    dislikes: { key: string; label: string; dealbreaker: string }[];
+  };
+  calibrationAnime: {
+    anilist_id: number;
+    title: string;
+    release_year: number;
+    episodes_total: number;
+    format: string;
+    genres: string[];
+    tags: string[];
+    synopsis: string;
+    community_rating: number;
+    poster_url: string;
+    vibe: string;
+  }[];
+}
+
+export interface OnboardingRecItem {
+  anilist_id: number;
+  title: string;
+  release_year: number;
+  episodes_total: number;
+  format: string;
+  genres: string[];
+  synopsis: string;
+  poster_url: string | null;
+  match_score: number;
+  predicted_tier: TierKey;
+  recommendation_explanation?: RecommendationExplanation;
+}
+
+export interface RecommendationFeedbackRecord {
+  id: number;
+  anime_id: number | null;
+  anilist_id: number | null;
+  title: string;
+  feedback_type: RecommendationFeedbackType;
+  reason_code: string;
+  notes: string;
+  hidden: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SocialUserBadge {
+  id: number;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_url: string | null;
+  profile_visibility: 'private' | 'friends' | 'public';
+  friendship_status?: string;
+  friendship_direction?: string | null;
+  is_friend?: boolean;
+}
+
+export interface SocialOverviewResponse {
+  settings: {
+    profile_visibility: 'private' | 'friends' | 'public';
+    public_sections: PublicProfileSections;
+  };
+  friends: { friendship_id: number; since: string; user: SocialUserBadge }[];
+  incomingRequests: { friendship_id: number; created_at: string; user: SocialUserBadge }[];
+  outgoingRequests: { friendship_id: number; created_at: string; user: SocialUserBadge }[];
+  blockedUsers: { friendship_id: number; blocked_at: string; user: SocialUserBadge }[];
+}
+
+export interface PublicProfileResponse {
+  profile: SocialUserBadge & { profile_theme: string; accent_color: string };
+  is_self: boolean;
+  relationship: string;
+  enabled_sections: PublicProfileSections;
+  sections: {
+    favorites?: Record<string, unknown>[];
+    tiers?: Record<string, Record<string, unknown>[]>;
+    watchlist?: Record<string, unknown>[];
+    stats?: {
+      overview: Record<string, number | null>;
+      topGenres: { name: string; count: number; avgRating: number | null }[];
+      streaks: { currentStreakDays: number; longestStreakDays: number; activeDaysTotal: number };
+    };
+    goals?: UserGoalItem[];
+  };
+  taste_compatibility: {
+    compatibilityPct: number;
+    sharedAnimeCount: number;
+    sharedAnimeSample: { title: string; poster_url: string | null; anilist_id: number | null }[];
+    sharedGenres: string[];
+  } | null;
+}
+
+export interface SharedListSummary {
+  id: number;
+  membership_id?: number;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  owner_id: number;
+  owner_username: string;
+  owner_display_name: string;
+  role: 'owner' | 'editor' | 'viewer';
+  status: 'accepted' | 'pending';
+  item_count: number;
+  member_count: number;
+  pending_invites?: number;
+  updated_at: string;
+}
+
+export interface SharedListDetailResponse {
+  list: {
+    id: number;
+    name: string;
+    description: string;
+    icon: string;
+    color: string;
+    owner_id: number;
+    owner_username: string;
+    owner_display_name: string;
+    my_role: 'owner' | 'editor' | 'viewer';
+    can_edit: boolean;
+  };
+  items: {
+    anime_id: number;
+    title: string;
+    poster_url: string | null;
+    format: string;
+    release_year: number | null;
+    anilist_id: number | null;
+    episodes_total: number | null;
+    genres: string[];
+    note: string;
+    added_at: string;
+  }[];
+  members: {
+    id: number;
+    user_id: number;
+    username: string;
+    display_name: string;
+    avatar_url: string | null;
+    role: 'editor' | 'viewer';
+    status: 'accepted' | 'pending';
+    created_at: string;
+  }[];
+  comments: {
+    id: number;
+    anime_id: number | null;
+    anime_title: string | null;
+    user_id: number;
+    username: string;
+    display_name: string;
+    body: string;
+    created_at: string;
+  }[];
+  audit: {
+    id: number;
+    action: string;
+    detail: Record<string, unknown>;
+    actor_username: string;
+    actor_display_name: string;
+    created_at: string;
+  }[];
+}
+
+export interface PluginPermissionDef {
+  id: string;
+  label: string;
+  risk: 'low' | 'medium' | 'high';
+  description: string;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  author?: string;
+  description?: string;
+  minMoonlitVersion?: string;
+  permissions: string[];
+  extensionPoints: string[];
+  subscribedEvents?: string[];
+  configSchema?: {
+    key: string;
+    label: string;
+    type: 'string' | 'number' | 'boolean';
+    default?: unknown;
+    description?: string;
+  }[];
+}
+
+export interface InstalledPluginItem {
+  id: number;
+  plugin_id: string;
+  name: string;
+  version: string;
+  manifest: PluginManifest;
+  config: Record<string, unknown>;
+  granted_permissions: string[];
+  enabled: boolean;
+  status: string;
+  last_error: string | null;
+  installed_at: string;
+  updated_at: string;
+}
+
+export interface DiscoveredPluginItem {
+  plugin_id: string;
+  manifest: PluginManifest;
+  validation: { valid: boolean; compatible: boolean; compatibilityReason?: string; errors: string[] };
+  installed: boolean;
+  enabled: boolean;
+  status: string;
+}
+
+export interface PluginLogItem {
+  id: number;
+  plugin_id: string;
+  level: string;
+  message: string;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AutomationRule {
+  type: string;
+  operator: string;
+  value: unknown;
+}
+
+export interface AutomationAction {
+  type: string;
+  config: Record<string, unknown>;
+}
+
+export interface AutomationWorkflowItem {
+  id: number;
+  user_id: number;
+  name: string;
+  description: string;
+  enabled: boolean;
+  is_draft: boolean;
+  trigger_type: string;
+  trigger_config: Record<string, unknown>;
+  conditions: { combinator: 'AND' | 'OR'; rules: AutomationRule[] };
+  actions: AutomationAction[];
+  graph: Record<string, unknown>;
+  cooldown_sec: number;
+  run_count: number;
+  last_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationExecutionItem {
+  id: number;
+  workflow_id: number;
+  workflow_name: string;
+  trigger_event: string;
+  event_id: string;
+  status: string;
+  depth: number;
+  matched_conditions: boolean;
+  actions_log: { type: string; ok: boolean; simulated?: boolean; detail?: string; error?: string }[];
+  error: string | null;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AutomationMetaResponse {
+  triggers: { id: string; label: string; category: string; description: string }[];
+  conditions: { id: string; label: string; operators: string[]; valueType: string; options?: string[] }[];
+  actions: { id: string; label: string; requiresPermission: string; params: string[] }[];
+  templates: {
+    key: string;
+    name: string;
+    description: string;
+    trigger_type: string;
+    conditions: { combinator: 'AND' | 'OR'; rules: AutomationRule[] };
+    actions: AutomationAction[];
+    cooldown_sec: number;
+  }[];
+}
+
 

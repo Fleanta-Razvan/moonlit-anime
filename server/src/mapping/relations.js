@@ -1,4 +1,4 @@
-import db, { safeJsonParse, getAllAnimeForUser } from '../db.js';
+import db, { safeJsonParse, getAllAnimeForUser, getAnimeByIdForUser } from '../db.js';
 import { fetchWithMetadataCache, rateLimitedFetch } from '../metadata/cache.js';
 
 const ANILIST_URL = 'https://graphql.anilist.co';
@@ -188,45 +188,160 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
   const sideStories = annotated.filter((e) => ['SIDE_STORY', 'SPIN_OFF', 'PARENT', 'CHARACTER'].includes(e.relation_type));
   const adaptations = annotated.filter((e) => ['ADAPTATION', 'ALTERNATIVE', 'SUMMARY', 'COMPILATION'].includes(e.relation_type));
 
-  // Build recommended watch order sequence (Prequels -> Current -> Sequels -> Optional Side Stories)
+  // Multi-hop BFS Interactive Graph (up to 2 hops from cached anime_relations, cycle-safe, capped at 35 nodes)
+  const MAX_GRAPH_NODES = 35;
+  const nodesMap = new Map();
+  const edgesList = [];
+  const edgeDedup = new Set();
+  let cycleCount = 0;
+  let truncated = false;
+
+  const rootAlId = anime.anilist_id ? Number(anime.anilist_id) : 0;
+  const rootKey = rootAlId ? `al:${rootAlId}` : `local:${anime.id}`;
+  nodesMap.set(rootKey, {
+    id: rootKey,
+    anilist_id: rootAlId || null,
+    title: anime.title,
+    format: anime.format || 'TV',
+    year: anime.release_year || null,
+    episodes: anime.episodes_total || null,
+    poster_url: anime.poster_url || null,
+    status: anime.airing_status || 'UNKNOWN',
+    in_library: true,
+    local_anime_id: anime.id,
+    watch_status: anime.watch_status || 'wishlist',
+    tier: anime.tier || null,
+    is_root: true,
+    hop: 0,
+    provider: 'moonlit',
+  });
+
+  if (rootAlId > 0) {
+    const visitedAl = new Set([rootAlId]);
+    const queue = [{ alId: rootAlId, hop: 0 }];
+
+    while (queue.length > 0 && nodesMap.size < MAX_GRAPH_NODES) {
+      const { alId, hop } = queue.shift();
+      if (hop >= 2) continue;
+      const rows =
+        hop === 0
+          ? storedEdges
+          : await db.all(
+              'SELECT * FROM anime_relations WHERE source_anilist_id = ? ORDER BY target_year ASC, id ASC',
+              alId
+            );
+      const fromKey = `al:${alId}`;
+
+      for (const e of rows) {
+        const targetId = Number(e.target_anilist_id);
+        if (!targetId) continue;
+        const toKey = `al:${targetId}`;
+
+        const edgeKey = `${fromKey}->${toKey}:${e.relation_type}`;
+        if (!edgeDedup.has(edgeKey)) {
+          edgeDedup.add(edgeKey);
+          edgesList.push({
+            id: edgeKey,
+            source: fromKey,
+            target: toKey,
+            relation_type: e.relation_type,
+            relation_label: RELATION_LABELS[e.relation_type] || e.relation_type,
+            provider: 'anilist',
+          });
+        }
+
+        if (visitedAl.has(targetId)) {
+          if (targetId === rootAlId || hop >= 1) cycleCount += 1;
+          continue;
+        }
+        if (nodesMap.size >= MAX_GRAPH_NODES) {
+          truncated = true;
+          continue;
+        }
+
+        visitedAl.add(targetId);
+        const inLib = byAniList.get(targetId) || null;
+        nodesMap.set(toKey, {
+          id: toKey,
+          anilist_id: targetId,
+          title: e.target_title,
+          format: e.target_format || 'TV',
+          year: e.target_year ? Number(e.target_year) : null,
+          episodes: e.target_episodes ? Number(e.target_episodes) : null,
+          poster_url: e.target_poster_url || null,
+          status: e.target_status || 'UNKNOWN',
+          in_library: Boolean(inLib),
+          local_anime_id: inLib?.id || null,
+          watch_status: inLib?.watch_status || null,
+          tier: inLib?.tier || null,
+          is_root: false,
+          hop: hop + 1,
+          relation_from_root: hop === 0 ? e.relation_type : 'RELATED',
+          provider: 'anilist',
+        });
+        if (hop + 1 < 2) {
+          queue.push({ alId: targetId, hop: hop + 1 });
+        }
+      }
+    }
+  }
+
+  // Detect missing predecessors & unwatched sequels for immediate library guidance
+  const missingPredecessors = prequels.filter((p) => !p.in_library || p.watch_status !== 'completed');
+  const unwatchedSequels = sequels.filter((s) => !s.in_library || s.watch_status === 'wishlist');
+
+  const currentNode = {
+    step: prequels.length + 1,
+    role: 'current',
+    required: true,
+    order_confidence: 'verified',
+    order_reason: 'Selected anime entry',
+    note: 'Current entry',
+    anilist_id: anime.anilist_id || 0,
+    target_anilist_id: anime.anilist_id || null,
+    relation_type: 'CURRENT',
+    relation_label: 'Current Entry',
+    title: anime.title,
+    format: anime.format,
+    year: anime.release_year || null,
+    release_year: anime.release_year,
+    episodes: anime.episodes_total || null,
+    episodes_total: anime.episodes_total,
+    poster_url: anime.poster_url,
+    status: anime.airing_status,
+    airing_status: anime.airing_status,
+    in_library: true,
+    local_anime_id: anime.id,
+    library_anime_id: anime.id,
+    local_watch_status: anime.watch_status,
+    watch_status: anime.watch_status,
+    local_tier: anime.tier,
+    tier: anime.tier,
+  };
+
+  // Build 4 grounded Watch-Order views distinguishing verified vs uncertain relationships
+  const hasCycle = cycleCount > 0;
   const watchOrder = [
     ...prequels.map((p, idx) => ({
       step: idx + 1,
       role: 'prequel',
       required: true,
+      order_confidence: hasCycle ? 'uncertain' : 'verified',
+      order_reason: hasCycle
+        ? 'Direct prequel edge from AniList (franchise contains cyclic links — verify placement)'
+        : 'Direct AniList PREQUEL link — watch before this entry',
       note: 'Watch before this entry',
       ...p,
     })),
-    {
-      step: prequels.length + 1,
-      role: 'current',
-      required: true,
-      note: 'Current entry',
-      anilist_id: anime.anilist_id || 0,
-      target_anilist_id: anime.anilist_id || null,
-      relation_type: 'CURRENT',
-      relation_label: 'Current Entry',
-      title: anime.title,
-      format: anime.format,
-      year: anime.release_year || null,
-      release_year: anime.release_year,
-      episodes: anime.episodes_total || null,
-      episodes_total: anime.episodes_total,
-      poster_url: anime.poster_url,
-      status: anime.airing_status,
-      airing_status: anime.airing_status,
-      in_library: true,
-      local_anime_id: anime.id,
-      library_anime_id: anime.id,
-      local_watch_status: anime.watch_status,
-      watch_status: anime.watch_status,
-      local_tier: anime.tier,
-      tier: anime.tier,
-    },
+    currentNode,
     ...sequels.map((s, idx) => ({
       step: prequels.length + 2 + idx,
       role: 'sequel',
       required: true,
+      order_confidence: hasCycle ? 'uncertain' : 'verified',
+      order_reason: hasCycle
+        ? 'Direct sequel edge from AniList (franchise contains cyclic links — verify placement)'
+        : 'Direct AniList SEQUEL link — direct story continuation',
       note: 'Direct continuation',
       ...s,
     })),
@@ -234,10 +349,37 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
       step: prequels.length + sequels.length + 2 + idx,
       role: 'optional',
       required: false,
+      order_confidence: s.release_year ? 'inferred' : 'uncertain',
+      order_reason: s.release_year
+        ? `Optional ${s.relation_label.toLowerCase()} (${s.release_year}) — can be watched anytime after parent story`
+        : `Optional ${s.relation_label.toLowerCase()} with unknown air date`,
       note: 'Optional side story / spin-off',
       ...s,
     })),
   ];
+
+  const mainStoryOrder = watchOrder.filter((w) => w.required);
+  const releaseOrder = [...watchOrder]
+    .sort((a, b) => (a.release_year || 9999) - (b.release_year || 9999))
+    .map((item, idx) => ({
+      ...item,
+      step: idx + 1,
+      order_confidence: item.release_year ? 'verified' : 'uncertain',
+      order_reason: item.release_year ? `Released in ${item.release_year}` : 'Release year missing in provider metadata',
+    }));
+  const chronologicalOrder = [...watchOrder].map((item, idx) => ({
+    ...item,
+    step: idx + 1,
+    order_confidence: item.role === 'prequel' || item.role === 'sequel' || item.role === 'current' ? (hasCycle ? 'uncertain' : 'verified') : 'uncertain',
+    order_reason:
+      item.role === 'prequel'
+        ? 'Takes place before current entry per prequel relation'
+        : item.role === 'sequel'
+        ? 'Continues timeline after current entry per sequel relation'
+        : item.role === 'current'
+        ? 'Anchor entry'
+        : 'Timeline placement of side stories/spin-offs is not strictly verified by metadata',
+  }));
 
   return {
     animeId: anime.id,
@@ -245,6 +387,32 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
     studio: anime.studio || null,
     totalRelations: annotated.length,
     watchOrder,
+    watchOrders: {
+      recommended: watchOrder,
+      mainStory: mainStoryOrder,
+      release: releaseOrder,
+      chronological: chronologicalOrder,
+    },
+    alerts: {
+      missingPredecessors: missingPredecessors.map((m) => ({
+        anilist_id: m.anilist_id,
+        title: m.title,
+        watch_status: m.watch_status || 'not_in_library',
+      })),
+      unwatchedSequels: unwatchedSequels.map((s) => ({
+        anilist_id: s.anilist_id,
+        title: s.title,
+        watch_status: s.watch_status || 'not_in_library',
+      })),
+    },
+    graph: {
+      rootId: rootKey,
+      nodes: [...nodesMap.values()],
+      edges: edgesList,
+      truncated,
+      maxNodes: MAX_GRAPH_NODES,
+      cycleCount,
+    },
     groups: {
       prequels,
       sequels,
@@ -253,6 +421,95 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
     },
     relations: annotated,
   };
+}
+
+/**
+ * Expands relations for any AniList node inside the interactive graph (cached via AniList SWR).
+ */
+export async function expandFranchiseNode(userId, anilistId, { forceRefresh = false } = {}) {
+  const idNum = Number(anilistId);
+  if (!Number.isFinite(idNum) || idNum <= 0) throw new Error('Valid AniList ID is required.');
+  const { relations } = await fetchAndStoreAnimeRelations(idNum, { forceRefresh });
+  const userLibrary = await getAllAnimeForUser(userId);
+  const byAniList = new Map(userLibrary.filter((a) => a.anilist_id).map((a) => [Number(a.anilist_id), a]));
+
+  const nodes = [];
+  const edges = [];
+  for (const e of relations || []) {
+    const tid = Number(e.target_anilist_id);
+    if (!tid) continue;
+    const inLib = byAniList.get(tid) || null;
+    nodes.push({
+      id: `al:${tid}`,
+      anilist_id: tid,
+      title: e.target_title,
+      format: e.target_format || 'TV',
+      year: e.target_year ? Number(e.target_year) : null,
+      episodes: e.target_episodes ? Number(e.target_episodes) : null,
+      poster_url: e.target_poster_url || null,
+      status: e.target_status || 'UNKNOWN',
+      in_library: Boolean(inLib),
+      local_anime_id: inLib?.id || null,
+      watch_status: inLib?.watch_status || null,
+      tier: inLib?.tier || null,
+      is_root: false,
+      provider: 'anilist',
+    });
+    edges.push({
+      id: `al:${idNum}->al:${tid}:${e.relation_type}`,
+      source: `al:${idNum}`,
+      target: `al:${tid}`,
+      relation_type: e.relation_type,
+      relation_label: RELATION_LABELS[e.relation_type] || e.relation_type,
+      provider: 'anilist',
+    });
+  }
+  return { sourceId: `al:${idNum}`, nodes, edges };
+}
+
+/**
+ * Adds a related franchise node directly to the user's watchlist (idempotent — returns existing if already present).
+ */
+export async function addRelatedNodeToLibrary(userId, node, { watchStatus = 'wishlist' } = {}) {
+  const title = String(node?.title || '').trim();
+  const alId = node?.anilist_id ? Number(node.anilist_id) : null;
+  if (!title) throw new Error('Anime title is required.');
+
+  if (alId) {
+    const existing = await db.get('SELECT id, title, watch_status FROM anime WHERE user_id = ? AND anilist_id = ? LIMIT 1', userId, alId);
+    if (existing) {
+      if (watchStatus === 'completed' && existing.watch_status !== 'completed') {
+        await db.run(
+          `UPDATE anime SET watch_status = 'completed', date_completed = COALESCE(date_completed, datetime('now')), updated_at = datetime('now') WHERE id = ?`,
+          existing.id
+        );
+      }
+      return { ok: true, alreadyExisted: true, animeId: Number(existing.id) };
+    }
+  }
+
+  const allowedStatus = ['wishlist', 'watching', 'completed', 'on_hold'].includes(watchStatus) ? watchStatus : 'wishlist';
+  const epsTotal = node?.episodes ? Number(node.episodes) : null;
+  const epsWatched = allowedStatus === 'completed' && epsTotal ? epsTotal : 0;
+  const newId = await db.insertReturningId(
+    `INSERT INTO anime (
+       user_id, anilist_id, title, format, release_year, episodes_total, episodes_watched,
+       watch_status, poster_url, airing_status, date_added, date_completed
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)`,
+    userId,
+    alId,
+    title,
+    String(node?.format || 'TV').slice(0, 24),
+    node?.year ? Number(node.year) : null,
+    epsTotal,
+    epsWatched,
+    allowedStatus,
+    node?.poster_url || null,
+    String(node?.status || 'UNKNOWN').slice(0, 32),
+    allowedStatus === 'completed' ? new Date().toISOString() : null
+  );
+  const anime = await getAnimeByIdForUser(Number(newId), userId);
+  return { ok: true, created: true, alreadyExisted: false, animeId: Number(newId), anime };
 }
 
 /**

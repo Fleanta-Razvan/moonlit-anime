@@ -1162,6 +1162,168 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 8,
+    name: 'v9_expansion_onboarding_social_plugins_automations_diary',
+    async up(d) {
+      const idCol = pk(d.dialect);
+      const now = nowDefault(d.dialect);
+      const dbl = d.dialect === 'postgres' ? 'DOUBLE PRECISION' : 'REAL';
+
+      // 1. Adaptive onboarding & opt-in social profile columns on users
+      await ensureColumn('users', 'onboarding_completed', 'INTEGER NOT NULL DEFAULT 0');
+      await ensureColumn('users', 'onboarding_state_json', "TEXT NOT NULL DEFAULT '{}'");
+      await ensureColumn('users', 'profile_visibility', "TEXT NOT NULL DEFAULT 'private'");
+      await ensureColumn(
+        'users',
+        'public_sections_json',
+        `TEXT NOT NULL DEFAULT '{"favorites":false,"tiers":false,"stats":false,"watchlist":false,"goals":false}'`
+      );
+
+      // Existing users who already have anime in their library should not be forced through first-run onboarding
+      await d.run(
+        `UPDATE users SET onboarding_completed = 1
+         WHERE onboarding_completed = 0
+           AND id IN (SELECT DISTINCT user_id FROM anime WHERE user_id IS NOT NULL)`
+      );
+
+      // 2. Personal anime diary extensions on journal_entries (private by default)
+      await ensureColumn('journal_entries', 'rating', `${dbl} DEFAULT NULL`);
+      await ensureColumn('journal_entries', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
+      await ensureColumn('journal_entries', 'session_id', 'INTEGER DEFAULT NULL');
+      await ensureColumn('journal_entries', 'is_milestone', 'INTEGER NOT NULL DEFAULT 0');
+      await ensureColumn('journal_entries', 'is_private', 'INTEGER NOT NULL DEFAULT 1');
+
+      // 3. Recommendation feedback reason codes, strength & hidden flag
+      await ensureColumn('recommendation_feedback', 'reason_code', "TEXT NOT NULL DEFAULT ''");
+      await ensureColumn('recommendation_feedback', 'strength', `${dbl} DEFAULT NULL`);
+      await ensureColumn('recommendation_feedback', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
+
+      // 4. Social friendships, reports, shared list collaboration, plugins, and visual automations
+      await d.exec(`
+        CREATE TABLE IF NOT EXISTS friendships (
+          id ${idCol},
+          requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          addressee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(requester_id, addressee_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_friendships_users ON friendships(requester_id, addressee_id, status);
+        CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id, status);
+
+        CREATE TABLE IF NOT EXISTS user_reports (
+          id ${idCol},
+          reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          reason TEXT NOT NULL,
+          detail TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+
+        CREATE TABLE IF NOT EXISTS shared_list_members (
+          id ${idCol},
+          list_id INTEGER NOT NULL REFERENCES custom_lists(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          role TEXT NOT NULL DEFAULT 'viewer',
+          invited_by INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(list_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_shared_list_members_user ON shared_list_members(user_id, status);
+        CREATE INDEX IF NOT EXISTS idx_shared_list_members_list ON shared_list_members(list_id, status);
+
+        CREATE TABLE IF NOT EXISTS shared_list_comments (
+          id ${idCol},
+          list_id INTEGER NOT NULL REFERENCES custom_lists(id) ON DELETE CASCADE,
+          anime_id INTEGER DEFAULT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_shared_list_comments_list ON shared_list_comments(list_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS shared_list_audit (
+          id ${idCol},
+          list_id INTEGER NOT NULL REFERENCES custom_lists(id) ON DELETE CASCADE,
+          actor_user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+          action TEXT NOT NULL,
+          detail_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_shared_list_audit_list ON shared_list_audit(list_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS installed_plugins (
+          id ${idCol},
+          plugin_id TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          version TEXT NOT NULL,
+          source_path TEXT NOT NULL DEFAULT '',
+          manifest_json TEXT NOT NULL DEFAULT '{}',
+          config_json TEXT NOT NULL DEFAULT '{}',
+          granted_permissions_json TEXT NOT NULL DEFAULT '[]',
+          enabled INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'installed',
+          last_error TEXT DEFAULT NULL,
+          installed_by INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+          installed_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+
+        CREATE TABLE IF NOT EXISTS plugin_logs (
+          id ${idCol},
+          plugin_id TEXT NOT NULL,
+          level TEXT NOT NULL DEFAULT 'info',
+          message TEXT NOT NULL,
+          meta_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_plugin_logs_pid ON plugin_logs(plugin_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS automation_workflows (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          enabled INTEGER NOT NULL DEFAULT 0,
+          is_draft INTEGER NOT NULL DEFAULT 0,
+          trigger_type TEXT NOT NULL,
+          trigger_config_json TEXT NOT NULL DEFAULT '{}',
+          conditions_json TEXT NOT NULL DEFAULT '{"combinator":"AND","rules":[]}',
+          actions_json TEXT NOT NULL DEFAULT '[]',
+          graph_json TEXT NOT NULL DEFAULT '{}',
+          cooldown_sec INTEGER NOT NULL DEFAULT 0,
+          run_count INTEGER NOT NULL DEFAULT 0,
+          last_run_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_automations_user_trigger ON automation_workflows(user_id, trigger_type, enabled);
+
+        CREATE TABLE IF NOT EXISTS automation_executions (
+          id ${idCol},
+          workflow_id INTEGER NOT NULL REFERENCES automation_workflows(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          trigger_event TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'ok',
+          depth INTEGER NOT NULL DEFAULT 0,
+          matched_conditions INTEGER NOT NULL DEFAULT 0,
+          actions_log_json TEXT NOT NULL DEFAULT '[]',
+          error TEXT DEFAULT NULL,
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(workflow_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_exec_wf ON automation_executions(workflow_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_automation_exec_user ON automation_executions(user_id, created_at);
+      `);
+    },
+  },
 ];
 
 export async function runMigrations() {

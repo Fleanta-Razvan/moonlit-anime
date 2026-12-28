@@ -41,6 +41,8 @@ import { cancelArrDownload, triggerMediaServerRefresh } from '../integrations/ar
 import { resolveOrCreateCanonicalIdentity } from '../mapping/canonical.js';
 import {
   buildAnimeRelationshipGraph,
+  expandFranchiseNode,
+  addRelatedNodeToLibrary,
   getCanonicalMappingHistory,
   rollbackCanonicalMapping,
   listUncertainMatches,
@@ -68,14 +70,18 @@ import {
   deleteGoal,
 } from '../lists.js';
 import { listImportBatches, rollbackImportBatch } from '../importers/index.js';
-import { computeUserAnalytics } from '../analytics.js';
+import { computeUserAnalytics, invalidateAnalyticsCache } from '../analytics.js';
 import {
   listJournalEntries,
   createJournalEntry,
+  updateJournalEntry,
   deleteJournalEntry,
   buildYearlyRetrospective,
+  buildPersonalMemories,
+  exportDiary,
   compareTwoAnime,
 } from '../journal.js';
+import { emitAppEvent } from '../events/bus.js';
 
 const backupUpload = multer({
   storage: multer.memoryStorage(),
@@ -334,6 +340,40 @@ export function registerV6Routes(app) {
       res.json(graph);
     } catch (err) {
       next(err);
+    }
+  });
+
+  app.get('/api/franchise/expand/:anilistId', requireAuth, async (req, res, next) => {
+    try {
+      const anilistId = Number(req.params.anilistId);
+      if (!anilistId) return res.status(400).json({ error: 'Valid anilistId is required.' });
+      const result = await expandFranchiseNode(req.user.id, anilistId);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/franchise/add', requireAuth, async (req, res) => {
+    try {
+      const node = req.body?.node || req.body || {};
+      const watchStatus = String(req.body?.watchStatus || req.body?.watch_status || 'wishlist');
+      const result = await addRelatedNodeToLibrary(req.user.id, node, { watchStatus });
+      invalidateAnalyticsCache(req.user.id);
+      if (result.created && result.anime) {
+        emitAppEvent('anime.added', {
+          userId: req.user.id,
+          payload: {
+            animeId: result.anime.id,
+            title: result.anime.title,
+            watchStatus: result.anime.watch_status,
+            source: 'franchise_graph',
+          },
+        }).catch(() => {});
+      }
+      res.status(result.created ? 201 : 200).json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
     }
   });
 
@@ -678,6 +718,9 @@ export function registerV6Routes(app) {
         from: req.query.from ? String(req.query.from) : null,
         to: req.query.to ? String(req.query.to) : null,
         year: req.query.year ? Number(req.query.year) : null,
+        preset: req.query.preset ? String(req.query.preset) : 'all',
+        tzOffsetMin: req.query.tzOffsetMin ? Number(req.query.tzOffsetMin) : 0,
+        bypassCache: req.query.refresh === '1',
       });
       res.json(data);
     } catch (err) {
@@ -691,9 +734,38 @@ export function registerV6Routes(app) {
         animeId: req.query.animeId ? Number(req.query.animeId) : null,
         search: req.query.search ? String(req.query.search) : '',
         year: req.query.year ? Number(req.query.year) : null,
+        mood: req.query.mood ? String(req.query.mood) : '',
+        tag: req.query.tag ? String(req.query.tag) : '',
+        entryType: req.query.entryType ? String(req.query.entryType) : '',
+        from: req.query.from ? String(req.query.from) : null,
+        to: req.query.to ? String(req.query.to) : null,
+        milestonesOnly: req.query.milestonesOnly === 'true' || req.query.milestonesOnly === '1',
         includeSpoilers: req.query.includeSpoilers !== 'false',
+        page: req.query.page ? Number(req.query.page) : 1,
+        limit: req.query.limit ? Number(req.query.limit) : 150,
       });
       res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/journal/memories', requireAuth, async (req, res, next) => {
+    try {
+      const data = await buildPersonalMemories(req.user.id);
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/journal/export', requireAuth, async (req, res, next) => {
+    try {
+      const fmt = String(req.query.format || 'json');
+      const data = await exportDiary(req.user.id, fmt);
+      res.setHeader('Content-Type', data.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${data.filename}"`);
+      res.send(data.content);
     } catch (err) {
       next(err);
     }
@@ -702,7 +774,18 @@ export function registerV6Routes(app) {
   app.post('/api/journal', requireAuth, async (req, res) => {
     try {
       const entry = await createJournalEntry(req.user.id, req.body || {});
+      invalidateAnalyticsCache(req.user.id);
       res.status(201).json({ ok: true, entry });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/journal/:id', requireAuth, async (req, res) => {
+    try {
+      const entry = await updateJournalEntry(req.user.id, Number(req.params.id), req.body || {});
+      if (!entry) return res.status(404).json({ error: 'Diary entry not found' });
+      res.json({ ok: true, entry });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -711,6 +794,7 @@ export function registerV6Routes(app) {
   app.delete('/api/journal/:id', requireAuth, async (req, res, next) => {
     try {
       const ok = await deleteJournalEntry(req.user.id, Number(req.params.id));
+      invalidateAnalyticsCache(req.user.id);
       res.json({ ok });
     } catch (err) {
       next(err);

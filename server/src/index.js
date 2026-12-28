@@ -92,6 +92,11 @@ import { startBackgroundScheduler, stopBackgroundScheduler, restartMediaPolling 
 import { registerV5Routes } from './routes/v5Routes.js';
 import { registerV6Routes } from './routes/v6Routes.js';
 import { registerMediaCenterRoutes } from './routes/mediaCenterRoutes.js';
+import { registerExpansionRoutes } from './routes/expansionRoutes.js';
+import { initAutomationEngine } from './automations/engine.js';
+import { initPluginRuntime } from './plugins/manager.js';
+import { emitAppEvent, APP_EVENTS } from './events/bus.js';
+import { invalidateAnalyticsCache } from './analytics.js';
 import { getAllSubRatingsForUser } from './ratings/templates.js';
 import { getAllWatchSessionsForUser } from './rewatches/sessions.js';
 import { getUserTasteProfile } from './ai/tasteProfile.js';
@@ -1115,6 +1120,17 @@ app.post('/api/anime', requireAuth, async (req, res, next) => {
     }
 
     const created = await getAnimeByIdForUser(newId, req.user.id);
+    invalidateAnalyticsCache(req.user.id);
+    emitAppEvent(APP_EVENTS.ANIME_ADDED, {
+      userId: req.user.id,
+      payload: {
+        animeId: created.id,
+        title: created.title,
+        watchStatus: created.watch_status,
+        genres: created.genres || [],
+        rating: created.personal_rating,
+      },
+    }).catch(() => {});
     const [allAnime, dealbreakers, signalContext] = await Promise.all([
       getAllAnimeForUser(req.user.id),
       getUserDealbreakers(req.user.id),
@@ -1285,7 +1301,43 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
     }
 
     const updated = await getAnimeByIdForUser(id, req.user.id);
+    invalidateAnalyticsCache(req.user.id);
+    if (watchStatus !== existing.watch_status) {
+      emitAppEvent(APP_EVENTS.ANIME_STATUS_CHANGED, {
+        userId: req.user.id,
+        payload: {
+          animeId: updated.id,
+          title: updated.title,
+          previousStatus: existing.watch_status,
+          watchStatus: updated.watch_status,
+          genres: updated.genres || [],
+          rating: updated.weighted_score ?? updated.personal_rating,
+        },
+      }).catch(() => {});
+    }
+    if (nextPersonalRating !== existing.personal_rating || nextTier !== existing.tier) {
+      emitAppEvent(APP_EVENTS.ANIME_RATED, {
+        userId: req.user.id,
+        payload: {
+          animeId: updated.id,
+          title: updated.title,
+          rating: nextPersonalRating,
+          tier: nextTier,
+          watchStatus: updated.watch_status,
+          genres: updated.genres || [],
+        },
+      }).catch(() => {});
+    }
     if (episodesWatched > existing.episodes_watched) {
+      emitAppEvent(APP_EVENTS.EPISODE_WATCHED, {
+        userId: req.user.id,
+        payload: {
+          animeId: updated.id,
+          title: updated.title,
+          episodeNumber: episodesWatched,
+          watchStatus: updated.watch_status,
+        },
+      }).catch(() => {});
       if (existing.plex_rating_key) {
         scrobblePlexProgress(existing, episodesWatched).catch(() => {});
       }
@@ -2064,7 +2116,30 @@ app.put('/api/anime/:id/episode-rating', requireAuth, async (req, res, next) => 
     }
 
     const updated = await getAnimeByIdForUser(id, req.user.id);
+    invalidateAnalyticsCache(req.user.id);
+    if (rating !== null) {
+      emitAppEvent(APP_EVENTS.EPISODE_RATED, {
+        userId: req.user.id,
+        payload: {
+          animeId: updated.id,
+          title: updated.title,
+          season,
+          episodeNumber,
+          rating,
+          watchStatus: updated.watch_status,
+        },
+      }).catch(() => {});
+    }
     if (nextWatched > existing.episodes_watched) {
+      emitAppEvent(APP_EVENTS.EPISODE_WATCHED, {
+        userId: req.user.id,
+        payload: {
+          animeId: updated.id,
+          title: updated.title,
+          episodeNumber: nextWatched,
+          watchStatus: updated.watch_status,
+        },
+      }).catch(() => {});
       if (existing.plex_rating_key) {
         scrobblePlexProgress(existing, nextWatched).catch(() => {});
       }
@@ -2325,6 +2400,11 @@ registerV6Routes(app);
 
 // Register Media Center & Unified Media Integration routes (7-State Availability, Multi-Instance Health, Bulk/Franchise Arr, Quality Upgrades, Optional Extras)
 registerMediaCenterRoutes(app);
+
+// Initialize Event-Driven Automation Engine & Controlled Plugin Runtime + Register Expansion Routes (Onboarding, Social, Shared Lists, Plugins, Automations)
+initAutomationEngine();
+initPluginRuntime();
+registerExpansionRoutes(app);
 
 // Clean JSON error handler (redacts raw internal 500 exception messages in production)
 app.use((err, req, res, next) => {

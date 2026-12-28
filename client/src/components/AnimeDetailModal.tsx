@@ -43,6 +43,8 @@ import { SubRatingPanel } from './detail/SubRatingPanel';
 import { RewatchSessionsPanel } from './detail/RewatchSessionsPanel';
 import { ArrAcquisitionPanel } from './detail/ArrAcquisitionPanel';
 import { RelationsAndHistoryPanel } from './detail/RelationsAndHistoryPanel';
+import { RecommendationExplanationDrawer } from './RecommendationExplanationDrawer';
+import { RecommendationFeedbackMenu } from './RecommendationFeedbackMenu';
 import { MoonlitSelect } from './MoonlitSelect';
 import { IconCrossfade } from '../motion/primitives';
 
@@ -902,83 +904,25 @@ export function AnimeDetailModal({
                       </div>
 
                       {explanation && (
-                        <div className="space-y-2.5 text-xs">
-                          {explanation.matched_preferences?.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                                Matches:
-                              </span>
-                              {explanation.matched_preferences.slice(0, 5).map((pref, i) => (
-                                <span
-                                  key={i}
-                                  className="rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[11px] text-emerald-200 ring-1 ring-inset ring-emerald-400/25"
-                                >
-                                  {pref}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          {explanation.influenced_by_notes?.length > 0 && (
-                            <div className="space-y-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-violet-300">
-                                Influenced by your notes:
-                              </span>
-                              {explanation.influenced_by_notes.slice(0, 3).map((n, i) => (
-                                <p
-                                  key={i}
-                                  className={`rounded-xl px-3 py-1.5 text-[11px] ${
-                                    n.polarity === 'negative'
-                                      ? 'bg-rose-500/10 text-rose-200'
-                                      : 'bg-violet-500/10 text-violet-200'
-                                  }`}
-                                >
-                                  <strong>{n.sourceTitle}:</strong> &ldquo;{n.snippet}&rdquo;{' '}
-                                  <span className="opacity-75">({n.impact})</span>
-                                </p>
-                              ))}
-                            </div>
-                          )}
-
-                          {explanation.potential_conflicts?.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                                Watch out:
-                              </span>
-                              {explanation.potential_conflicts.slice(0, 3).map((c, i) => (
-                                <span
-                                  key={i}
-                                  className="rounded-full bg-amber-500/12 px-2.5 py-0.5 text-[11px] text-amber-200"
-                                >
-                                  {c}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Feedback:
-                            </span>
-                            {FEEDBACK_OPTIONS.map((opt) => {
-                              const active = feedbackSaved === opt.type;
-                              return (
-                                <button
-                                  key={opt.type}
-                                  type="button"
-                                  disabled={feedbackBusy}
-                                  onClick={() => handleRecFeedback(opt.type)}
-                                  className={`ac-press rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                                    active
-                                      ? 'bg-violet-500 text-white'
-                                      : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.14] hover:text-white'
-                                  }`}
-                                >
-                                  {opt.label}
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div className="space-y-3">
+                          <RecommendationExplanationDrawer
+                            explanation={explanation}
+                            matchScore={anime.match_score}
+                            defaultOpen
+                            compact
+                          />
+                          <RecommendationFeedbackMenu
+                            animeId={anime.id}
+                            anilistId={anime.anilist_id}
+                            title={anime.title}
+                            currentFeedback={explanation.user_feedback}
+                            currentFeedbackId={explanation.user_feedback_id}
+                            onChanged={async () => {
+                              await refreshPrediction(anime.id);
+                              onUpdated();
+                            }}
+                            compact
+                          />
                         </div>
                       )}
 

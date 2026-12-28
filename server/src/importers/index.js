@@ -5,6 +5,7 @@ import db, { getAllAnimeForUser, updateUserDealbreakers } from '../db.js';
 import { saveUserTasteProfile } from '../ai/tasteProfile.js';
 import { ensureStarterRatingTemplates, recomputeAnimeWeightedScore } from '../ratings/templates.js';
 import { recomputeAnimeRewatchCount } from '../rewatches/sessions.js';
+import { emitAppEvent } from '../events/bus.js';
 
 function normalizeTitle(str) {
   return String(str || '')
@@ -667,10 +668,119 @@ export function parseImportPayload({ contentBuffer, filename = '', formatOverrid
   throw new Error(`Unsupported import format: ${format}`);
 }
 
+function findAmbiguousCandidate(item, existingList) {
+  const tokA = new Set(normalizeTitle(item.title).split(/\s+/).filter((t) => t.length >= 2));
+  if (tokA.size === 0) return null;
+  let best = null;
+  for (const ex of existingList) {
+    // If both have distinct AniList or MAL IDs, they are definitively different provider entries, not ambiguous
+    if (item.anilist_id && ex.anilist_id && Number(item.anilist_id) !== Number(ex.anilist_id)) continue;
+    if (item.mal_id && ex.mal_id && Number(item.mal_id) !== Number(ex.mal_id)) continue;
+    const tokB = new Set(normalizeTitle(ex.title).split(/\s+/).filter((t) => t.length >= 2));
+    if (tokB.size === 0) continue;
+    let inter = 0;
+    for (const t of tokA) if (tokB.has(t)) inter += 1;
+    const union = new Set([...tokA, ...tokB]).size;
+    const score = union > 0 ? inter / union : 0;
+    if (score >= 0.5 && score < 0.99 && (!best || score > best.score)) {
+      best = { existing: ex, score: Number(score.toFixed(2)) };
+    }
+  }
+  return best;
+}
+
+/**
+ * Fetches a user's public AniList anime library + favorites via the official AniList GraphQL API.
+ * Never requests or stores any AniList password.
+ */
+export async function fetchAniListPublicList(username) {
+  const cleanUser = String(username || '').trim();
+  if (!cleanUser) throw new Error('AniList username is required.');
+
+  const query = `
+    query ($userName: String) {
+      MediaListCollection(userName: $userName, type: ANIME) {
+        lists {
+          name
+          isCustomList
+          entries {
+            mediaId
+            status
+            score(format: POINT_10_DECIMAL)
+            progress
+            repeat
+            priority
+            notes
+            customLists
+            startedAt { year month day }
+            completedAt { year month day }
+            media {
+              id
+              idMal
+              title { english romaji native }
+              format
+              episodes
+              seasonYear
+              startDate { year }
+              genres
+              coverImage { extraLarge large }
+            }
+          }
+        }
+      }
+      User(name: $userName) {
+        id
+        name
+        favourites {
+          anime(perPage: 50) {
+            nodes { id }
+          }
+        }
+      }
+    }
+  `;
+
+  const res = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query, variables: { userName: cleanUser } }),
+  });
+  if (!res.ok) {
+    if (res.status === 404) throw new Error(`AniList user "${cleanUser}" was not found or their list is private.`);
+    if (res.status === 429) throw new Error('AniList API rate limit hit. Wait 60 seconds or upload an exported JSON file.');
+    throw new Error(`AniList returned HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  const collection = json?.data?.MediaListCollection;
+  if (!collection || !Array.isArray(collection.lists)) {
+    throw new Error(`Could not load anime lists for AniList user "${cleanUser}". Ensure the profile is public.`);
+  }
+
+  const favIds = new Set((json?.data?.User?.favourites?.anime?.nodes || []).map((n) => Number(n.id)));
+  for (const list of collection.lists) {
+    for (const entry of list.entries || []) {
+      const mId = Number(entry.mediaId || entry.media?.id || 0);
+      if (favIds.has(mId)) {
+        entry.customLists = { ...(entry.customLists && typeof entry.customLists === 'object' ? entry.customLists : {}), 'AniList Favorite': true };
+      }
+      if (entry.priority && Number(entry.priority) > 0) {
+        const tag = `priority:${entry.priority}`;
+        entry.customLists = { ...(entry.customLists && typeof entry.customLists === 'object' ? entry.customLists : {}), [tag]: true };
+      }
+    }
+  }
+
+  return {
+    username: json?.data?.User?.name || cleanUser,
+    favoritesCount: favIds.size,
+    rawCollection: { data: { MediaListCollection: collection } },
+  };
+}
+
 /**
  * Dry-run preview before importing: shows exact add/update/merge/skip counts, conflicts
- * (with per-item conflict keys), CSV detected headers & suggested mappings, and lossless bundle contents
- * without mutating the database.
+ * (with per-item conflict keys), ambiguous matches, CSV detected headers & suggested mappings,
+ * and lossless bundle contents without mutating the database.
  */
 export async function previewImport({
   contentBuffer,
@@ -697,6 +807,8 @@ export async function previewImport({
     toUpdate: 0,
     toMerge: 0,
     toSkip: 0,
+    preservedNotesCount: items.filter((it) => it?.personal_notes || it?.liked_summary || it?.disliked_summary).length,
+    preservedRatingsCount: items.filter((it) => it?.personal_rating !== null && it?.personal_rating !== undefined).length,
     errors: [],
     hasTemplates: Boolean(losslessBundle?.ratingTemplates?.length),
     hasSubRatings: Boolean(losslessBundle?.subRatings?.length),
@@ -711,6 +823,7 @@ export async function previewImport({
     ),
     csvMeta: csvMeta || null,
     unsupportedFields: csvMeta?.unmappedHeaders || [],
+    ambiguousMatches: [],
     conflicts: [],
     previewItems: [],
   };
@@ -735,6 +848,21 @@ export async function previewImport({
 
     const existing = findMatchingExisting(item, existingList);
     if (!existing) {
+      const amb = findAmbiguousCandidate(item, existingList);
+      if (amb && summary.ambiguousMatches.length < 30) {
+        summary.ambiguousMatches.push({
+          conflictKey: dedupeKey,
+          title: item.title,
+          incomingTitle: item.title,
+          candidateAnimeId: amb.existing.id,
+          existingAnimeId: amb.existing.id,
+          candidateTitle: amb.existing.title,
+          confidence: amb.score,
+          similarity: amb.score,
+          reason: 'Similar title found without matching external ID — kept separate by default to prevent accidental merging.',
+          note: 'Similar title found without external ID match — kept separate by default to prevent accidental merging.',
+        });
+      }
       summary.toAdd += 1;
       if (summary.previewItems.length < 30) {
         summary.previewItems.push({
@@ -1612,6 +1740,25 @@ export async function executeImport({
     }
   }
 
+  const preservedNotes = items.filter((it) => it?.personal_notes || it?.liked_summary || it?.disliked_summary).length;
+  const preservedRatings = items.filter((it) => it?.personal_rating !== null && it?.personal_rating !== undefined).length;
+  const matchedRecords = updated + merged;
+  const unmatchedRecords = added;
+
+  emitAppEvent('import.completed', {
+    userId,
+    payload: {
+      batchId,
+      format,
+      filename,
+      added,
+      updated,
+      merged,
+      skipped,
+      totalRows: items.length,
+    },
+  }).catch(() => {});
+
   return {
     ok: true,
     batchId,
@@ -1624,6 +1771,10 @@ export async function executeImport({
     updated,
     merged,
     skipped,
+    matchedRecords,
+    unmatchedRecords,
+    preservedNotes,
+    preservedRatings,
     sessionsRestored,
     subRatingsRestored,
     templatesRestored,

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BrainCircuit, Sparkles, RefreshCw, Cpu, ThumbsUp, ThumbsDown, X } from 'lucide-react';
+import { BrainCircuit, Sparkles, RefreshCw, Cpu, ThumbsUp, ThumbsDown, X, Trash2, RotateCcw } from 'lucide-react';
 import { api } from '../../api';
-import type { InferredPreferenceItem } from '../../types';
+import type { InferredPreferenceItem, RecommendationFeedbackRecord } from '../../types';
 import {
   SettingsPageHeader,
   SettingsSection,
@@ -23,9 +23,7 @@ export function AiTastePanel({ onChanged }: { onChanged: () => void }) {
     onnxLoadError: string | null;
     cachedVectors: number;
   } | null>(null);
-  const [feedbackList, setFeedbackList] = useState<
-    { id: number; title: string; feedback_type: string; reason_note: string; updated_at: string }[]
-  >([]);
+  const [feedbackList, setFeedbackList] = useState<RecommendationFeedbackRecord[]>([]);
   const [inferredPrefs, setInferredPrefs] = useState<InferredPreferenceItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [busyJob, setBusyJob] = useState(false);
@@ -396,31 +394,66 @@ export function AiTastePanel({ onChanged }: { onChanged: () => void }) {
         </SettingsSection>
       )}
 
-      {/* Feedback History */}
+      {/* Feedback History with Undo/Edit & Reset Learning */}
       {feedbackList.length > 0 && (
         <SettingsSection
           title={`Recommendation Feedback Loop (${feedbackList.length})`}
-          description="Feedback actively reinforces liked semantic clusters and penalizes rejected patterns in future rankings."
+          description="Feedback actively reinforces liked semantic clusters and penalizes rejected patterns in future rankings. Remove individual items or reset learning anytime."
+          headerRight={
+            <button
+              type="button"
+              onClick={async () => {
+                await api.resetRecommendationLearning();
+                setBanner({ ok: true, text: 'Cleared recommendation feedback learning cleanly.' });
+                await load();
+                onChanged();
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-rose-400/30 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset Learning
+            </button>
+          }
         >
           <div className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02]">
-            {feedbackList.slice(0, 12).map((fb) => (
-              <div key={fb.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                <div className="min-w-0">
-                  <p className="truncate font-bold text-white">{fb.title}</p>
-                  {fb.reason_note && <p className="truncate text-[11px] text-slate-400">{fb.reason_note}</p>}
+            {feedbackList.slice(0, 20).map((fb) => {
+              const positive = ['excellent', 'interested', 'more_like_this', 'watched_enjoyed', 'added_to_watchlist'].includes(
+                fb.feedback_type
+              );
+              return (
+                <div key={fb.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-bold text-white">{fb.title}</p>
+                    {(fb.reason_code || fb.notes) && (
+                      <p className="truncate text-[11px] text-slate-400">
+                        {[fb.reason_code?.replace(/_/g, ' '), fb.notes].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                        positive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      {positive ? <ThumbsUp className="h-3 w-3" /> : <ThumbsDown className="h-3 w-3" />}
+                      {fb.feedback_type.replace(/_/g, ' ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.deleteRecommendationFeedback(fb.id);
+                        await load();
+                        onChanged();
+                      }}
+                      aria-label={`Remove feedback for ${fb.title}`}
+                      className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                    fb.feedback_type === 'excellent'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-rose-500/15 text-rose-300'
-                  }`}
-                >
-                  {fb.feedback_type === 'excellent' ? <ThumbsUp className="h-3 w-3" /> : <ThumbsDown className="h-3 w-3" />}
-                  {fb.feedback_type.replace(/_/g, ' ')}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </SettingsSection>
       )}

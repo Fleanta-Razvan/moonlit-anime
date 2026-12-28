@@ -53,6 +53,12 @@
     color-scheme: dark;
   }
 
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
   /* Prevent iOS Safari / PWA auto-zoom when focusing inputs */
   @media (max-width: 639px) {
     input[type="text"],

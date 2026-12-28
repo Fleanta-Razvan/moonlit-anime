@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { GitBranch, History, RotateCcw, RefreshCw, CheckCircle2, Clock } from 'lucide-react';
+import { GitBranch, History, RotateCcw, RefreshCw, Clock } from 'lucide-react';
 import { api } from '../../api';
 import type { AnimeRelationsGraph, MappingHistoryEntry, RatingHistoryItem } from '../../types';
+import { FranchiseGraphCanvas } from './FranchiseGraphCanvas';
 
 interface Props {
   animeId: number;
@@ -91,49 +92,9 @@ export function RelationsAndHistoryPanel({ animeId, onUpdated }: Props) {
           </button>
         </div>
 
-        {relations && relations.watchOrder.length > 0 ? (
-          <div className="mt-3 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Recommended Watch Order &amp; Related Entries
-            </div>
-            <div className="space-y-2">
-              {relations.watchOrder.map((node, idx) => (
-                <div
-                  key={`${node.anilist_id}-${node.relation_type}-${idx}`}
-                  className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5"
-                >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-500/20 text-[11px] font-bold text-violet-200 tabular-nums">
-                    {idx + 1}
-                  </span>
-                  {node.poster_url && (
-                    <img
-                      src={node.poster_url}
-                      alt={node.title}
-                      className="h-12 w-9 shrink-0 rounded-md object-cover"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-white">{node.title}</div>
-                    <div className="text-[11px] text-slate-400">
-                      <span className="text-violet-300">{node.relation_label}</span>
-                      {node.format ? ` · ${node.format}` : ''}
-                      {node.year ? ` · ${node.year}` : ''}
-                      {node.episodes ? ` · ${node.episodes} eps` : ''}
-                    </div>
-                  </div>
-                  {node.in_library ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
-                      <CheckCircle2 className="h-3 w-3" />
-                      {node.local_tier || node.local_watch_status}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] text-slate-400">
-                      Not in library
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
+        {relations && (relations.watchOrder.length > 0 || (relations.graph?.nodes?.length || 0) > 0) ? (
+          <div className="mt-3">
+            <FranchiseGraphCanvas data={relations} onUpdated={onUpdated} />
           </div>
         ) : (
           <p className="mt-3 text-xs text-slate-400">

@@ -22,10 +22,14 @@ const AddAnimePage = lazy(() => import('./pages/AddAnimePage').then((m) => ({ de
 const AccountCenterPage = lazy(() => import('./pages/AccountCenterPage').then((m) => ({ default: m.AccountCenterPage })));
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 const MediaCenterPage = lazy(() => import('./pages/MediaCenterPage').then((m) => ({ default: m.MediaCenterPage })));
+const SocialPage = lazy(() => import('./pages/SocialPage').then((m) => ({ default: m.SocialPage })));
+const AutomationsPage = lazy(() => import('./pages/AutomationsPage').then((m) => ({ default: m.AutomationsPage })));
 const CommandMenu = lazy(() => import('./components/CommandMenu').then((m) => ({ default: m.CommandMenu })));
 const DropModal = lazy(() => import('./components/DropModal').then((m) => ({ default: m.DropModal })));
 const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
 const TasteExportModal = lazy(() => import('./components/TasteExportModal').then((m) => ({ default: m.TasteExportModal })));
+const OnboardingWizard = lazy(() => import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard })));
+const MigrationWizardModal = lazy(() => import('./components/MigrationWizardModal').then((m) => ({ default: m.MigrationWizardModal })));
 
 function PageLoadingFallback() {
   return (
@@ -49,6 +53,8 @@ function readInitialTab(): NavTab {
     hash === 'tiers' ||
     hash === 'media' ||
     hash === 'insights' ||
+    hash === 'social' ||
+    hash === 'automations' ||
     hash === 'add' ||
     hash === 'discover' ||
     hash === 'account'
@@ -75,6 +81,9 @@ export default function App() {
   const [detailId, setDetailId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<ScoredAnime | null>(null);
   const [tasteExportOpen, setTasteExportOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
+  const [migrationWizardOpen, setMigrationWizardOpen] = useState(false);
   const [prevNonAccountTab, setPrevNonAccountTab] = useState<Exclude<NavTab, 'account'>>('discover');
 
   // Actionable Undo Toast Stack (up to 3 simultaneous) & Offline PWA sync state
@@ -119,6 +128,16 @@ export default function App() {
     root.dataset.accent = appearance?.accent_color || 'violet';
     root.dataset.downloads = showLiveDownloads ? 'on' : 'off';
   }, [appearance, showLiveDownloads]);
+
+  // Launch adaptive onboarding automatically once for brand-new users who have not completed it
+  useEffect(() => {
+    if (auth?.authenticated && auth.user && !onboardingAutoChecked) {
+      setOnboardingAutoChecked(true);
+      if (auth.user.onboarding_completed === false) {
+        setOnboardingOpen(true);
+      }
+    }
+  }, [auth, onboardingAutoChecked]);
 
   // Sync browser back/forward hash navigation
   useEffect(() => {
@@ -849,6 +868,17 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'social' && (
+            <SocialPage
+              libraryItems={fullLibraryItems}
+              onRefreshLibrary={triggerRefresh}
+            />
+          )}
+
+          {activeTab === 'automations' && (
+            <AutomationsPage libraryItems={fullLibraryItems} />
+          )}
+
           {activeTab === 'add' && (
             <AddAnimePage
               initialQuery={addInitialQuery}
@@ -868,6 +898,11 @@ export default function App() {
               onLogout={handleLogout}
               onChanged={triggerRefresh}
               onOpenTasteExport={() => setTasteExportOpen(true)}
+              onRestartOnboarding={async () => {
+                await api.restartOnboarding().catch(() => {});
+                setOnboardingOpen(true);
+              }}
+              onOpenMigrationWizard={() => setMigrationWizardOpen(true)}
               onBack={() => setActiveTab(prevNonAccountTab)}
             />
           )}
@@ -952,6 +987,35 @@ export default function App() {
 
         {tasteExportOpen && (
           <TasteExportModal open={tasteExportOpen} onClose={() => setTasteExportOpen(false)} />
+        )}
+
+        {onboardingOpen && (
+          <OnboardingWizard
+            open={onboardingOpen}
+            onClose={() => setOnboardingOpen(false)}
+            onCompleted={() => {
+              setOnboardingOpen(false);
+              setAuth((prev) =>
+                prev && prev.user
+                  ? { ...prev, user: { ...prev.user, onboarding_completed: true } }
+                  : prev
+              );
+              triggerRefresh();
+              pushToast('Personalization saved! Your recommendations are ready.', { tone: 'success' });
+            }}
+            onOpenMigrationWizard={() => setMigrationWizardOpen(true)}
+          />
+        )}
+
+        {migrationWizardOpen && (
+          <MigrationWizardModal
+            open={migrationWizardOpen}
+            onClose={() => setMigrationWizardOpen(false)}
+            onImported={() => {
+              triggerRefresh();
+              pushToast('Library migration completed cleanly.', { tone: 'success' });
+            }}
+          />
         )}
       </Suspense>
 

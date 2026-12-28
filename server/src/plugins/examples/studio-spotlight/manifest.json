@@ -1,0 +1,28 @@
+{
+  "id": "studio-spotlight",
+  "name": "Studio Spotlight",
+  "version": "1.0.0",
+  "author": "Moonlit Anime Core",
+  "description": "Tracks your favorite animation studios using only least-privilege library read access and celebrates studio completion milestones.",
+  "minMoonlitVersion": "6.0.0",
+  "entry": "plugin.js",
+  "permissions": ["read:library", "read:ratings"],
+  "extensionPoints": ["dashboard_widget", "analytics"],
+  "subscribedEvents": ["anime.status_changed", "anime.rated"],
+  "configSchema": [
+    {
+      "key": "milestoneThreshold",
+      "label": "Studio Milestone Count",
+      "type": "number",
+      "default": 3,
+      "description": "Log a studio spotlight milestone every N completed anime from the same studio."
+    },
+    {
+      "key": "topStudiosCount",
+      "label": "Top Studios to Display",
+      "type": "number",
+      "default": 5,
+      "description": "How many top studios to summarize in the widget."
+    }
+  ]
+}

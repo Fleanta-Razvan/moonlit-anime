@@ -44,6 +44,13 @@ export function parseCookies(cookieHeader) {
 
 export function hydrateUserProfile(row) {
   if (!row) return null;
+  const defaultSections = {
+    favorites: false,
+    tiers: false,
+    stats: false,
+    watchlist: false,
+    goals: false,
+  };
   return {
     id: Number(row.id),
     username: row.username,
@@ -59,6 +66,9 @@ export function hydrateUserProfile(row) {
     display_prefs: safeJsonParse(row.display_prefs, {}),
     privacy_prefs: safeJsonParse(row.privacy_prefs, {}),
     notification_prefs: safeJsonParse(row.notification_prefs, {}),
+    onboarding_completed: Boolean(row.onboarding_completed),
+    profile_visibility: row.profile_visibility || 'private',
+    public_sections: { ...defaultSections, ...safeJsonParse(row.public_sections_json, {}) },
     created_at: row.created_at,
   };
 }
@@ -222,7 +232,8 @@ export async function getUserFromRequest(req) {
             u.id, u.username, u.display_name, u.role, u.created_at,
             u.bio, u.avatar_path, u.avatar_updated_at, u.profile_theme,
             u.accent_color, u.language, u.timezone, u.display_prefs,
-            u.privacy_prefs, u.notification_prefs
+            u.privacy_prefs, u.notification_prefs,
+            u.onboarding_completed, u.profile_visibility, u.public_sections_json
      FROM auth_sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,

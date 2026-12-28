@@ -17,6 +17,9 @@ import {
   Users,
   Laptop,
   ArrowLeft,
+  Puzzle,
+  Sparkles,
+  Upload,
 } from 'lucide-react';
 import { api } from '../api';
 import type { AuthUser, DealbreakerSettings, DealbreakerDef, UserSessionInfo } from '../types';
@@ -24,6 +27,7 @@ import { IntegrationsPanel } from '../components/IntegrationsPanel';
 import { RatingTemplatesPanel } from '../components/settings/RatingTemplatesPanel';
 import { DataManagementPanel } from '../components/settings/DataManagementPanel';
 import { AiTastePanel } from '../components/settings/AiTastePanel';
+import { PluginManagerPanel } from '../components/settings/PluginManagerPanel';
 import {
   UserAvatar,
   SettingsPageHeader,
@@ -47,6 +51,7 @@ export type AccountSectionId =
   | 'notifications'
   | 'integrations'
   | 'ai'
+  | 'plugins'
   | 'data'
   | 'security';
 
@@ -60,6 +65,7 @@ const NAV_ITEMS: { id: AccountSectionId; label: string; icon: React.ComponentTyp
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'integrations', label: 'Integrations', icon: Plug },
   { id: 'ai', label: 'AI & Recommendations', icon: BrainCircuit },
+  { id: 'plugins', label: 'Plugins', icon: Puzzle },
   { id: 'data', label: 'Data Management', icon: Database },
   { id: 'security', label: 'Account Security', icon: KeyRound },
 ];
@@ -70,6 +76,8 @@ interface Props {
   onLogout: () => void;
   onChanged: () => void;
   onOpenTasteExport: () => void;
+  onRestartOnboarding?: () => void;
+  onOpenMigrationWizard?: () => void;
   onBack: () => void;
 }
 
@@ -79,6 +87,8 @@ export function AccountCenterPage({
   onLogout,
   onChanged,
   onOpenTasteExport,
+  onRestartOnboarding,
+  onOpenMigrationWizard,
   onBack,
 }: Props) {
   const [section, setSection] = useState<AccountSectionId>('profile');
@@ -600,10 +610,52 @@ export function AccountCenterPage({
             </div>
           )}
 
-          {section === 'ai' && <AiTastePanel onChanged={onChanged} />}
+          {section === 'ai' && (
+            <div className="space-y-4">
+              {onRestartOnboarding && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-400/30 bg-violet-500/10 p-4">
+                  <div>
+                    <div className="text-sm font-bold text-white">Guided Taste Onboarding Wizard</div>
+                    <p className="text-xs text-slate-300">
+                      Re-calibrate favorite anime, storytelling preferences, and dealbreakers anytime.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onRestartOnboarding}
+                    className="ac-press inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-4 py-2 text-xs font-bold text-white hover:bg-violet-400"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Run Onboarding Wizard
+                  </button>
+                </div>
+              )}
+              <AiTastePanel onChanged={onChanged} />
+            </div>
+          )}
+
+          {section === 'plugins' && <PluginManagerPanel />}
 
           {section === 'data' && (
-            <DataManagementPanel onChanged={onChanged} onOpenTasteExport={onOpenTasteExport} />
+            <div className="space-y-4">
+              {onOpenMigrationWizard && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-400/30 bg-violet-500/10 p-4">
+                  <div>
+                    <div className="text-sm font-bold text-white">AniList / MyAnimeList Migration Wizard</div>
+                    <p className="text-xs text-slate-300">
+                      Guided migration with AniList username lookup, ambiguous match protection, conflict preview, and atomic rollback.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenMigrationWizard}
+                    className="ac-press inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-4 py-2 text-xs font-bold text-white hover:bg-violet-400"
+                  >
+                    <Upload className="h-3.5 w-3.5" /> Open Migration Wizard
+                  </button>
+                </div>
+              )}
+              <DataManagementPanel onChanged={onChanged} onOpenTasteExport={onOpenTasteExport} />
+            </div>
           )}
 
           {section === 'security' && (
