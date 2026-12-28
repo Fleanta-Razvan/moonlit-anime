@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { AcquisitionState, SeasonalAnimeItem } from '../types';
+import { MoonlitSelect } from './MoonlitSelect';
 
 const SEASONS = ['WINTER', 'SPRING', 'SUMMER', 'FALL'] as const;
 
@@ -235,18 +236,14 @@ export function SeasonalChartsView({ onOpenAnimeById, onLibraryChanged }: Props)
           </div>
 
           <div className="flex w-full items-center gap-2 sm:w-auto">
-            <select
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
-              aria-label="Select release year"
-              className="ac-select h-10 flex-1 rounded-full border border-white/[0.10] bg-[#060711] pl-3.5 text-xs font-bold text-white tabular-nums focus:border-violet-400 focus:outline-none sm:h-9 sm:flex-none"
-            >
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+            <MoonlitSelect
+              value={String(year)}
+              onChange={(v) => setYear(Number(v))}
+              ariaLabel="Select release year"
+              size="sm"
+              className="flex-1 sm:w-28 sm:flex-none"
+              options={years.map((y) => ({ value: String(y), label: String(y) }))}
+            />
 
             <button
               type="button"

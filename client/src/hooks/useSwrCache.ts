@@ -31,10 +31,12 @@ export function setCachedValue<T>(key: string, data: T) {
   notifyKey(key);
 }
 
-export function invalidateCache(prefix?: string) {
+export function invalidateCache(prefix?: string, { preservePersistedSnapshots = false } = {}) {
   if (!prefix) {
     swrStore.clear();
-    clearOfflineSnapshots();
+    if (!preservePersistedSnapshots) {
+      clearOfflineSnapshots();
+    }
     for (const key of listeners.keys()) notifyKey(key);
     return;
   }

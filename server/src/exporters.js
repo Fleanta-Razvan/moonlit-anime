@@ -368,8 +368,13 @@ export function buildPreferencesCsv(records) {
 }
 
 /**
- * Authoritative Versioned Lossless JSON Export (Schema v5.0).
- * Preserves every single user table so export -> re-import is 100% lossless.
+ * Authoritative Versioned Lossless JSON Export (Schema v7.0).
+ * Preserves ALL user-owned data (anime, episodes, ratings, templates, tiers, notes,
+ * journal entries, rewatch sessions, watch history, custom/smart lists, completion goals,
+ * dealbreakers, taste profile, inferred preferences, feedback, note signals, and
+ * user-specific canonical/episode mapping overrides) so export -> re-import is 100% lossless.
+ *
+ * Strictly excludes installation secrets, password hashes, session tokens, API keys, and encryption keys.
  */
 export async function buildLosslessExportJson(user) {
   const userId = user.id;
@@ -384,6 +389,13 @@ export async function buildLosslessExportJson(user) {
     watchHistory,
     recommendationFeedback,
     noteSignals,
+    journalEntries,
+    customListsRows,
+    customListItemsRows,
+    goals,
+    inferredPreferences,
+    userCanonicalOverrides,
+    userEpisodeMappingOverrides,
   ] = await Promise.all([
     getAllAnimeForUser(userId),
     getUserDealbreakers(userId),
@@ -407,6 +419,48 @@ export async function buildLosslessExportJson(user) {
     ),
     getRecommendationFeedbackForUser(userId),
     db.all('SELECT * FROM anime_signals WHERE user_id = ? ORDER BY anime_id, id', userId),
+    db
+      .all(
+        `SELECT je.*, a.title AS anime_title FROM journal_entries je
+         LEFT JOIN anime a ON a.id = je.anime_id
+         WHERE je.user_id = ?
+         ORDER BY je.created_at ASC, je.id ASC`,
+        userId
+      )
+      .catch(() => []),
+    db.all('SELECT * FROM custom_lists WHERE user_id = ? ORDER BY id ASC', userId).catch(() => []),
+    db
+      .all(
+        `SELECT cli.*, a.title AS anime_title FROM custom_list_items cli
+         JOIN custom_lists cl ON cl.id = cli.list_id
+         JOIN anime a ON a.id = cli.anime_id
+         WHERE cl.user_id = ?
+         ORDER BY cli.list_id ASC, cli.position ASC, cli.id ASC`,
+        userId
+      )
+      .catch(() => []),
+    db.all('SELECT * FROM user_goals WHERE user_id = ? ORDER BY id ASC', userId).catch(() => []),
+    db
+      .all('SELECT * FROM user_inferred_preferences WHERE user_id = ? ORDER BY id ASC', userId)
+      .catch(() => []),
+    db
+      .all(
+        `SELECT uco.*, a.title AS anime_title FROM user_canonical_overrides uco
+         JOIN anime a ON a.id = uco.anime_id
+         WHERE uco.user_id = ?
+         ORDER BY uco.anime_id ASC`,
+        userId
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT ueo.*, a.title AS anime_title FROM user_episode_mapping_overrides ueo
+         JOIN anime a ON a.id = ueo.anime_id
+         WHERE ueo.user_id = ?
+         ORDER BY ueo.anime_id ASC, ueo.canonical_season ASC, ueo.canonical_episode ASC`,
+        userId
+      )
+      .catch(() => []),
   ]);
 
   const titleById = new Map(anime.map((a) => [a.id, a.title]));
@@ -421,9 +475,36 @@ export async function buildLosslessExportJson(user) {
     }
   }
 
+  const listItemsByListId = new Map();
+  for (const item of customListItemsRows) {
+    const lid = Number(item.list_id);
+    if (!listItemsByListId.has(lid)) listItemsByListId.set(lid, []);
+    listItemsByListId.get(lid).push({
+      anime_id: Number(item.anime_id),
+      anime_title: item.anime_title || titleById.get(Number(item.anime_id)) || '',
+      position: Number(item.position || 0),
+      note: item.note || '',
+      added_at: item.added_at || null,
+    });
+  }
+
+  const customLists = customListsRows.map((l) => ({
+    id: Number(l.id),
+    name: l.name,
+    description: l.description || '',
+    icon: l.icon || 'bookmark',
+    color: l.color || 'violet',
+    is_smart: Boolean(l.is_smart),
+    smart_rules_json: l.smart_rules_json || '{}',
+    sort_order: Number(l.sort_order || 0),
+    items: listItemsByListId.get(Number(l.id)) || [],
+  }));
+
   return {
-    schemaVersion: '5.0',
+    schemaVersion: '7.0',
     format: 'moonlit-anime-lossless',
+    portableOnly: true,
+    excludesSecrets: true,
     exportedAt: new Date().toISOString(),
     user: {
       username: user.username,
@@ -435,19 +516,26 @@ export async function buildLosslessExportJson(user) {
       timezone: user.timezone || 'UTC',
       display_prefs: user.display_prefs || {},
       privacy_prefs: user.privacy_prefs || {},
+      notification_prefs: user.notification_prefs || {},
     },
     dealbreakers,
     tasteProfile: {
       explicit_preferences: tasteProfile.explicit_preferences,
     },
+    inferredPreferences,
     ratingTemplates,
     anime,
     subRatings,
     watchSessions: watchSessions.map((s) => ({ ...s, anime_title: titleById.get(s.anime_id) || '' })),
     episodesProgress,
     watchHistory,
+    journalEntries,
+    customLists,
+    goals,
     recommendationFeedback,
-    noteSignals,
+    noteSignals: noteSignals.map((ns) => ({ ...ns, anime_title: titleById.get(Number(ns.anime_id)) || '' })),
+    userCanonicalOverrides,
+    userEpisodeMappingOverrides,
   };
 }
 
@@ -521,8 +609,39 @@ export function buildLosslessCsvZip(losslessPayload) {
     ])
   );
 
+  const journalCsv = toCsv(
+    ['anime_id', 'anime_title', 'episode_number', 'entry_type', 'title', 'body', 'mood_tag', 'has_spoiler', 'favorite_scene', 'favorite_character', 'watched_date', 'created_at'],
+    (losslessPayload.journalEntries || []).map((j) => [
+      j.anime_id ?? '', j.anime_title || '', j.episode_number ?? '', j.entry_type || 'reflection',
+      j.title || '', j.body || '', j.mood_tag || '', j.has_spoiler ? '1' : '0',
+      j.favorite_scene || '', j.favorite_character || '', j.watched_date || '', j.created_at || '',
+    ])
+  );
+
+  const customListsRows = [];
+  for (const l of losslessPayload.customLists || []) {
+    if (!l.items?.length) {
+      customListsRows.push([l.name, l.description || '', l.is_smart ? '1' : '0', l.smart_rules_json || '{}', '', '', '', '']);
+    } else {
+      for (const it of l.items) {
+        customListsRows.push([l.name, l.description || '', l.is_smart ? '1' : '0', l.smart_rules_json || '{}', it.anime_id ?? '', it.anime_title || '', it.position ?? 0, it.note || '']);
+      }
+    }
+  }
+  const customListsCsv = toCsv(
+    ['list_name', 'description', 'is_smart', 'smart_rules_json', 'anime_id', 'anime_title', 'position', 'note'],
+    customListsRows
+  );
+
+  const goalsCsv = toCsv(
+    ['title', 'goal_type', 'target_value', 'year', 'season', 'deadline', 'completed_at', 'created_at'],
+    (losslessPayload.goals || []).map((g) => [
+      g.title || '', g.goal_type || '', g.target_value ?? 0, g.year ?? '', g.season || '', g.deadline || '', g.completed_at || '', g.created_at || '',
+    ])
+  );
+
   const readmeTxt = [
-    'Moonlit Anime v5.0 — Multi-Table CSV Export',
+    'Moonlit Anime v7.0 — Multi-Table CSV Export',
     `Exported: ${losslessPayload.exportedAt}`,
     `User: ${losslessPayload.user?.username || ''}`,
     '',
@@ -532,9 +651,13 @@ export function buildLosslessCsvZip(losslessPayload) {
     '- sub_ratings.csv: Individual weighted criterion ratings per anime.',
     '- rating_templates.csv: Custom rating templates and criterion weights.',
     '- episodes_progress.csv: Per-episode watch status and 1-10 ratings.',
+    '- journal_entries.csv: Personal journal reflections and episode-linked notes.',
+    '- custom_lists.csv: Custom lists, smart lists, and list items.',
+    '- goals.csv: Completion goals.',
     '- recommendation_feedback.csv: User feedback on recommendations.',
     '',
-    'Note: For 100% lossless round-trip restoration, use the Moonlit Lossless JSON export.',
+    'Note: For 100% lossless round-trip restoration, use the Moonlit Lossless JSON (v7.0) export.',
+    'Security: Passwords, sessions, API keys, and encryption keys are NEVER included in user backups.',
   ].join('\n');
 
   const zipped = zipSync({
@@ -544,6 +667,9 @@ export function buildLosslessCsvZip(losslessPayload) {
     'sub_ratings.csv': strToU8(subRatingsCsv),
     'rating_templates.csv': strToU8(templatesCsv),
     'episodes_progress.csv': strToU8(episodesCsv),
+    'journal_entries.csv': strToU8(journalCsv),
+    'custom_lists.csv': strToU8(customListsCsv),
+    'goals.csv': strToU8(goalsCsv),
     'recommendation_feedback.csv': strToU8(feedbackCsv),
   });
   return Buffer.from(zipped);

@@ -31,6 +31,8 @@ import {
   generateEpisodeMappings,
   saveManualCanonicalOverride,
   saveManualEpisodeMapping,
+  saveUserCanonicalOverride,
+  saveUserEpisodeMappingOverride,
 } from '../mapping/canonical.js';
 import { handlePlexWebhook } from '../integrations/plex.js';
 import {
@@ -414,13 +416,24 @@ export function registerV5Routes(app) {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
 
-      const { canonical, crossref, hints } = await resolveOrCreateCanonicalIdentity(anime);
-      let mappings = await getEpisodeMappingsForCanonical(canonical.id);
+      const { canonical, crossref, hints } = await resolveOrCreateCanonicalIdentity(anime, {
+        userId: req.user.id,
+      });
+      let mappings = await getEpisodeMappingsForCanonical(canonical.id, null, {
+        userId: req.user.id,
+        animeId: anime.id,
+      });
       if (mappings.length === 0) {
         const gen = await generateEpisodeMappings(anime, { provider: 'tvdb' });
         mappings = gen.mappings;
       }
-      res.json({ canonical, crossref, hints, mappings });
+      res.json({
+        canonical,
+        crossref,
+        hints,
+        mappings,
+        canEditGlobal: req.user.role === 'admin',
+      });
     } catch (err) {
       next(err);
     }
@@ -430,10 +443,39 @@ export function registerV5Routes(app) {
     try {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
-      const canonical = await saveManualCanonicalOverride(anime, req.body || {}, req.user.id);
+
+      const requestedScope = String(req.body?.scope || '').toLowerCase();
+      const isAdmin = req.user.role === 'admin';
+      if (requestedScope === 'global' && !isAdmin) {
+        return res.status(403).json({
+          error: 'Only administrators can modify shared global canonical mappings. Save a personal override instead.',
+        });
+      }
+
+      // Non-admins ALWAYS save strictly to their personal user_canonical_overrides table.
+      // Admins default to global unless explicitly specifying scope: 'personal'.
+      const useGlobal = isAdmin && requestedScope !== 'personal';
+      const canonical = useGlobal
+        ? await saveManualCanonicalOverride(anime, req.body || {}, req.user.id)
+        : await saveUserCanonicalOverride(req.user.id, anime, req.body || {});
+
       const refreshedAnime = await getAnimeByIdForUser(anime.id, req.user.id);
-      const { mappings } = await generateEpisodeMappings(refreshedAnime, { provider: 'tvdb' });
-      res.json({ ok: true, canonical, mappings });
+      let mappings;
+      if (useGlobal) {
+        const gen = await generateEpisodeMappings(refreshedAnime, { provider: 'tvdb' });
+        mappings = gen.mappings;
+      } else {
+        mappings = await getEpisodeMappingsForCanonical(canonical.id, 'tvdb', {
+          userId: req.user.id,
+          animeId: anime.id,
+        });
+      }
+      res.json({
+        ok: true,
+        scope: useGlobal ? 'global' : 'personal',
+        canonical,
+        mappings,
+      });
     } catch (err) {
       next(err);
     }
@@ -443,8 +485,20 @@ export function registerV5Routes(app) {
     try {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
-      const mappings = await saveManualEpisodeMapping(anime, req.body || {});
-      res.json({ ok: true, mappings });
+
+      const requestedScope = String(req.body?.scope || '').toLowerCase();
+      const isAdmin = req.user.role === 'admin';
+      if (requestedScope === 'global' && !isAdmin) {
+        return res.status(403).json({
+          error: 'Only administrators can modify shared global episode mappings. Save a personal override instead.',
+        });
+      }
+
+      const useGlobal = isAdmin && requestedScope !== 'personal';
+      const mappings = useGlobal
+        ? await saveManualEpisodeMapping(anime, req.body || {})
+        : await saveUserEpisodeMappingOverride(req.user.id, anime, req.body || {});
+      res.json({ ok: true, scope: useGlobal ? 'global' : 'personal', mappings });
     } catch (err) {
       next(err);
     }
@@ -986,12 +1040,20 @@ export function registerV5Routes(app) {
       const filename = req.file?.originalname || req.body?.filename || 'import';
       const formatOverride = req.body?.format || 'auto';
       const conflictStrategy = req.body?.conflictStrategy || 'merge_safe';
+      let columnMapping = null;
+      if (req.body?.columnMapping) {
+        columnMapping =
+          typeof req.body.columnMapping === 'string'
+            ? JSON.parse(req.body.columnMapping)
+            : req.body.columnMapping;
+      }
       const preview = await previewImport({
         contentBuffer: buf,
         filename,
         userId: req.user.id,
         formatOverride,
         conflictStrategy,
+        columnMapping,
       });
       res.json({ ok: true, preview });
     } catch (err) {
@@ -1010,12 +1072,28 @@ export function registerV5Routes(app) {
       const filename = req.file?.originalname || req.body?.filename || 'import';
       const formatOverride = req.body?.format || 'auto';
       const conflictStrategy = req.body?.conflictStrategy || 'merge_safe';
+      let columnMapping = null;
+      if (req.body?.columnMapping) {
+        columnMapping =
+          typeof req.body.columnMapping === 'string'
+            ? JSON.parse(req.body.columnMapping)
+            : req.body.columnMapping;
+      }
+      let conflictOverrides = null;
+      if (req.body?.conflictOverrides) {
+        conflictOverrides =
+          typeof req.body.conflictOverrides === 'string'
+            ? JSON.parse(req.body.conflictOverrides)
+            : req.body.conflictOverrides;
+      }
       const summary = await executeImport({
         contentBuffer: buf,
         filename,
         userId: req.user.id,
         formatOverride,
         conflictStrategy,
+        columnMapping,
+        conflictOverrides,
       });
       res.json({ ok: true, summary });
     } catch (err) {

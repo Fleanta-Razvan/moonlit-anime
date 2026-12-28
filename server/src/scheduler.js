@@ -299,8 +299,7 @@ export async function startBackgroundScheduler() {
   }, 7 * 24 * 60 * 60 * 1000);
 }
 
-export function stopBackgroundScheduler() {
-  stopJobWorker();
+export async function stopBackgroundScheduler() {
   if (plexTimer) { clearInterval(plexTimer); plexTimer = null; }
   if (jellyfinTimer) { clearInterval(jellyfinTimer); jellyfinTimer = null; }
   if (embyTimer) { clearInterval(embyTimer); embyTimer = null; }
@@ -310,4 +309,5 @@ export function stopBackgroundScheduler() {
   if (discoveryTimer) { clearInterval(discoveryTimer); discoveryTimer = null; }
   if (mappingTimer) { clearInterval(mappingTimer); mappingTimer = null; }
   if (backupTimer) { clearInterval(backupTimer); backupTimer = null; }
+  await stopJobWorker();
 }

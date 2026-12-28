@@ -427,7 +427,13 @@ export interface UserMediaServerLink {
 
 export interface ArrDownloadItem {
   queueId: string;
+  rawQueueId?: number;
   service: 'sonarr' | 'radarr';
+  instanceId?: number;
+  instanceName?: string;
+  seriesId?: number | null;
+  movieId?: number | null;
+  episodeId?: number | null;
   animeId: number | null;
   animeTitle: string;
   posterUrl: string | null;
@@ -436,15 +442,21 @@ export interface ArrDownloadItem {
   episodeNumber: number | null;
   episodeTitle: string;
   status: 'queued' | 'downloading' | 'paused' | 'completed' | 'failed';
+  stalled?: boolean;
+  pendingImport?: boolean;
+  trackedDownloadState?: string;
   percent: number;
   sizeBytes: number;
   downloadedBytes: number;
+  remainingBytes?: number;
   sizeFormatted: string;
   downloadedFormatted: string;
+  remainingFormatted?: string;
   speedFormatted: string | null;
   timeleft: string | null;
   indexer: string;
   protocol: string;
+  downloadClient?: string;
   errorMessage: string | null;
 }
 
@@ -455,6 +467,8 @@ export interface ArrReleaseItem {
   title: string;
   quality: string;
   languages: string[];
+  audioLanguages?: string[];
+  subtitleLanguages?: string[];
   size: number;
   sizeFormatted: string;
   protocol: string;
@@ -465,11 +479,25 @@ export interface ArrReleaseItem {
   approved: boolean;
   rejected: boolean;
   rejections: string[];
+  codec?: string | null;
+  hdr?: string | null;
+  dualAudio?: boolean;
+  releaseGroup?: string | null;
+  isBatch?: boolean;
+  isSpecial?: boolean;
+  isDuplicate?: boolean;
+  mappingWarnings?: string[];
+  rejectionReasons?: string[];
+  preferenceScore?: number;
+  matchedPrefs?: string[];
+  preferenceWarnings?: string[];
 }
 
 export interface ArrAnimeDetails {
   configured: boolean;
   service: 'sonarr' | 'radarr';
+  instanceId?: number;
+  instanceName?: string;
   inLibrary?: boolean;
   canManageDownloads?: boolean;
   sonarrSeriesId?: number;
@@ -478,6 +506,11 @@ export interface ArrAnimeDetails {
   title?: string;
   monitored?: boolean;
   hasFile?: boolean;
+  qualityProfileId?: number | null;
+  rootFolderPath?: string;
+  path?: string;
+  qualityProfiles?: { id: number; name: string }[];
+  rootFolders?: { id: number; path: string }[];
   targetSeason?: number;
   episodeOffset?: number;
   acquisitionState?: AcquisitionState;
@@ -672,6 +705,7 @@ export interface CalendarEpisodeItem {
 export interface ImportPreviewResult {
   format: string;
   filename: string;
+  schemaVersion?: string | null;
   totalItems: number;
   toAdd: number;
   toUpdate: number;
@@ -681,8 +715,22 @@ export interface ImportPreviewResult {
   hasTemplates: boolean;
   hasSubRatings: boolean;
   hasWatchSessions: boolean;
+  hasWatchHistory?: boolean;
+  hasJournalEntries?: boolean;
+  hasCustomLists?: boolean;
+  hasGoals?: boolean;
   hasFeedback: boolean;
+  hasUserOverrides?: boolean;
+  unsupportedFields?: string[];
+  csvMeta?: {
+    detectedHeaders: string[];
+    suggestedMapping: Record<string, string>;
+    activeMapping: Record<string, string>;
+    unmappedHeaders: string[];
+    sampleRows: Record<string, string>[];
+  } | null;
   conflicts: {
+    conflictKey?: string;
     title: string;
     existingTitle: string;
     existingStatus: string;
@@ -693,6 +741,7 @@ export interface ImportPreviewResult {
   }[];
   previewItems: {
     action: string;
+    conflictKey?: string;
     title: string;
     existingTitle?: string;
     watch_status?: string;
@@ -707,7 +756,16 @@ export interface ImportPreviewResult {
 
 export interface IntegrationInstanceItem {
   id: number;
-  service_type: 'plex' | 'jellyfin' | 'emby' | 'sonarr' | 'radarr';
+  service_type:
+    | 'plex'
+    | 'jellyfin'
+    | 'emby'
+    | 'sonarr'
+    | 'radarr'
+    | 'prowlarr'
+    | 'bazarr'
+    | 'seerr'
+    | 'qbittorrent';
   name: string;
   url: string;
   credentials_configured: boolean;
@@ -715,6 +773,9 @@ export interface IntegrationInstanceItem {
   config: Record<string, unknown>;
   enabled: boolean;
   is_default: boolean;
+  allow_insecure_tls?: boolean;
+  server_version?: string;
+  last_latency_ms?: number | null;
   last_status: string;
   last_error: string | null;
   last_checked_at: string | null;
@@ -962,3 +1023,179 @@ export interface CompareAnimeResponse {
   differences: string[];
   verdict: string;
 }
+
+// =========================================================================
+// MEDIA CENTER & 7-STATE UNIFIED MEDIA AVAILABILITY TYPES
+// =========================================================================
+
+export interface UnifiedAvailabilityItem {
+  key: string;
+  mediaType: 'movie' | 'episode' | 'special';
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  sonarrEpisodeId?: number | null;
+  states: {
+    monitored: boolean;
+    missing: boolean;
+    downloading: boolean;
+    imported: boolean;
+    indexed: boolean;
+    playable: boolean;
+    watched: boolean;
+  };
+  unindexedImport: boolean;
+  duplicateCopies: number;
+  download: ArrDownloadItem | null;
+}
+
+export interface UnifiedAnimeAvailability {
+  animeId: number;
+  format: string;
+  servers: {
+    provider: string;
+    instanceId: number;
+    serverId: string;
+    itemCount: number;
+    playableCount: number;
+  }[];
+  summary: {
+    totalExpected: number;
+    monitoredCount: number;
+    missingCount: number;
+    downloadingCount: number;
+    importedCount: number;
+    indexedCount: number;
+    playableCount: number;
+    watchedCount: number;
+    specialsPlayableCount: number;
+    specialsMissingCount: number;
+    availabilityPct: number;
+    unindexedImportsCount: number;
+    duplicateItemsCount: number;
+    inaccessibleCount: number;
+  };
+  mediaTraits: {
+    resolutions: string[];
+    videoCodecs: string[];
+    hdrFormats: string[];
+    audioLanguages: string[];
+    subtitleLanguages: string[];
+  };
+  items: UnifiedAvailabilityItem[];
+}
+
+export interface MediaServiceHealth {
+  ok: boolean;
+  provider: string;
+  instanceId: number;
+  name: string;
+  url?: string;
+  serverVersion: string;
+  latencyMs: number | null;
+  scanning?: boolean;
+  libraries?: { id: string; title: string; type: string; itemCount?: number | null; refreshing?: boolean }[];
+  rootFolders?: { id: number; path: string; freeSpaceFormatted?: string; accessible?: boolean }[];
+  qualityProfiles?: { id: number; name: string }[];
+  downloadClients?: { id: number; name: string; implementation: string; protocol: string; enable: boolean }[];
+  healthWarnings?: { source: string; type: string; message: string }[];
+  activeSessions?: ActiveMediaSession[];
+  error: string | null;
+}
+
+export interface ActiveMediaSession {
+  sessionKey: string;
+  provider: 'plex' | 'jellyfin';
+  user: string;
+  title: string;
+  seriesTitle: string;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  type: string;
+  state: string;
+  client: string;
+  progressPct: number;
+  transcoding: boolean;
+}
+
+export interface MediaCenterOverviewResponse {
+  services: {
+    plex: MediaServiceHealth[];
+    jellyfin: MediaServiceHealth[];
+    sonarr: MediaServiceHealth[];
+    radarr: MediaServiceHealth[];
+  };
+  optionalServices: {
+    prowlarr: { configured: boolean; instances: Record<string, unknown>[] };
+    bazarr: { configured: boolean; instances: Record<string, unknown>[] };
+    seerr: { configured: boolean; instances: Record<string, unknown>[] };
+    qbittorrent: { configured: boolean; instances: Record<string, unknown>[]; torrents?: QbittorrentItem[] };
+  };
+  activeSessions: ActiveMediaSession[];
+  stats: {
+    totalAnime: number;
+    totalMovies: number;
+    totalExpectedEpisodes: number;
+    availableEpisodes: number;
+    availableMovies: number;
+    missingEpisodes: number;
+    monitoredSeries: number;
+    monitoredMovies: number;
+    activeDownloads: number;
+    stalledDownloads: number;
+    failedDownloads: number;
+    pendingImports: number;
+    unindexedImports: number;
+    unmatchedRecords: number;
+    inaccessibleRecords: number;
+    duplicateMediaRecords: number;
+    pendingJobs: number;
+    failedJobs: number;
+    deadLetterJobs: number;
+  };
+  lastSuccessByProvider: Record<string, string>;
+}
+
+export interface QbittorrentItem {
+  hash: string;
+  instanceId: number;
+  instanceName: string;
+  name: string;
+  category: string;
+  state: string;
+  stalled: boolean;
+  failed: boolean;
+  paused: boolean;
+  completed: boolean;
+  progressPct: number;
+  sizeFormatted: string;
+  downloadedFormatted: string;
+  dlspeedFormatted: string | null;
+  etaSec: number;
+  numSeeds: number;
+}
+
+export interface MediaActivityItem {
+  id: number;
+  event_type: string;
+  provider: string;
+  instance_id: number;
+  anime_id: number | null;
+  title: string;
+  detail: string;
+  severity: 'info' | 'warning' | 'error';
+  created_at: string;
+}
+
+export interface BackgroundJobItem {
+  id: number;
+  job_type: string;
+  type?: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+

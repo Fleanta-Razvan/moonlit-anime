@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { m } from 'motion/react';
-import { Sparkles, Bookmark, Trophy, Plus, Search, SlidersHorizontal, BarChart3 } from 'lucide-react';
+import { Sparkles, Bookmark, Trophy, Plus, Search, SlidersHorizontal, BarChart3, Server } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { SPRING_PILL } from '../motion/primitives';
 import { UserAvatar } from './settings/SettingsPrimitives';
 
-export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'insights' | 'add' | 'account';
+export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'media' | 'insights' | 'add' | 'account';
 
-const TABS: { id: NavTab; label: string; shortcut: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'discover', label: 'Discover', shortcut: '1', icon: Sparkles },
-  { id: 'watchlist', label: 'Watchlist', shortcut: '2', icon: Bookmark },
-  { id: 'tiers', label: 'Tier List', shortcut: '3', icon: Trophy },
-  { id: 'insights', label: 'Insights', shortcut: '4', icon: BarChart3 },
-  { id: 'add', label: 'Add', shortcut: '5', icon: Plus },
+const TABS: { id: NavTab; label: string; shortLabel: string; shortcut: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'discover', label: 'Discover', shortLabel: 'Discover', shortcut: '1', icon: Sparkles },
+  { id: 'watchlist', label: 'Watchlist', shortLabel: 'List', shortcut: '2', icon: Bookmark },
+  { id: 'tiers', label: 'Tier List', shortLabel: 'Tiers', shortcut: '3', icon: Trophy },
+  { id: 'media', label: 'Media', shortLabel: 'Media', shortcut: '4', icon: Server },
+  { id: 'insights', label: 'Insights', shortLabel: 'Stats', shortcut: '5', icon: BarChart3 },
+  { id: 'add', label: 'Add', shortLabel: 'Add', shortcut: '6', icon: Plus },
 ];
 
 interface Props {
@@ -156,9 +157,9 @@ export function FloatingNav({
       {/* MOBILE FLOATING BOTTOM PILL DOCK (48px+ comfortable targets, safe-area aware) */}
       <nav
         aria-label="Mobile Navigation"
-        className="pb-safe pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pt-2 sm:hidden"
+        className="pb-safe pointer-events-none fixed inset-x-0 bottom-0 z-40 px-2.5 pt-2 sm:hidden"
       >
-        <div className="ac-glass pointer-events-auto mx-auto grid max-w-md grid-cols-5 gap-1 rounded-full border border-white/[0.11] p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.7)]">
+        <div className="ac-glass pointer-events-auto mx-auto grid max-w-md grid-cols-6 gap-0.5 rounded-full border border-white/[0.11] p-1 shadow-[0_18px_45px_rgba(0,0,0,0.7)]">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;
@@ -167,7 +168,7 @@ export function FloatingNav({
                 key={t.id}
                 type="button"
                 onClick={() => onSelectTab(t.id)}
-                className={`ac-press relative isolate flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-bold transition-colors duration-150 ${
+                className={`ac-press relative isolate flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-full text-[9.5px] font-bold transition-colors duration-150 ${
                   active ? 'text-white' : 'text-slate-400'
                 }`}
               >
@@ -179,7 +180,7 @@ export function FloatingNav({
                   />
                 )}
                 <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-violet-200' : 'text-slate-400'}`} />
-                <span className="relative z-10">{t.label}</span>
+                <span className="relative z-10 truncate">{t.shortLabel}</span>
               </button>
             );
           })}

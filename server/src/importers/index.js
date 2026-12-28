@@ -122,8 +122,124 @@ export function detectImportFormat(rawText, filename = '') {
   if (lowerHeader.includes('title') && (lowerHeader.includes('status') || lowerHeader.includes('score') || lowerHeader.includes('rating'))) {
     return ext.includes('yamtrack') ? 'yamtrack_csv' : 'mal_csv';
   }
+  // Fallback: any valid multi-column CSV with a header row can be imported via Custom CSV column mapping!
+  if (firstLine.includes(',') && firstLine.split(',').length >= 2) {
+    return 'custom_csv';
+  }
 
-  throw new Error('Could not automatically detect import format. Supported: MAL XML, MAL CSV, AniList JSON, Kitsu JSON, Simkl JSON, Yamtrack CSV/JSON, Sequel CSV, and Moonlit Lossless JSON.');
+  throw new Error('Could not automatically detect import format. Supported: Moonlit Lossless JSON, MAL XML/CSV, AniList JSON, Kitsu JSON, Simkl JSON, Yamtrack CSV/JSON, Sequel CSV, and Custom CSV.');
+}
+
+const CSV_FIELD_ALIASES = {
+  title: ['title', 'series_title', 'name', 'anime', 'anime_title', 'show', 'show_name', 'media_title'],
+  watch_status: ['watch_status', 'status', 'my_status', 'state', 'list_status'],
+  personal_rating: ['personal_rating', 'rating', 'score', 'my_score', 'user_score', 'stars'],
+  episodes_watched: ['episodes_watched', 'my_watched_episodes', 'progress', 'watched', 'watched_episodes', 'ep_watched'],
+  episodes_total: ['episodes_total', 'series_episodes', 'episodes', 'total_episodes', 'ep_total'],
+  format: ['format', 'type', 'series_type', 'media_type'],
+  release_year: ['release_year', 'year', 'aired_year', 'start_year'],
+  tier: ['tier', 'rank_tier', 'tier_rank'],
+  rewatch_count: ['rewatch_count', 'rewatches', 'my_times_watched', 'times_watched', 'repeat'],
+  personal_notes: ['personal_notes', 'notes', 'comments', 'my_comments', 'review', 'comment'],
+  liked_summary: ['liked_summary', 'liked', 'pros', 'what_i_liked'],
+  disliked_summary: ['disliked_summary', 'disliked', 'cons', 'what_i_disliked'],
+  user_tags: ['user_tags', 'tags', 'my_tags', 'labels'],
+  genres: ['genres', 'genre'],
+  anilist_id: ['anilist_id', 'anilist id', 'anilist'],
+  mal_id: ['mal_id', 'mal id', 'series_animedb_id', 'mal'],
+  tvdb_id: ['tvdb_id', 'tvdb id', 'tvdb'],
+  tmdb_id: ['tmdb_id', 'tmdb id', 'tmdb'],
+  imdb_id: ['imdb_id', 'imdb id', 'imdb'],
+  date_added: ['date_added', 'start_date', 'my_start_date', 'started_at'],
+  date_completed: ['date_completed', 'finish_date', 'my_finish_date', 'end_date', 'completed_at'],
+};
+
+function inspectCsvHeadersAndSuggestions(rawText, explicitMapping = null) {
+  const rows = parseCsv(rawText, { columns: true, skip_empty_lines: true, bom: true, relax_column_count: true });
+  const headers = rows.length > 0 ? Object.keys(rows[0]).filter((h) => String(h).trim() !== '') : [];
+  const suggestedMapping = {};
+  for (const [field, aliases] of Object.entries(CSV_FIELD_ALIASES)) {
+    const match = headers.find((h) => aliases.includes(h.toLowerCase().trim()));
+    if (match) suggestedMapping[field] = match;
+  }
+  const activeMapping =
+    explicitMapping && typeof explicitMapping === 'object'
+      ? { ...suggestedMapping, ...explicitMapping }
+      : suggestedMapping;
+  const usedHeaders = new Set(Object.values(activeMapping).filter(Boolean));
+  const unmappedHeaders = headers.filter((h) => !usedHeaders.has(h));
+  return { rows, headers, suggestedMapping, activeMapping, unmappedHeaders };
+}
+
+function parseCustomCsv(rawText, explicitMapping = null) {
+  const { rows, headers, suggestedMapping, activeMapping, unmappedHeaders } = inspectCsvHeadersAndSuggestions(
+    rawText,
+    explicitMapping
+  );
+  const items = rows
+    .map((r) => {
+      const val = (field) => {
+        const col = activeMapping[field];
+        return col && r[col] !== undefined ? String(r[col]).trim() : '';
+      };
+      const title = val('title') || (headers[0] ? String(r[headers[0]] || '').trim() : '');
+      if (!title) return null;
+
+      let score = Number(val('personal_rating'));
+      if (score > 10 && score <= 100) score = Number((score / 10).toFixed(2));
+      const rewatches = Number(val('rewatch_count'));
+      const tierRaw = val('tier').toUpperCase();
+      const validTier = ['S', 'A+', 'A', 'B', 'C', 'DROPPED'].includes(tierRaw) ? tierRaw : null;
+
+      // Preserve any unmapped non-empty CSV columns cleanly inside personal_notes so nothing is silently discarded
+      const extraPairs = [];
+      for (const uh of unmappedHeaders) {
+        const v = String(r[uh] ?? '').trim();
+        if (v) extraPairs.push(`${uh}: ${v}`);
+      }
+      const baseNote = val('personal_notes');
+      const preservedNotes =
+        extraPairs.length > 0
+          ? `${baseNote ? `${baseNote}\n\n` : ''}[Imported extra fields] ${extraPairs.join(' | ')}`
+          : baseNote;
+
+      return {
+        title,
+        anilist_id: Number(val('anilist_id')) || null,
+        mal_id: Number(val('mal_id')) || null,
+        tvdb_id: Number(val('tvdb_id')) || null,
+        tmdb_id: val('tmdb_id') || null,
+        imdb_id: val('imdb_id') || null,
+        format: mapFormat(val('format')),
+        release_year: Number(val('release_year')) || null,
+        episodes_total: Number(val('episodes_total')) || null,
+        episodes_watched: Math.max(0, Number(val('episodes_watched')) || 0),
+        watch_status: mapStatus(val('watch_status')),
+        personal_rating: Number.isFinite(score) && score > 0 ? score : null,
+        tier: validTier,
+        rewatch_count: Number.isFinite(rewatches) && rewatches > 0 ? rewatches : 0,
+        date_added: normalizeDate(val('date_added')),
+        date_completed: normalizeDate(val('date_completed')),
+        personal_notes: preservedNotes,
+        liked_summary: val('liked_summary'),
+        disliked_summary: val('disliked_summary'),
+        genres: val('genres') ? val('genres').split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [],
+        user_tags: val('user_tags') ? val('user_tags').split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [],
+        source_format: 'custom_csv',
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    items,
+    csvMeta: {
+      detectedHeaders: headers,
+      suggestedMapping,
+      activeMapping,
+      unmappedHeaders,
+      sampleRows: rows.slice(0, 3),
+    },
+  };
 }
 
 function parseKitsuJson(rawText) {
@@ -477,40 +593,105 @@ function findMatchingExisting(item, existingList) {
   );
 }
 
-export function parseImportPayload({ contentBuffer, filename = '', formatOverride = null }) {
+export function parseImportPayload({ contentBuffer, filename = '', formatOverride = null, columnMapping = null }) {
   const rawText = maybeGunzip(contentBuffer, filename);
   if (!rawText.trim()) throw new Error('Import file is empty.');
-  const format = formatOverride && formatOverride !== 'auto' ? formatOverride : detectImportFormat(rawText, filename);
+  let format = formatOverride && formatOverride !== 'auto' ? formatOverride : detectImportFormat(rawText, filename);
+
+  // If caller explicitly supplied custom columnMapping for a CSV, route through custom CSV parser
+  if (columnMapping && typeof columnMapping === 'object' && Object.keys(columnMapping).length > 0 && format.endsWith('_csv')) {
+    format = 'custom_csv';
+  }
 
   if (format === 'moonlit_json') {
     const parsed = JSON.parse(rawText);
     const items = Array.isArray(parsed.anime) ? parsed.anime : Array.isArray(parsed.records) ? parsed.records : [];
-    return { format, items, losslessBundle: parsed };
+    return { format, items, losslessBundle: parsed, csvMeta: null };
   }
-  if (format === 'mal_xml') return { format, items: parseMalXml(rawText), losslessBundle: null };
-  if (format === 'mal_csv') return { format, items: parseMalCsv(rawText), losslessBundle: null };
-  if (format === 'anilist_json') return { format, items: parseAniListJson(rawText), losslessBundle: null };
-  if (format === 'kitsu_json') return { format, items: parseKitsuJson(rawText), losslessBundle: null };
-  if (format === 'simkl_json') return { format, items: parseSimklJson(rawText), losslessBundle: null };
+  if (format === 'mal_xml') return { format, items: parseMalXml(rawText), losslessBundle: null, csvMeta: null };
+  if (format === 'custom_csv') {
+    const { items, csvMeta } = parseCustomCsv(rawText, columnMapping);
+    return { format, items, losslessBundle: null, csvMeta };
+  }
+  if (format === 'mal_csv') {
+    const csvMeta = inspectCsvHeadersAndSuggestions(rawText);
+    return {
+      format,
+      items: parseMalCsv(rawText),
+      losslessBundle: null,
+      csvMeta: {
+        detectedHeaders: csvMeta.headers,
+        suggestedMapping: csvMeta.suggestedMapping,
+        activeMapping: csvMeta.activeMapping,
+        unmappedHeaders: csvMeta.unmappedHeaders,
+        sampleRows: csvMeta.rows.slice(0, 3),
+      },
+    };
+  }
+  if (format === 'anilist_json') return { format, items: parseAniListJson(rawText), losslessBundle: null, csvMeta: null };
+  if (format === 'kitsu_json') return { format, items: parseKitsuJson(rawText), losslessBundle: null, csvMeta: null };
+  if (format === 'simkl_json') return { format, items: parseSimklJson(rawText), losslessBundle: null, csvMeta: null };
   if (format === 'yamtrack_csv' || format === 'yamtrack_json') {
-    return { format, items: parseYamtrack(rawText, format), losslessBundle: null };
+    const csvMeta = format === 'yamtrack_csv' ? inspectCsvHeadersAndSuggestions(rawText) : null;
+    return {
+      format,
+      items: parseYamtrack(rawText, format),
+      losslessBundle: null,
+      csvMeta: csvMeta
+        ? {
+            detectedHeaders: csvMeta.headers,
+            suggestedMapping: csvMeta.suggestedMapping,
+            activeMapping: csvMeta.activeMapping,
+            unmappedHeaders: csvMeta.unmappedHeaders,
+            sampleRows: csvMeta.rows.slice(0, 3),
+          }
+        : null,
+    };
   }
-  if (format === 'sequel_csv') return { format, items: parseSequelCsv(rawText), losslessBundle: null };
+  if (format === 'sequel_csv') {
+    const csvMeta = inspectCsvHeadersAndSuggestions(rawText);
+    return {
+      format,
+      items: parseSequelCsv(rawText),
+      losslessBundle: null,
+      csvMeta: {
+        detectedHeaders: csvMeta.headers,
+        suggestedMapping: csvMeta.suggestedMapping,
+        activeMapping: csvMeta.activeMapping,
+        unmappedHeaders: csvMeta.unmappedHeaders,
+        sampleRows: csvMeta.rows.slice(0, 3),
+      },
+    };
+  }
 
   throw new Error(`Unsupported import format: ${format}`);
 }
 
 /**
- * Dry-run preview before importing: shows exact add/update/merge/skip counts & conflicts
+ * Dry-run preview before importing: shows exact add/update/merge/skip counts, conflicts
+ * (with per-item conflict keys), CSV detected headers & suggested mappings, and lossless bundle contents
  * without mutating the database.
  */
-export async function previewImport({ contentBuffer, filename = '', userId, formatOverride = null, conflictStrategy = 'merge_safe' }) {
-  const { format, items, losslessBundle } = parseImportPayload({ contentBuffer, filename, formatOverride });
+export async function previewImport({
+  contentBuffer,
+  filename = '',
+  userId,
+  formatOverride = null,
+  conflictStrategy = 'merge_safe',
+  columnMapping = null,
+}) {
+  const { format, items, losslessBundle, csvMeta } = parseImportPayload({
+    contentBuffer,
+    filename,
+    formatOverride,
+    columnMapping,
+  });
   const existingList = await getAllAnimeForUser(userId);
 
   const summary = {
     format,
     filename,
+    schemaVersion: losslessBundle?.schemaVersion || null,
     totalItems: items.length,
     toAdd: 0,
     toUpdate: 0,
@@ -520,7 +701,16 @@ export async function previewImport({ contentBuffer, filename = '', userId, form
     hasTemplates: Boolean(losslessBundle?.ratingTemplates?.length),
     hasSubRatings: Boolean(losslessBundle?.subRatings?.length),
     hasWatchSessions: Boolean(losslessBundle?.watchSessions?.length),
+    hasWatchHistory: Boolean(losslessBundle?.watchHistory?.length),
+    hasJournalEntries: Boolean(losslessBundle?.journalEntries?.length),
+    hasCustomLists: Boolean(losslessBundle?.customLists?.length),
+    hasGoals: Boolean(losslessBundle?.goals?.length),
     hasFeedback: Boolean(losslessBundle?.recommendationFeedback?.length),
+    hasUserOverrides: Boolean(
+      losslessBundle?.userCanonicalOverrides?.length || losslessBundle?.userEpisodeMappingOverrides?.length
+    ),
+    csvMeta: csvMeta || null,
+    unsupportedFields: csvMeta?.unmappedHeaders || [],
     conflicts: [],
     previewItems: [],
   };
@@ -549,6 +739,7 @@ export async function previewImport({ contentBuffer, filename = '', userId, form
       if (summary.previewItems.length < 30) {
         summary.previewItems.push({
           action: 'add',
+          conflictKey: dedupeKey,
           title: item.title,
           watch_status: item.watch_status,
           episodes_watched: item.episodes_watched || 0,
@@ -558,26 +749,38 @@ export async function previewImport({ contentBuffer, filename = '', userId, form
       }
     } else if (conflictStrategy === 'skip_existing') {
       summary.toSkip += 1;
-      if (summary.previewItems.length < 30) {
-        summary.previewItems.push({ action: 'skip', title: item.title, existingTitle: existing.title });
-      }
-    } else if (conflictStrategy === 'overwrite_imported') {
-      summary.toUpdate += 1;
       summary.conflicts.push({
+        conflictKey: dedupeKey,
         title: item.title,
         existingTitle: existing.title,
         existingStatus: existing.watch_status,
         incomingStatus: item.watch_status,
         existingRating: existing.personal_rating,
         incomingRating: item.personal_rating ?? null,
-        resolution: 'overwrite',
+        resolution: 'skip_existing',
       });
       if (summary.previewItems.length < 30) {
-        summary.previewItems.push({ action: 'update', title: item.title, existingTitle: existing.title });
+        summary.previewItems.push({ action: 'skip', conflictKey: dedupeKey, title: item.title, existingTitle: existing.title });
+      }
+    } else if (conflictStrategy === 'overwrite_imported') {
+      summary.toUpdate += 1;
+      summary.conflicts.push({
+        conflictKey: dedupeKey,
+        title: item.title,
+        existingTitle: existing.title,
+        existingStatus: existing.watch_status,
+        incomingStatus: item.watch_status,
+        existingRating: existing.personal_rating,
+        incomingRating: item.personal_rating ?? null,
+        resolution: 'overwrite_imported',
+      });
+      if (summary.previewItems.length < 30) {
+        summary.previewItems.push({ action: 'update', conflictKey: dedupeKey, title: item.title, existingTitle: existing.title });
       }
     } else {
       summary.toMerge += 1;
       summary.conflicts.push({
+        conflictKey: dedupeKey,
         title: item.title,
         existingTitle: existing.title,
         existingStatus: existing.watch_status,
@@ -587,7 +790,7 @@ export async function previewImport({ contentBuffer, filename = '', userId, form
         resolution: 'merge_safe',
       });
       if (summary.previewItems.length < 30) {
-        summary.previewItems.push({ action: 'merge', title: item.title, existingTitle: existing.title });
+        summary.previewItems.push({ action: 'merge', conflictKey: dedupeKey, title: item.title, existingTitle: existing.title });
       }
     }
   }
@@ -597,7 +800,7 @@ export async function previewImport({ contentBuffer, filename = '', userId, form
 }
 
 /**
- * Executes a validated multi-format or lossless JSON import transactionally.
+ * Executes a validated multi-format, custom-mapped CSV, or lossless v5/v7 JSON import transactionally.
  */
 export async function executeImport({
   contentBuffer,
@@ -605,8 +808,16 @@ export async function executeImport({
   userId,
   formatOverride = null,
   conflictStrategy = 'merge_safe',
+  columnMapping = null,
+  conflictOverrides = null,
 }) {
-  const { format, items, losslessBundle } = parseImportPayload({ contentBuffer, filename, formatOverride });
+  const { format, items, losslessBundle } = parseImportPayload({
+    contentBuffer,
+    filename,
+    formatOverride,
+    columnMapping,
+  });
+  const overridesMap = conflictOverrides && typeof conflictOverrides === 'object' ? conflictOverrides : {};
   const existingList = await getAllAnimeForUser(userId);
   await ensureStarterRatingTemplates(userId);
 
@@ -617,6 +828,11 @@ export async function executeImport({
   let sessionsRestored = 0;
   let subRatingsRestored = 0;
   let templatesRestored = 0;
+  let journalRestored = 0;
+  let listsRestored = 0;
+  let goalsRestored = 0;
+  let watchHistoryRestored = 0;
+  let overridesRestored = 0;
   const errors = [];
   const addedIds = [];
   const previousSnapshots = [];
@@ -715,9 +931,10 @@ export async function executeImport({
 
       if (existing) {
         localAnimeId = Number(existing.id);
-        if (conflictStrategy === 'skip_existing') {
+        const itemStrategy = overridesMap[dedupeKey] || conflictStrategy;
+        if (itemStrategy === 'skip_existing' || itemStrategy === 'keep') {
           skipped += 1;
-        } else if (conflictStrategy === 'overwrite_imported') {
+        } else if (itemStrategy === 'overwrite_imported' || itemStrategy === 'overwrite') {
           const prevRow = await tx.get('SELECT * FROM anime WHERE id = ? AND user_id = ?', localAnimeId, userId);
           if (prevRow) previousSnapshots.push(prevRow);
           await tx.run(
@@ -1022,18 +1239,307 @@ export async function executeImport({
 
       for (const fb of losslessBundle.recommendationFeedback || []) {
         const localId = fb.anime_id ? resolveLocalAnime(fb) : null;
+        const targetKey = localId
+          ? `anime:${localId}`
+          : fb.anilist_id
+          ? `anilist:${Number(fb.anilist_id)}`
+          : `title:${String(fb.title || '').trim().toLowerCase() || 'unknown'}`;
         await tx.run(
           `INSERT INTO recommendation_feedback (
-             user_id, anime_id, anilist_id, title, feedback_type, reason_note, context_json
-           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+             user_id, anime_id, anilist_id, target_key, title, feedback_type, reason_note, context_json, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id, target_key) DO UPDATE SET
+             anime_id = COALESCE(excluded.anime_id, recommendation_feedback.anime_id),
+             anilist_id = COALESCE(excluded.anilist_id, recommendation_feedback.anilist_id),
+             title = COALESCE(NULLIF(excluded.title, ''), recommendation_feedback.title),
+             feedback_type = excluded.feedback_type,
+             reason_note = excluded.reason_note,
+             context_json = excluded.context_json,
+             updated_at = datetime('now')`,
           userId,
           localId || null,
-          fb.anilist_id || null,
+          fb.anilist_id ? Number(fb.anilist_id) : null,
+          targetKey,
           fb.title || '',
           fb.feedback_type,
           fb.reason_note || '',
           JSON.stringify(fb.context || {})
         );
+      }
+
+      // Restore watch_history idempotently (v7.0 lossless)
+      for (const wh of losslessBundle.watchHistory || []) {
+        const localId = resolveLocalAnime(wh);
+        if (!localId) continue;
+        await tx.run(
+          `INSERT INTO watch_history (
+             user_id, anime_id, session_number, media_id, season_number, episode_number,
+             provider, server_id, library_id, external_item_id, completed,
+             playback_position_sec, duration_sec, progress_pct, play_count,
+             first_watched_at, last_watched_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id, media_id, season_number, episode_number, session_number, provider, server_id)
+           DO UPDATE SET
+             completed = CASE WHEN watch_history.completed = 1 OR excluded.completed = 1 THEN 1 ELSE 0 END,
+             progress_pct = CASE WHEN excluded.progress_pct > watch_history.progress_pct THEN excluded.progress_pct ELSE watch_history.progress_pct END,
+             first_watched_at = COALESCE(watch_history.first_watched_at, excluded.first_watched_at),
+             last_watched_at = COALESCE(excluded.last_watched_at, watch_history.last_watched_at),
+             updated_at = datetime('now')`,
+          userId,
+          localId,
+          Number(wh.session_number || 1),
+          String(wh.media_id || `anime:${localId}`),
+          Number(wh.season_number ?? 1),
+          Number(wh.episode_number ?? 1),
+          String(wh.provider || 'import'),
+          String(wh.server_id || ''),
+          String(wh.library_id || ''),
+          wh.external_item_id ? String(wh.external_item_id) : null,
+          wh.completed ? 1 : 0,
+          Number(wh.playback_position_sec || 0),
+          Number(wh.duration_sec || 0),
+          Number(wh.progress_pct || 0),
+          Number(wh.play_count || 1),
+          wh.first_watched_at || null,
+          wh.last_watched_at || null
+        );
+        watchHistoryRestored += 1;
+      }
+
+      // Restore journal_entries (v7.0 lossless)
+      if (Array.isArray(losslessBundle.journalEntries) && (await tx.tableExists('journal_entries'))) {
+        for (const je of losslessBundle.journalEntries) {
+          const localId = je.anime_id || je.anime_title ? resolveLocalAnime(je) : null;
+          const dup = await tx.get(
+            `SELECT id FROM journal_entries
+             WHERE user_id = ? AND COALESCE(anime_id, 0) = COALESCE(?, 0)
+               AND COALESCE(episode_number, -1) = COALESCE(?, -1)
+               AND title = ? AND body = ?
+             LIMIT 1`,
+            userId,
+            localId || null,
+            je.episode_number ?? null,
+            je.title || '',
+            je.body || ''
+          );
+          if (dup) continue;
+          await tx.run(
+            `INSERT INTO journal_entries (
+               user_id, anime_id, episode_number, title, body, mood_tag, has_spoiler,
+               favorite_scene, favorite_character, entry_type, watched_date, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))`,
+            userId,
+            localId || null,
+            je.episode_number !== undefined && je.episode_number !== null ? Number(je.episode_number) : null,
+            je.title || '',
+            je.body || '',
+            je.mood_tag || '',
+            je.has_spoiler ? 1 : 0,
+            je.favorite_scene || '',
+            je.favorite_character || '',
+            je.entry_type || 'reflection',
+            je.watched_date || null,
+            je.created_at || null
+          );
+          journalRestored += 1;
+        }
+      }
+
+      // Restore custom_lists & custom_list_items (v7.0 lossless)
+      if (Array.isArray(losslessBundle.customLists) && (await tx.tableExists('custom_lists'))) {
+        for (const cl of losslessBundle.customLists) {
+          if (!cl?.name) continue;
+          let existingListRow = await tx.get(
+            'SELECT id FROM custom_lists WHERE user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1',
+            userId,
+            cl.name
+          );
+          let localListId;
+          if (existingListRow) {
+            localListId = Number(existingListRow.id);
+          } else {
+            localListId = await tx.insertReturningId(
+              `INSERT INTO custom_lists (user_id, name, description, icon, color, is_smart, smart_rules_json, sort_order)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              userId,
+              cl.name,
+              cl.description || '',
+              cl.icon || 'bookmark',
+              cl.color || 'violet',
+              cl.is_smart ? 1 : 0,
+              typeof cl.smart_rules_json === 'string' ? cl.smart_rules_json : JSON.stringify(cl.smart_rules_json || {}),
+              Number(cl.sort_order || 0)
+            );
+            listsRestored += 1;
+          }
+          for (const it of cl.items || []) {
+            const localAnimeIdForList = resolveLocalAnime(it);
+            if (!localAnimeIdForList) continue;
+            await tx.run(
+              `INSERT INTO custom_list_items (list_id, anime_id, position, note)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(list_id, anime_id) DO NOTHING`,
+              localListId,
+              localAnimeIdForList,
+              Number(it.position || 0),
+              it.note || ''
+            );
+          }
+        }
+      }
+
+      // Restore user_goals (v7.0 lossless)
+      if (Array.isArray(losslessBundle.goals) && (await tx.tableExists('user_goals'))) {
+        for (const g of losslessBundle.goals) {
+          if (!g?.title) continue;
+          const dupGoal = await tx.get(
+            'SELECT id FROM user_goals WHERE user_id = ? AND title = ? AND goal_type = ? AND COALESCE(year, 0) = COALESCE(?, 0) LIMIT 1',
+            userId,
+            g.title,
+            g.goal_type || 'completed_count',
+            g.year ?? null
+          );
+          if (dupGoal) continue;
+          await tx.run(
+            `INSERT INTO user_goals (user_id, title, goal_type, target_value, year, season, deadline, completed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            userId,
+            g.title,
+            g.goal_type || 'anime_completed',
+            Number(g.target_value ?? g.target_count ?? 12),
+            g.year ?? null,
+            g.season ?? null,
+            g.deadline ?? null,
+            g.completed_at ?? null
+          );
+          goalsRestored += 1;
+        }
+      }
+
+      // Restore user_inferred_preferences (v7.0 lossless)
+      if (Array.isArray(losslessBundle.inferredPreferences) && (await tx.tableExists('user_inferred_preferences'))) {
+        for (const pref of losslessBundle.inferredPreferences) {
+          if (!pref?.pref_key) continue;
+          await tx.run(
+            `INSERT INTO user_inferred_preferences (
+               user_id, pref_key, label, strength, polarity, confidence, source_count,
+               contradiction_note, edited_by_user, dismissed, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             ON CONFLICT(user_id, pref_key) DO UPDATE SET
+               label = excluded.label,
+               strength = excluded.strength,
+               polarity = excluded.polarity,
+               confidence = excluded.confidence,
+               edited_by_user = excluded.edited_by_user,
+               dismissed = excluded.dismissed,
+               updated_at = datetime('now')`,
+            userId,
+            pref.pref_key,
+            pref.label || pref.pref_key,
+            pref.strength || 'moderate',
+            Number(pref.polarity ?? 1),
+            Number(pref.confidence ?? 0.65),
+            Number(pref.source_count ?? 1),
+            pref.contradiction_note || '',
+            pref.edited_by_user ? 1 : 0,
+            pref.dismissed ? 1 : 0
+          );
+        }
+      }
+
+      // Restore per-user canonical & episode mapping overrides (v7.0 lossless)
+      if (Array.isArray(losslessBundle.userCanonicalOverrides) && (await tx.tableExists('user_canonical_overrides'))) {
+        for (const uco of losslessBundle.userCanonicalOverrides) {
+          const localId = resolveLocalAnime(uco);
+          if (!localId) continue;
+          await tx.run(
+            `INSERT INTO user_canonical_overrides (
+               user_id, anime_id, anilist_id, mal_id, anidb_id, tvdb_id, tmdb_id, imdb_id,
+               sonarr_series_id, default_tvdb_season, tvdb_episode_offset, notes, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             ON CONFLICT(user_id, anime_id) DO UPDATE SET
+               default_tvdb_season = COALESCE(excluded.default_tvdb_season, user_canonical_overrides.default_tvdb_season),
+               tvdb_episode_offset = COALESCE(excluded.tvdb_episode_offset, user_canonical_overrides.tvdb_episode_offset),
+               notes = excluded.notes,
+               updated_at = datetime('now')`,
+            userId,
+            localId,
+            uco.anilist_id ?? null,
+            uco.mal_id ?? null,
+            uco.anidb_id ?? null,
+            uco.tvdb_id ?? null,
+            uco.tmdb_id ?? null,
+            uco.imdb_id ?? null,
+            uco.sonarr_series_id ?? null,
+            uco.default_tvdb_season ?? null,
+            uco.tvdb_episode_offset ?? null,
+            uco.notes || ''
+          );
+          overridesRestored += 1;
+        }
+      }
+
+      if (Array.isArray(losslessBundle.userEpisodeMappingOverrides) && (await tx.tableExists('user_episode_mapping_overrides'))) {
+        for (const ueo of losslessBundle.userEpisodeMappingOverrides) {
+          const localId = resolveLocalAnime(ueo);
+          if (!localId) continue;
+          await tx.run(
+            `INSERT INTO user_episode_mapping_overrides (
+               user_id, anime_id, provider, canonical_season, canonical_episode,
+               external_season, external_episode, absolute_episode, episode_type,
+               episode_title, air_date, notes, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+             ON CONFLICT(user_id, anime_id, provider, canonical_season, canonical_episode) DO UPDATE SET
+               external_season = excluded.external_season,
+               external_episode = excluded.external_episode,
+               absolute_episode = excluded.absolute_episode,
+               episode_type = excluded.episode_type,
+               notes = excluded.notes,
+               updated_at = datetime('now')`,
+            userId,
+            localId,
+            ueo.provider || 'tvdb',
+            Number(ueo.canonical_season ?? 1),
+            Number(ueo.canonical_episode ?? 1),
+            Number(ueo.external_season ?? 1),
+            Number(ueo.external_episode ?? 1),
+            ueo.absolute_episode ?? null,
+            ueo.episode_type || 'regular',
+            ueo.episode_title || '',
+            ueo.air_date || null,
+            ueo.notes || ''
+          );
+          overridesRestored += 1;
+        }
+      }
+
+      // Restore safe portable user profile display/appearance preferences (NEVER passwords/roles)
+      if (losslessBundle.user && typeof losslessBundle.user === 'object') {
+        const u = losslessBundle.user;
+        await tx
+          .run(
+            `UPDATE users SET
+               bio = CASE WHEN COALESCE(bio, '') = '' AND ? != '' THEN ? ELSE bio END,
+               profile_theme = COALESCE(?, profile_theme),
+               accent_color = COALESCE(?, accent_color),
+               language = COALESCE(?, language),
+               timezone = COALESCE(?, timezone),
+               display_prefs = COALESCE(?, display_prefs),
+               privacy_prefs = COALESCE(?, privacy_prefs),
+               notification_prefs = COALESCE(?, notification_prefs)
+             WHERE id = ?`,
+            String(u.bio || ''),
+            String(u.bio || ''),
+            u.profile_theme || null,
+            u.accent_color || null,
+            u.language || null,
+            u.timezone || null,
+            u.display_prefs ? JSON.stringify(u.display_prefs) : null,
+            u.privacy_prefs ? JSON.stringify(u.privacy_prefs) : null,
+            u.notification_prefs ? JSON.stringify(u.notification_prefs) : null,
+            userId
+          )
+          .catch(() => {});
       }
 
       // Queue weighted recomputes after commit
@@ -1053,6 +1559,11 @@ export async function executeImport({
       sessionsRestored,
       subRatingsRestored,
       templatesRestored,
+      journalRestored,
+      listsRestored,
+      goalsRestored,
+      watchHistoryRestored,
+      overridesRestored,
       errors,
     };
 
@@ -1116,6 +1627,11 @@ export async function executeImport({
     sessionsRestored,
     subRatingsRestored,
     templatesRestored,
+    journalRestored,
+    listsRestored,
+    goalsRestored,
+    watchHistoryRestored,
+    overridesRestored,
     errors,
   };
 }

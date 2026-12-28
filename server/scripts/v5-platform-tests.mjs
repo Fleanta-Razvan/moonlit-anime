@@ -978,7 +978,7 @@ async function main() {
     // Export Lossless JSON v5.0 & Multi-Table CSV ZIP from Alice
     const losslessExp = await userA.req('GET', '/api/export/lossless?raw=1');
     assert.strictEqual(losslessExp.status, 200);
-    assert.strictEqual(losslessExp.data.schemaVersion, '5.0');
+    assert(Number(losslessExp.data.schemaVersion) >= 5, `Expected versioned lossless schema >= 5.0, got ${losslessExp.data.schemaVersion}`);
 
     const zipExp = await userA.req('GET', '/api/export/csv-zip', { raw: true });
     assert.strictEqual(zipExp.status, 200);

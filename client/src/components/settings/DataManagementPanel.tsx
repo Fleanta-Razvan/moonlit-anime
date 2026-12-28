@@ -18,13 +18,27 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import type { BackupSnapshotItem, ImportBatchItem, ImportPreviewResult } from '../../types';
+import { MoonlitSelect } from '../MoonlitSelect';
 import {
   SettingsPageHeader,
   SettingsSection,
   SettingsBanner,
-  SELECT_CLS,
   INPUT_CLS,
 } from './SettingsPrimitives';
+
+const CSV_TARGET_FIELDS: { key: string; label: string; required?: boolean }[] = [
+  { key: 'title', label: 'Anime Title', required: true },
+  { key: 'watch_status', label: 'Watch Status' },
+  { key: 'personal_rating', label: 'Rating / Score' },
+  { key: 'episodes_watched', label: 'Episodes Watched' },
+  { key: 'episodes_total', label: 'Total Episodes' },
+  { key: 'format', label: 'Format (TV / Movie)' },
+  { key: 'tier', label: 'Tier (S / A+ / A…)' },
+  { key: 'personal_notes', label: 'Notes / Comments' },
+  { key: 'user_tags', label: 'Tags' },
+  { key: 'anilist_id', label: 'AniList ID' },
+  { key: 'mal_id', label: 'MAL ID' },
+];
 
 export function DataManagementPanel({
   onChanged,
@@ -34,8 +48,11 @@ export function DataManagementPanel({
   onOpenTasteExport: () => void;
 }) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [formatOverride, setFormatOverride] = useState('auto');
   const [conflictStrategy, setConflictStrategy] = useState<'merge_safe' | 'skip_existing' | 'overwrite_imported'>('merge_safe');
+  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
+  const [conflictOverrides, setConflictOverrides] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
@@ -75,12 +92,25 @@ export function DataManagementPanel({
     loadMeta();
   }, []);
 
-  async function runPreview(file: File, fmt = formatOverride, strat = conflictStrategy) {
+  async function runPreview(
+    file: File,
+    fmt = formatOverride,
+    strat = conflictStrategy,
+    mappingOverride: Record<string, string> | null = null
+  ) {
     setBusy(true);
     setBanner(null);
     try {
-      const res = await api.previewImportFile(file, { format: fmt, conflictStrategy: strat });
+      const res = await api.previewImportFile(file, {
+        format: fmt,
+        conflictStrategy: strat,
+        columnMapping: mappingOverride,
+      });
       setPreview(res.preview);
+      setConflictOverrides({});
+      if (res.preview?.csvMeta?.activeMapping && !mappingOverride) {
+        setColumnMapping(res.preview.csvMeta.activeMapping);
+      }
     } catch (e) {
       setPreview(null);
       setBanner({ ok: false, text: e instanceof Error ? e.message : 'Preview failed' });
@@ -89,11 +119,16 @@ export function DataManagementPanel({
     }
   }
 
-  async function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function acceptFile(file: File | undefined) {
     if (!file) return;
     setSelectedFile(file);
-    await runPreview(file, formatOverride, conflictStrategy);
+    setColumnMapping({});
+    setConflictOverrides({});
+    await runPreview(file, formatOverride, conflictStrategy, null);
+  }
+
+  async function handleFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
+    await acceptFile(e.target.files?.[0]);
   }
 
   async function handleExecuteImport() {
@@ -101,17 +136,30 @@ export function DataManagementPanel({
     setBusy(true);
     setBanner(null);
     try {
+      const useCustomMap =
+        preview?.csvMeta && Object.keys(columnMapping).length > 0 ? columnMapping : null;
       const res = await api.executeImportFile(selectedFile, {
         format: formatOverride,
         conflictStrategy,
+        columnMapping: useCustomMap,
+        conflictOverrides: Object.keys(conflictOverrides).length > 0 ? conflictOverrides : null,
       });
       const s = res.summary as Record<string, number>;
+      const extras = [
+        s.subRatingsRestored ? `${s.subRatingsRestored} sub-ratings` : null,
+        s.journalRestored ? `${s.journalRestored} journal entries` : null,
+        s.listsRestored ? `${s.listsRestored} lists` : null,
+        s.goalsRestored ? `${s.goalsRestored} goals` : null,
+        s.overridesRestored ? `${s.overridesRestored} overrides` : null,
+      ].filter(Boolean);
       setBanner({
         ok: true,
-        text: `Import complete (${res.summary.format}): ${s.added} added, ${s.merged} merged, ${s.updated} updated, ${s.skipped} skipped${s.subRatingsRestored ? ` · ${s.subRatingsRestored} sub-ratings restored` : ''}.`,
+        text: `Import complete (${res.summary.format}): ${s.added} added, ${s.merged} merged, ${s.updated} updated, ${s.skipped} skipped${extras.length ? ` · restored ${extras.join(', ')}` : ''}.`,
       });
       setPreview(null);
       setSelectedFile(null);
+      setColumnMapping({});
+      setConflictOverrides({});
       await loadMeta();
       onChanged();
     } catch (e) {
@@ -150,60 +198,79 @@ export function DataManagementPanel({
 
       {/* One-Click Multi-Format Importer */}
       <SettingsSection
-        title="One-Click Importer (Auto-Detect & Preview)"
-        description="Always previews additions, merges, updates, and skipped duplicates before writing to your database."
+        title="One-Click Importer (Auto-Detect, Custom CSV Mapper & Preview)"
+        description="Always previews additions, merges, updates, skipped duplicates, and per-item conflicts before writing to your database."
         icon={Upload}
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label className="text-[11px] font-semibold text-slate-400">Source Format</label>
-            <select
+            <MoonlitSelect
               value={formatOverride}
-              onChange={(e) => {
-                setFormatOverride(e.target.value);
-                if (selectedFile) runPreview(selectedFile, e.target.value, conflictStrategy);
+              onChange={(val) => {
+                setFormatOverride(val);
+                if (selectedFile) runPreview(selectedFile, val, conflictStrategy, null);
               }}
-              className={SELECT_CLS}
-            >
-              <option value="auto">Auto-detect (Recommended)</option>
-              <option value="mal_xml">MyAnimeList XML (.xml / .xml.gz)</option>
-              <option value="mal_csv">MyAnimeList CSV (.csv)</option>
-              <option value="anilist_json">AniList Export (.json)</option>
-              <option value="kitsu_json">Kitsu Export (.json)</option>
-              <option value="simkl_json">Simkl Export (.json)</option>
-              <option value="yamtrack_csv">Yamtrack CSV (.csv)</option>
-              <option value="yamtrack_json">Yamtrack JSON (.json)</option>
-              <option value="sequel_csv">Sequel Library CSV (.csv)</option>
-              <option value="moonlit_json">Moonlit Lossless Backup (.json)</option>
-            </select>
+              ariaLabel="Import source format"
+              options={[
+                { value: 'auto', label: 'Auto-detect (Recommended)', description: 'Automatically identifies JSON, XML, or CSV' },
+                { value: 'moonlit_json', label: 'Moonlit Lossless Backup (.json)', description: 'Full v5/v7 native portable backup' },
+                { value: 'mal_xml', label: 'MyAnimeList XML (.xml / .xml.gz)' },
+                { value: 'mal_csv', label: 'MyAnimeList CSV (.csv)' },
+                { value: 'anilist_json', label: 'AniList Export (.json)' },
+                { value: 'kitsu_json', label: 'Kitsu Export (.json)' },
+                { value: 'simkl_json', label: 'Simkl Export (.json)' },
+                { value: 'yamtrack_csv', label: 'Yamtrack CSV (.csv)' },
+                { value: 'yamtrack_json', label: 'Yamtrack JSON (.json)' },
+                { value: 'sequel_csv', label: 'Sequel Library CSV (.csv)' },
+                { value: 'custom_csv', label: 'Custom CSV (Manual Column Mapping)', description: 'Map any tracker CSV headers interactively' },
+              ]}
+            />
           </div>
           <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-slate-400">Conflict Resolution</label>
-            <select
+            <label className="text-[11px] font-semibold text-slate-400">Default Conflict Resolution</label>
+            <MoonlitSelect
               value={conflictStrategy}
-              onChange={(e) => {
-                const next = e.target.value as 'merge_safe' | 'skip_existing' | 'overwrite_imported';
+              onChange={(val) => {
+                const next = val as 'merge_safe' | 'skip_existing' | 'overwrite_imported';
                 setConflictStrategy(next);
-                if (selectedFile) runPreview(selectedFile, formatOverride, next);
+                if (selectedFile) runPreview(selectedFile, formatOverride, next, null);
               }}
-              className={SELECT_CLS}
-            >
-              <option value="merge_safe">Safe Merge (fill gaps, keep existing notes &amp; tiers)</option>
-              <option value="skip_existing">Skip Existing (add brand-new anime only)</option>
-              <option value="overwrite_imported">Update Existing from Import File</option>
-            </select>
+              ariaLabel="Default conflict strategy"
+              options={[
+                { value: 'merge_safe', label: 'Safe Merge', description: 'Fill gaps, never overwrite existing notes or tiers' },
+                { value: 'skip_existing', label: 'Keep Existing', description: 'Add brand-new anime only, skip matches' },
+                { value: 'overwrite_imported', label: 'Prefer Imported', description: 'Update existing entries from the import file' },
+              ]}
+            />
           </div>
         </div>
 
-        <label className="ac-press flex cursor-pointer items-center justify-between rounded-2xl border border-dashed border-violet-400/35 bg-violet-500/[0.06] p-4 hover:bg-violet-500/[0.12]">
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            acceptFile(e.dataTransfer.files?.[0]);
+          }}
+          className={`ac-press flex cursor-pointer items-center justify-between rounded-2xl border border-dashed p-4 transition-colors ${
+            dragOver
+              ? 'border-violet-400 bg-violet-500/20'
+              : 'border-violet-400/35 bg-violet-500/[0.06] hover:bg-violet-500/[0.12]'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <Upload className="h-5 w-5 text-violet-300" />
             <div>
               <p className="text-xs font-bold text-white">
-                {selectedFile ? selectedFile.name : 'Choose MAL XML/CSV, AniList, Yamtrack, or Moonlit JSON file'}
+                {selectedFile ? selectedFile.name : 'Drop or choose MAL, AniList, Kitsu, Simkl, Yamtrack, Custom CSV, or Moonlit JSON'}
               </p>
               <p className="text-[11px] text-slate-400">
-                Supports .xml, .xml.gz, .csv, .json up to 25 MB · Dry-run preview first
+                Supports .xml, .xml.gz, .csv, .json up to 25 MB · Strict read-only preview before commit
               </p>
             </div>
           </div>
@@ -222,12 +289,21 @@ export function DataManagementPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-white">
-                  Preview: <span className="text-violet-300">{preview.format}</span> ({preview.totalItems} records)
+                  Preview: <span className="text-violet-300">{preview.format}</span>
+                  {preview.schemaVersion ? ` (v${preview.schemaVersion})` : ''} ({preview.totalItems} records)
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  {preview.hasTemplates ? 'Includes rating templates · ' : ''}
-                  {preview.hasSubRatings ? 'Includes custom sub-ratings · ' : ''}
-                  {preview.hasWatchSessions ? 'Includes watch sessions/rewatches' : 'Standard library import'}
+                  {[
+                    preview.hasTemplates ? 'Templates' : null,
+                    preview.hasSubRatings ? 'Sub-ratings' : null,
+                    preview.hasWatchSessions ? 'Rewatches' : null,
+                    preview.hasJournalEntries ? 'Journal' : null,
+                    preview.hasCustomLists ? 'Lists' : null,
+                    preview.hasGoals ? 'Goals' : null,
+                    preview.hasUserOverrides ? 'Mapping Overrides' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Standard library import'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold tabular-nums">
@@ -238,20 +314,89 @@ export function DataManagementPanel({
               </div>
             </div>
 
-            {preview.conflicts.length > 0 && (
-              <div className="space-y-1.5 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-3">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
-                  <AlertTriangle className="h-3.5 w-3.5" /> {preview.conflicts.length} Existing Title(s) Matched
-                </p>
-                <div className="max-h-32 space-y-1 overflow-y-auto text-[11px] text-slate-300">
-                  {preview.conflicts.slice(0, 8).map((c, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{c.title}</span>
-                      <span className="shrink-0 text-[10px] text-slate-400">
-                        {c.existingStatus} → {c.incomingStatus} ({c.resolution})
+            {/* Interactive CSV Column Mapper whenever CSV headers are detected */}
+            {preview.csvMeta && preview.csvMeta.detectedHeaders.length > 0 && (
+              <div className="space-y-2.5 rounded-xl border border-violet-400/20 bg-violet-500/[0.04] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-violet-200">
+                    CSV Column Mapping ({preview.csvMeta.detectedHeaders.length} columns detected)
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy || !selectedFile}
+                    onClick={() => selectedFile && runPreview(selectedFile, 'custom_csv', conflictStrategy, columnMapping)}
+                    className="ac-press rounded-full border border-violet-400/35 bg-violet-500/20 px-3 py-1 text-[10px] font-bold text-violet-200 hover:bg-violet-500/30 disabled:opacity-50"
+                  >
+                    Re-preview with Custom Mapping
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {CSV_TARGET_FIELDS.map((field) => (
+                    <div key={field.key} className="space-y-1">
+                      <span className="block text-[10px] font-semibold text-slate-400">
+                        {field.label}{field.required ? ' *' : ''}
                       </span>
+                      <MoonlitSelect
+                        size="sm"
+                        value={columnMapping[field.key] || ''}
+                        onChange={(col) =>
+                          setColumnMapping((prev) => ({
+                            ...prev,
+                            [field.key]: col,
+                          }))
+                        }
+                        placeholder="Not mapped"
+                        clearable
+                        options={[
+                          { value: '', label: '— Ignore —' },
+                          ...preview.csvMeta!.detectedHeaders.map((h) => ({ value: h, label: h })),
+                        ]}
+                      />
                     </div>
                   ))}
+                </div>
+                {preview.csvMeta.unmappedHeaders.length > 0 && (
+                  <p className="text-[10px] text-slate-400">
+                    Extra unmapped columns preserved in notes: <span className="text-slate-300">{preview.csvMeta.unmappedHeaders.join(', ')}</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {preview.conflicts.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] p-3">
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-200">
+                  <AlertTriangle className="h-3.5 w-3.5" /> {preview.conflicts.length} Existing Title(s) Matched (Override per item below if needed)
+                </p>
+                <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1 text-[11px] text-slate-300">
+                  {preview.conflicts.slice(0, 15).map((c, idx) => {
+                    const key = c.conflictKey || c.title;
+                    const chosen = conflictOverrides[key] || conflictStrategy;
+                    return (
+                      <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-black/25 px-2.5 py-1.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-white">{c.title}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {c.existingStatus} → {c.incomingStatus}
+                            {c.existingRating !== null || c.incomingRating !== null
+                              ? ` · ★${c.existingRating ?? '—'} → ★${c.incomingRating ?? '—'}`
+                              : ''}
+                          </div>
+                        </div>
+                        <MoonlitSelect
+                          size="sm"
+                          className="w-36 shrink-0"
+                          value={chosen}
+                          onChange={(val) => setConflictOverrides((prev) => ({ ...prev, [key]: val }))}
+                          options={[
+                            { value: 'merge_safe', label: 'Safe Merge' },
+                            { value: 'skip_existing', label: 'Keep Existing' },
+                            { value: 'overwrite_imported', label: 'Prefer Import' },
+                          ]}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -262,6 +407,8 @@ export function DataManagementPanel({
                 onClick={() => {
                   setPreview(null);
                   setSelectedFile(null);
+                  setColumnMapping({});
+                  setConflictOverrides({});
                 }}
                 className="ac-press min-h-[38px] rounded-full bg-white/[0.06] px-4 text-xs font-semibold text-slate-300 hover:bg-white/[0.12]"
               >
@@ -284,7 +431,7 @@ export function DataManagementPanel({
       {/* Lossless Export & AI Prompt Export */}
       <SettingsSection
         title="Lossless Backups & AI Preference Exports"
-        description="JSON v5.0 is the authoritative lossless archive (round-trip restores ratings, templates, sub-ratings, rewatches, notes, tiers, and feedback)."
+        description="JSON v7.0 is the authoritative portable lossless archive — preserves anime, episodes, ratings, templates, sub-ratings, rewatches, watch history, journal, custom/smart lists, goals, taste profile, feedback & user overrides (strictly excluding secrets and passwords)."
         icon={Download}
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -296,8 +443,8 @@ export function DataManagementPanel({
               <FileJson className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-xs font-bold text-white">Lossless JSON Archive (v5.0)</p>
-              <p className="text-[11px] text-slate-400">100% round-trip backup of all tables &amp; notes</p>
+              <p className="text-xs font-bold text-white">Lossless JSON Archive (v7.0)</p>
+              <p className="text-[11px] text-slate-400">100% round-trip portable backup · zero secrets included</p>
             </div>
           </a>
 

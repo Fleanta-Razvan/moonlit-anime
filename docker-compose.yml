@@ -16,12 +16,19 @@ services:
       - HOST=0.0.0.0
       - DATA_DIR=/app/data
       # Leave DATABASE_URL empty to use built-in SQLite (/app/data/anime_compass.sqlite) out of the box.
-      # For PostgreSQL, run with `--profile postgres` and set DATABASE_URL=postgres://moonlit:moonlit@postgres:5432/moonlit
+      # For PostgreSQL, run with `--profile postgres`, set POSTGRES_PASSWORD in .env, and set DATABASE_URL=postgres://moonlit:<POSTGRES_PASSWORD>@postgres:5432/moonlit
       - DATABASE_URL=${DATABASE_URL:-}
       # Set to "true" if serving over HTTPS (e.g. behind Caddy, Traefik, Nginx Proxy Manager, or Cloudflare Tunnel)
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
-      # Set to "false" after creating your admin account to lock down registration
-      - REGISTRATION_OPEN=${REGISTRATION_OPEN:-true}
+      # Explicit reverse proxy trust configuration ("false", "1", "loopback", or trusted CIDR). Leave "false" if exposed directly.
+      - TRUST_PROXY=${TRUST_PROXY:-false}
+      # Closed by default after first admin account setup; set "true" only if you intentionally want open sign-ups
+      - REGISTRATION_OPEN=${REGISTRATION_OPEN:-false}
+      # Controlled homelab network policy: private LAN allowed by default, loopback blocked unless explicitly enabled
+      - ALLOW_PRIVATE_LAN=${ALLOW_PRIVATE_LAN:-true}
+      - ALLOW_LOCAL_INTEGRATIONS=${ALLOW_LOCAL_INTEGRATIONS:-false}
+      # Optional explicit encryption master key (otherwise generated safely at /app/data/.secret.key)
+      - MOONLIT_ENCRYPTION_KEY=${MOONLIT_ENCRYPTION_KEY:-}
       - LOCAL_EMBEDDINGS_MODEL=${LOCAL_EMBEDDINGS_MODEL:-Xenova/all-MiniLM-L6-v2}
       - TZ=${TZ:-UTC}
     volumes:
@@ -43,7 +50,9 @@ services:
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-moonlit}
       - POSTGRES_USER=${POSTGRES_USER:-moonlit}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-moonlit_change_me}
+      # Required when starting `--profile postgres`; left empty here so default SQLite mode works without it,
+      # and postgres:16-alpine fails closed on startup unless a strong POSTGRES_PASSWORD is set in .env.
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
     volumes:
       - moonlit_pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -62,14 +62,19 @@ All `/api/*` endpoints (except `/api/health`, `/api/auth/status`, `/api/auth/log
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` / `PUT` | `/api/integrations/settings` | Auth / Admin | Read masked settings or save encrypted settings (SSRF-validated URLs) |
-| `GET` / `POST` / `DELETE` | `/api/integrations/instances(/:id)` | Admin | Multi-instance server registry (Plex, Jellyfin, Emby, Sonarr, Radarr) |
-| `POST` | `/api/integrations/{plex,jellyfin,emby}/test` | Admin | Test server connectivity and discover users/libraries |
-| `POST` | `/api/integrations/{plex,jellyfin,emby}/sync` | Auth | Strictly idempotent watch-history sync (accepts `{ dryRun: true }` for non-mutating preview) |
+| `GET` / `POST` / `DELETE` | `/api/integrations/instances(/:id)` | Admin | Multi-instance server registry (Plex, Jellyfin, Emby, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, qBittorrent; supports `allow_insecure_tls`) |
+| `POST` | `/api/integrations/{plex,jellyfin,emby}/test` | Admin | Test server connectivity, measure latency, and discover users/libraries with stats |
+| `POST` | `/api/integrations/{plex,jellyfin,emby}/sync` | Auth | Strictly idempotent watch-history sync (accepts `{ dryRun: true, instanceId }` for non-mutating preview) |
 | `GET` / `POST` | `/api/integrations/{plex,jellyfin,emby}/{unimported,import}` | Auth | Browse and selectively import unlinked media server anime |
-| `POST` | `/api/integrations/refresh-libraries` | Auth | Trigger library scan across configured Plex/Jellyfin/Emby servers |
-| `POST` | `/api/webhooks/{plex,jellyfin,emby}` | Secret | Timing-safe secret-verified webhooks with replay deduplication (`webhook_events`) |
-| `GET` / `POST` | `/api/anime/:id/arr-{details,monitor,releases,grab}` | Auth / RBAC | Inspect Sonarr/Radarr series, toggle monitoring, score releases against user preferences, and grab releases |
-| `GET` / `DELETE` | `/api/arr/queue(/:service/:queueId)` | Auth / RBAC | Live download queue polling and download cancellation (`removeFromClient`, `blocklist`) |
+| `POST` | `/api/integrations/refresh-libraries` | Auth | Trigger library scan across all configured Plex/Jellyfin/Emby instances |
+| `POST` | `/api/webhooks/{plex,jellyfin,emby}` | Secret | Timing-safe secret-verified webhooks with replay deduplication (`webhook_events`) & stale-event timestamp guard |
+| `GET` / `POST` | `/api/anime/:id/arr-{details,monitor,releases,grab}` | Auth / RBAC | Inspect Sonarr/Radarr series/movies, toggle monitoring, score releases (max size, groups, duplicates, mapping anomalies), and grab releases |
+| `GET` / `PUT` / `POST` | `/api/anime/:id/{availability,arr-settings,sync-watch-state}` | Auth / RBAC | Unified **7-state availability**, Sonarr/Radarr quality profile / root folder / monitoring strategy edits, and watch-state write-back |
+| `GET` / `DELETE` | `/api/arr/queue(/:service/:queueId)` | Auth / RBAC | Multi-instance live download queue polling (stalled/pending-import detection) and cancellation |
+| `GET` | `/api/media-center/{overview,libraries,acquisition,downloads,sync,activity,diagnostics}` | Auth | Dedicated Media Center endpoints for health/latency/sessions, library inventory/anomalies, missing/unindexed/upgrades, queue/history, cursors/dead-letter, activity log, and diagnostics |
+| `GET` | `/api/media-center/diagnostics/export` | Admin | Download secret-redacted JSON diagnostic bundle |
+| `POST` | `/api/media-center/{libraries/scan,acquisition/bulk,releases/auto-select,downloads/retry,sync/run,jobs/:id/retry}` | Auth / RBAC | Targeted library scan, bulk/franchise Arr ops, preference-based auto-select release, retry failed download (blocklist + search), targeted sync, and dead-letter job retry |
+| `POST` | `/api/integrations/{prowlarr,bazarr,seerr,qbittorrent}/test` | Admin | Optional companion service tests (plus `/prowlarr/sync`, `/seerr/requests/:id/:action`, `/media-center/downloads/qbit/:hash/:action`) |
 
 ---
 

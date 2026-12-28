@@ -20,6 +20,7 @@ import { SPRING_PILL } from '../motion/primitives';
 import { PosterCard } from '../components/PosterCard';
 import { PosterWallSkeleton } from '../components/Skeletons';
 import { LiveDownloadsBar, useArrDownloadQueue } from '../components/LiveDownloadsBar';
+import { MoonlitSelect } from '../components/MoonlitSelect';
 
 type SortKey = 'match' | 'rating' | 'shortest' | 'plex' | 'alpha';
 type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'on_hold' | 'completed' | 'hidden';
@@ -258,32 +259,36 @@ export function WatchlistPage({
           </div>
 
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-            <select
+            <MoonlitSelect
               value={tierFilter}
-              onChange={(e) => setTierFilter(e.target.value)}
-              aria-label="Filter by predicted tier"
-              className="ac-select h-10 w-full rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none sm:w-auto"
-            >
-              <option value="all">All Tiers</option>
-              <option value="S">Predicted S</option>
-              <option value="A+">Predicted A+</option>
-              <option value="A">Predicted A</option>
-              <option value="B">Predicted B</option>
-              <option value="C">Risky (C)</option>
-            </select>
+              onChange={setTierFilter}
+              ariaLabel="Filter by predicted tier"
+              size="sm"
+              className="w-full sm:w-36"
+              options={[
+                { value: 'all', label: 'All Tiers' },
+                { value: 'S', label: 'Predicted S' },
+                { value: 'A+', label: 'Predicted A+' },
+                { value: 'A', label: 'Predicted A' },
+                { value: 'B', label: 'Predicted B' },
+                { value: 'C', label: 'Risky (C)' },
+              ]}
+            />
 
-            <select
+            <MoonlitSelect
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort watchlist"
-              className="ac-select h-10 w-full rounded-full border border-white/[0.10] bg-[#0C0E1D] pl-3.5 text-xs font-semibold text-slate-200 focus:border-violet-400 focus:outline-none sm:w-auto"
-            >
-              <option value="match">Best Match</option>
-              <option value="rating">Community Rating</option>
-              <option value="shortest">Shortest First</option>
-              <option value="plex">On Media Server First</option>
-              <option value="alpha">A–Z</option>
-            </select>
+              onChange={(v) => setSortBy(v as SortKey)}
+              ariaLabel="Sort watchlist"
+              size="sm"
+              className="w-full sm:w-44"
+              options={[
+                { value: 'match', label: 'Best Match' },
+                { value: 'rating', label: 'Community Rating' },
+                { value: 'shortest', label: 'Shortest First' },
+                { value: 'plex', label: 'On Media Server First' },
+                { value: 'alpha', label: 'A–Z' },
+              ]}
+            />
           </div>
         </div>
       </div>
@@ -547,26 +552,20 @@ export function WatchlistPage({
               Mark Completed
             </button>
             {lists.filter((l) => !l.is_smart).length > 0 && (
-              <select
-                defaultValue=""
+              <MoonlitSelect
+                value=""
                 disabled={bulkBusy || selectedIds.size === 0}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    runBulkAction('add_to_list', Number(e.target.value));
-                    e.target.value = '';
-                  }
+                size="sm"
+                className="w-40"
+                placeholder="Add to List…"
+                ariaLabel="Add selected anime to list"
+                onChange={(val) => {
+                  if (val) runBulkAction('add_to_list', Number(val));
                 }}
-                className="ac-select rounded-full border border-white/15 bg-[#0C0E1D] px-3 py-1 text-xs font-semibold text-white"
-              >
-                <option value="">Add to List…</option>
-                {lists
+                options={lists
                   .filter((l) => !l.is_smart)
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-              </select>
+                  .map((l) => ({ value: String(l.id), label: l.name }))}
+              />
             )}
             <button
               type="button"

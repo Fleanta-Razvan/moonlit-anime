@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -15,8 +15,10 @@ import {
   Sparkles,
   Award,
   Calendar,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { api } from '../api';
+import { MoonlitSelect, type MoonlitSelectOption } from '../components/MoonlitSelect';
 import type {
   AnalyticsResponse,
   CompareAnimeResponse,
@@ -69,9 +71,40 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
   // Compare state
   const [compareA, setCompareA] = useState<string>('');
   const [compareB, setCompareB] = useState<string>('');
+  const [compareSort, setCompareSort] = useState<'default' | 'biggest_diff' | 'highest_a' | 'highest_b'>('default');
   const [comparison, setComparison] = useState<CompareAnimeResponse | null>(null);
   const [loadingCompare, setLoadingCompare] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
+
+  const animeSelectOptions = useMemo<MoonlitSelectOption[]>(() => {
+    return libraryItems.slice(0, 600).map((a) => ({
+      value: String(a.id),
+      label: a.title,
+      imageUrl: a.poster_url || null,
+      badge: a.tier || (a.personal_rating ? `★${a.personal_rating}` : undefined),
+      description: [
+        a.format,
+        a.release_year,
+        a.watch_status.replace('_', ' '),
+        a.personal_rating ? `Rated ${a.personal_rating}/10` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      keywords: (a.genres || []).join(' '),
+    }));
+  }, [libraryItems]);
+
+  const sortedSubRatingComparison = useMemo(() => {
+    const rows = [...(comparison?.subRatingComparison || [])];
+    if (compareSort === 'biggest_diff') {
+      rows.sort((a, b) => Math.abs(b.delta ?? -1) - Math.abs(a.delta ?? -1));
+    } else if (compareSort === 'highest_a') {
+      rows.sort((a, b) => (b.scoreA ?? -1) - (a.scoreA ?? -1));
+    } else if (compareSort === 'highest_b') {
+      rows.sort((a, b) => (b.scoreB ?? -1) - (a.scoreB ?? -1));
+    }
+    return rows;
+  }, [comparison, compareSort]);
 
   const loadAnalytics = useCallback(async () => {
     setLoadingAnalytics(true);
@@ -354,15 +387,18 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                       placeholder="e.g., Finish 24 anime this year"
                       className="min-w-[160px] flex-1 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-slate-500"
                     />
-                    <select
+                    <MoonlitSelect
                       value={goalType}
-                      onChange={(e) => setGoalType(e.target.value as typeof goalType)}
-                      className="ac-select rounded-xl border border-white/[0.1] bg-white/[0.04] px-2.5 py-2 text-xs text-white"
-                    >
-                      <option value="anime_completed">Anime</option>
-                      <option value="episodes_watched">Episodes</option>
-                      <option value="rewatches">Rewatches</option>
-                    </select>
+                      onChange={(v) => setGoalType(v as typeof goalType)}
+                      ariaLabel="Goal metric type"
+                      size="sm"
+                      className="w-36"
+                      options={[
+                        { value: 'anime_completed', label: 'Anime' },
+                        { value: 'episodes_watched', label: 'Episodes' },
+                        { value: 'rewatches', label: 'Rewatches' },
+                      ]}
+                    />
                     <input
                       type="number"
                       min={1}
@@ -531,17 +567,17 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                     {retro.topGenre ? ` · Top genre: ${retro.topGenre}` : ''}
                   </div>
                 </div>
-                <select
-                  value={retroYear}
-                  onChange={(e) => setRetroYear(Number(e.target.value))}
-                  className="ac-select rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  {yearChoices.map((y) => (
-                    <option key={y} value={y}>
-                      {y} Retrospective
-                    </option>
-                  ))}
-                </select>
+                <MoonlitSelect
+                  value={String(retroYear)}
+                  onChange={(v) => setRetroYear(Number(v))}
+                  ariaLabel="Retrospective year"
+                  size="sm"
+                  className="w-44"
+                  options={yearChoices.map((y) => ({
+                    value: String(y),
+                    label: `${y} Retrospective`,
+                  }))}
+                />
               </div>
               {retro.topAnime.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -567,18 +603,20 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
           >
             <h2 className="font-display text-base font-bold text-white">Write a Journal Entry</h2>
             <div className="grid gap-2.5 sm:grid-cols-3">
-              <select
+              <MoonlitSelect
                 value={newEntryAnimeId}
-                onChange={(e) => setNewEntryAnimeId(e.target.value)}
-                className="ac-select rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs text-white"
-              >
-                <option value="">General entry (no specific anime)</option>
-                {libraryItems.slice(0, 250).map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.title}
-                  </option>
-                ))}
-              </select>
+                onChange={setNewEntryAnimeId}
+                ariaLabel="Link journal entry to anime"
+                searchable
+                clearable
+                size="sm"
+                placeholder="General entry (no specific anime)"
+                searchPlaceholder="Filter your library…"
+                options={[
+                  { value: '', label: 'General entry (no specific anime)' },
+                  ...animeSelectOptions,
+                ]}
+              />
               <input
                 type="number"
                 min={1}
@@ -777,40 +815,56 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
       {/* ============================ COMPARE TAB ============================ */}
       {tab === 'compare' && (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
-            <select
-              value={compareA}
-              onChange={(e) => setCompareA(e.target.value)}
-              className="ac-select min-w-[200px] flex-1 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-2.5 text-sm text-white"
-            >
-              <option value="">Select Anime A…</option>
-              {libraryItems.slice(0, 400).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title} {a.tier ? `[${a.tier}]` : ''}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs font-bold uppercase text-slate-400">vs</span>
-            <select
-              value={compareB}
-              onChange={(e) => setCompareB(e.target.value)}
-              className="ac-select min-w-[200px] flex-1 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-2.5 text-sm text-white"
-            >
-              <option value="">Select Anime B…</option>
-              {libraryItems.slice(0, 400).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title} {a.tier ? `[${a.tier}]` : ''}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={runCompare}
-              disabled={loadingCompare}
-              className="ac-press rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {loadingCompare ? 'Comparing…' : 'Compare'}
-            </button>
+          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
+            <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[1fr_auto_1fr_auto]">
+              <MoonlitSelect
+                value={compareA}
+                onChange={setCompareA}
+                ariaLabel="Select Anime A to compare"
+                searchable
+                clearable
+                placeholder="Select Anime A…"
+                searchPlaceholder="Search anime by title or genre…"
+                options={animeSelectOptions.map((o) => ({
+                  ...o,
+                  disabled: o.value === compareB && compareB !== '',
+                }))}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const a = compareA;
+                  setCompareA(compareB);
+                  setCompareB(a);
+                }}
+                title="Swap Anime A and B"
+                aria-label="Swap Anime A and B"
+                className="ac-press mx-auto inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] text-slate-300 hover:border-violet-400/40 hover:text-white"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+              </button>
+              <MoonlitSelect
+                value={compareB}
+                onChange={setCompareB}
+                ariaLabel="Select Anime B to compare"
+                searchable
+                clearable
+                placeholder="Select Anime B…"
+                searchPlaceholder="Search anime by title or genre…"
+                options={animeSelectOptions.map((o) => ({
+                  ...o,
+                  disabled: o.value === compareA && compareA !== '',
+                }))}
+              />
+              <button
+                type="button"
+                onClick={runCompare}
+                disabled={loadingCompare || !compareA || !compareB || compareA === compareB}
+                className="ac-press min-h-[42px] rounded-xl bg-violet-500 px-5 text-sm font-semibold text-white hover:bg-violet-400 disabled:opacity-45"
+              >
+                {loadingCompare ? 'Comparing…' : 'Compare'}
+              </button>
+            </div>
           </div>
 
           {compareError && (
@@ -899,9 +953,24 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               {/* Sub-rating breakdown table */}
               {comparison.subRatingComparison.length > 0 && (
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
-                  <h3 className="mb-3 text-sm font-bold text-white">Sub-Rating Dimension Breakdown</h3>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-white">Sub-Rating Dimension Breakdown</h3>
+                    <MoonlitSelect
+                      value={compareSort}
+                      onChange={(v) => setCompareSort(v as typeof compareSort)}
+                      ariaLabel="Sort comparison dimensions"
+                      size="sm"
+                      className="w-48"
+                      options={[
+                        { value: 'default', label: 'Default Order' },
+                        { value: 'biggest_diff', label: 'Largest Difference' },
+                        { value: 'highest_a', label: `Highest: ${comparison.animeA.title.slice(0, 16)}` },
+                        { value: 'highest_b', label: `Highest: ${comparison.animeB.title.slice(0, 16)}` },
+                      ]}
+                    />
+                  </div>
                   <div className="space-y-2">
-                    {comparison.subRatingComparison.map((row) => (
+                    {sortedSubRatingComparison.map((row) => (
                       <div key={row.criterion} className="grid grid-cols-4 items-center gap-2 text-xs">
                         <span className="font-medium text-slate-300">{row.criterion}</span>
                         <span className="text-right font-semibold text-white tabular-nums">

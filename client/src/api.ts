@@ -42,6 +42,11 @@ import type {
   JournalEntryItem,
   YearlyRetrospectiveResponse,
   CompareAnimeResponse,
+  UnifiedAnimeAvailability,
+  MediaCenterOverviewResponse,
+  MediaActivityItem,
+  QbittorrentItem,
+  BackgroundJobItem,
 } from './types';
 import { enqueueOfflineMutation } from './utils/offlineQueue';
 
@@ -364,21 +369,41 @@ export const api = {
       body: fd,
     });
   },
-  previewImportFile: (file: File, opts?: { format?: string; conflictStrategy?: string }) => {
+  previewImportFile: (
+    file: File,
+    opts?: { format?: string; conflictStrategy?: string; columnMapping?: Record<string, string> | null }
+  ) => {
     const fd = new FormData();
     fd.append('file', file);
     if (opts?.format) fd.append('format', opts.format);
     if (opts?.conflictStrategy) fd.append('conflictStrategy', opts.conflictStrategy);
+    if (opts?.columnMapping && Object.keys(opts.columnMapping).length > 0) {
+      fd.append('columnMapping', JSON.stringify(opts.columnMapping));
+    }
     return request<{ ok: boolean; preview: ImportPreviewResult }>('/api/import/preview', {
       method: 'POST',
       body: fd,
     });
   },
-  executeImportFile: (file: File, opts?: { format?: string; conflictStrategy?: string }) => {
+  executeImportFile: (
+    file: File,
+    opts?: {
+      format?: string;
+      conflictStrategy?: string;
+      columnMapping?: Record<string, string> | null;
+      conflictOverrides?: Record<string, string> | null;
+    }
+  ) => {
     const fd = new FormData();
     fd.append('file', file);
     if (opts?.format) fd.append('format', opts.format);
     if (opts?.conflictStrategy) fd.append('conflictStrategy', opts.conflictStrategy);
+    if (opts?.columnMapping && Object.keys(opts.columnMapping).length > 0) {
+      fd.append('columnMapping', JSON.stringify(opts.columnMapping));
+    }
+    if (opts?.conflictOverrides && Object.keys(opts.conflictOverrides).length > 0) {
+      fd.append('conflictOverrides', JSON.stringify(opts.conflictOverrides));
+    }
     return request<{ ok: boolean; summary: Record<string, unknown> }>('/api/import/execute', {
       method: 'POST',
       body: fd,
@@ -619,12 +644,14 @@ export const api = {
     ),
   saveIntegrationInstance: (payload: {
     id?: number;
-    service_type: 'plex' | 'jellyfin' | 'emby' | 'sonarr' | 'radarr';
+    service_type: IntegrationInstanceItem['service_type'];
     name: string;
     url: string;
     secret?: string;
+    config?: Record<string, unknown>;
     enabled?: boolean;
     is_default?: boolean;
+    allow_insecure_tls?: boolean;
   }) =>
     request<{ ok: boolean; id: number; instances: IntegrationInstanceItem[] }>('/api/integrations/instances', {
       method: 'POST',
@@ -790,6 +817,154 @@ export const api = {
     request<YearlyRetrospectiveResponse>(`/api/journal/retrospective${year ? `?year=${year}` : ''}`),
   compareAnime: (a: number, b: number) =>
     request<CompareAnimeResponse>(`/api/compare?a=${a}&b=${b}`),
+
+  // Unified Media Center & 7-State Availability
+  getMediaCenterOverview: (probe = true) =>
+    request<MediaCenterOverviewResponse>(`/api/media-center/overview?probe=${probe ? 'true' : 'false'}`),
+  getMediaCenterLibraries: () =>
+    request<{
+      servers: Record<string, unknown>[];
+      summary: {
+        totalIndexed: number;
+        unmatchedCount: number;
+        inaccessibleCount: number;
+        duplicateCount: number;
+        removedCount: number;
+        uncertainCount: number;
+      };
+      recentIndexed: Record<string, unknown>[];
+      unmatched: Record<string, unknown>[];
+      inaccessible: Record<string, unknown>[];
+      duplicates: Record<string, unknown>[];
+      removed: Record<string, unknown>[];
+      uncertainMatches: UncertainMatchItem[];
+    }>('/api/media-center/libraries'),
+  scanMediaLibrary: (payload: { provider: 'plex' | 'jellyfin' | 'all'; instanceId?: number; libraryId?: string }) =>
+    request<{ ok: boolean; latencyMs?: number; triggered?: string[] }>('/api/media-center/libraries/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAnimeAvailability: (animeId: number) =>
+    request<{ ok: boolean; availability: UnifiedAnimeAvailability; arr: ArrAnimeDetails | null }>(
+      `/api/anime/${animeId}/availability`
+    ),
+  updateAnimeArrSettings: (
+    animeId: number,
+    payload: {
+      qualityProfileId?: number | null;
+      rootFolderPath?: string | null;
+      monitored?: boolean;
+      monitoringStrategy?: string | null;
+      instanceId?: number | null;
+    }
+  ) =>
+    request<{ ok: boolean; service: string; qualityProfileId?: number; rootFolderPath?: string; monitored?: boolean }>(
+      `/api/anime/${animeId}/arr-settings`,
+      { method: 'PUT', body: JSON.stringify(payload) }
+    ),
+  syncAnimeWatchState: (animeId: number) =>
+    request<{ ok: boolean; results: Record<string, unknown> }>(`/api/anime/${animeId}/sync-watch-state`, {
+      method: 'POST',
+    }),
+  getMediaCenterAcquisition: () =>
+    request<{
+      summary: Record<string, number>;
+      missingSeries: Record<string, unknown>[];
+      missingMovies: Record<string, unknown>[];
+      missingOvasSpecials: Record<string, unknown>[];
+      unindexedImports: Record<string, unknown>[];
+      recommendedUpgrades: Record<string, unknown>[];
+    }>('/api/media-center/acquisition'),
+  bulkArrAcquisition: (payload: {
+    animeIds: number[];
+    action: string;
+    qualityProfileId?: number | null;
+    rootFolderPath?: string | null;
+    monitoringStrategy?: string | null;
+    searchImmediately?: boolean;
+  }) =>
+    request<{ ok: boolean; succeeded: number; failed: number; totalTargeted: number; results: Record<string, unknown>[] }>(
+      '/api/media-center/acquisition/bulk',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  autoSelectRelease: (payload: { animeId: number; seasonNumber?: number | null; episodeId?: number | null; dryRun?: boolean }) =>
+    request<{ ok: boolean; dryRun: boolean; selected?: ArrReleaseItem; reason?: string; totalEvaluated: number }>(
+      '/api/media-center/releases/auto-select',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getMediaCenterDownloads: (fresh = false) =>
+    request<{
+      queue: { configured: boolean; items: ArrDownloadItem[]; errors?: Record<string, unknown>[]; updatedAt: string };
+      history: Record<string, unknown>[];
+      qbittorrent: { configured: boolean; torrents: QbittorrentItem[] };
+    }>(`/api/media-center/downloads${fresh ? '?fresh=true' : ''}`),
+  retryFailedDownload: (payload: {
+    service: 'sonarr' | 'radarr';
+    queueId: number | string;
+    seriesId?: number | null;
+    seasonNumber?: number | null;
+    episodeId?: number | null;
+    movieId?: number | null;
+    instanceId?: number | null;
+  }) =>
+    request<{ ok: boolean; searchTriggered: boolean; command: string | null }>('/api/media-center/downloads/retry', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  controlQbittorrent: (hash: string, action: 'pause' | 'resume' | 'delete', instanceId?: number) =>
+    request<{ ok: boolean }>(`/api/media-center/downloads/qbit/${encodeURIComponent(hash)}/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ instanceId }),
+    }),
+  getMediaCenterSync: () =>
+    request<{
+      cursors: Record<string, unknown>[];
+      runs: SyncRunRecord[];
+      links: UserMediaServerLink[];
+      deadLetterJobs: BackgroundJobItem[];
+      activeJobs: BackgroundJobItem[];
+      uncertainMatches: UncertainMatchItem[];
+    }>('/api/media-center/sync'),
+  runMediaCenterSync: (payload: { provider: 'plex' | 'jellyfin' | 'all'; dryRun?: boolean; instanceId?: number | null }) =>
+    request<{ ok: boolean; dryRun: boolean; results: Record<string, unknown> }>('/api/media-center/sync/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  retryMediaJob: (jobId: number) =>
+    request<{ ok: boolean; job: BackgroundJobItem }>(`/api/media-center/jobs/${jobId}/retry`, { method: 'POST' }),
+  getMediaCenterActivity: (params?: { provider?: string; eventType?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.provider && params.provider !== 'all') qs.set('provider', params.provider);
+    if (params?.eventType && params.eventType !== 'all') qs.set('eventType', params.eventType);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return request<{ items: MediaActivityItem[] }>(
+      `/api/media-center/activity${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
+  getMediaCenterDiagnostics: () =>
+    request<{
+      generatedAt: string;
+      services: MediaCenterOverviewResponse['services'];
+      webhooks: { plexConfigured: boolean; jellyfinConfigured: boolean; embyConfigured: boolean };
+      unindexedImports: Record<string, unknown>[];
+      duplicateAnime: { reason: string; items: Record<string, unknown>[] }[];
+      uncertainMatchesCount: number;
+      syncCursors: Record<string, unknown>[];
+      recentErrors: MediaActivityItem[];
+    }>('/api/media-center/diagnostics'),
+  getDiagnosticsExportUrl: () => '/api/media-center/diagnostics/export',
+  testOptionalService: (
+    service: 'prowlarr' | 'bazarr' | 'seerr' | 'qbittorrent',
+    payload?: Record<string, unknown>
+  ) =>
+    request<Record<string, unknown>>(`/api/integrations/${service}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  triggerProwlarrSync: () =>
+    request<{ ok: boolean }>('/api/integrations/prowlarr/sync', { method: 'POST' }),
+  updateSeerrRequest: (id: number, action: 'approve' | 'decline') =>
+    request<{ ok: boolean }>(`/api/integrations/seerr/requests/${id}/${action}`, { method: 'POST' }),
 };
 
 export async function updateAnimeOfflineSafe(

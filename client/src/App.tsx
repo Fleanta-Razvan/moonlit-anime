@@ -3,7 +3,12 @@ import { WifiOff, RefreshCw } from 'lucide-react';
 import { api, updateAnimeOfflineSafe } from './api';
 import type { AuthStatus, DiscoverResponse, ScoredAnime, TierKey, WatchStatus, WatchlistResponse } from './types';
 import { useSwrCache, invalidateCache } from './hooks/useSwrCache';
-import { flushOfflineQueue, listOfflineMutations, subscribeOfflineState } from './utils/offlineQueue';
+import {
+  flushOfflineQueue,
+  listOfflineMutations,
+  setActiveOfflineUser,
+  subscribeOfflineState,
+} from './utils/offlineQueue';
 import { AuthScreen } from './components/AuthScreen';
 import { FloatingNav, type NavTab } from './components/FloatingNav';
 import { FilterDrawer } from './components/FilterDrawer';
@@ -16,6 +21,7 @@ const TierListPage = lazy(() => import('./pages/TierListPage').then((m) => ({ de
 const AddAnimePage = lazy(() => import('./pages/AddAnimePage').then((m) => ({ default: m.AddAnimePage })));
 const AccountCenterPage = lazy(() => import('./pages/AccountCenterPage').then((m) => ({ default: m.AccountCenterPage })));
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
+const MediaCenterPage = lazy(() => import('./pages/MediaCenterPage').then((m) => ({ default: m.MediaCenterPage })));
 const CommandMenu = lazy(() => import('./components/CommandMenu').then((m) => ({ default: m.CommandMenu })));
 const DropModal = lazy(() => import('./components/DropModal').then((m) => ({ default: m.DropModal })));
 const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
@@ -41,6 +47,7 @@ function readInitialTab(): NavTab {
   if (
     hash === 'watchlist' ||
     hash === 'tiers' ||
+    hash === 'media' ||
     hash === 'insights' ||
     hash === 'add' ||
     hash === 'discover' ||
@@ -188,8 +195,12 @@ export default function App() {
   const checkAuth = useCallback(async () => {
     try {
       const s = await api.getAuthStatus();
+      setActiveOfflineUser(s.authenticated && s.user ? s.user.id : null);
+      setPendingOfflineCount(s.authenticated && s.user ? listOfflineMutations(s.user.id).length : 0);
       setAuth(s);
     } catch {
+      setActiveOfflineUser(null);
+      setPendingOfflineCount(0);
       setAuth({ authenticated: false, needsSetup: false, registrationOpen: false, userCount: 0, user: null });
     }
   }, []);
@@ -198,9 +209,11 @@ export default function App() {
     checkAuth();
   }, [checkAuth]);
 
-  // SWR-cached Discover feed (keeps stale content visible while revalidating!)
-  const discoverKey = auth?.authenticated
-    ? `discover:${moodFocus || 'default'}:${genreFocus}`
+  const activeUid = auth?.authenticated && auth.user ? auth.user.id : null;
+
+  // SWR-cached Discover feed (user-scoped keys so account switches never flash another user's cached state!)
+  const discoverKey = activeUid
+    ? `discover:u${activeUid}:${moodFocus || 'default'}:${genreFocus}`
     : null;
   const {
     data: discover,
@@ -210,14 +223,14 @@ export default function App() {
   } = useSwrCache<DiscoverResponse>(
     discoverKey,
     () => api.getDiscover(moodFocus, genreFocus),
-    { enabled: Boolean(auth?.authenticated), refreshToken: discoverRefreshKey }
+    { enabled: Boolean(activeUid), refreshToken: discoverRefreshKey }
   );
 
   // SWR-cached background Watchlist for instant Spotlight Command search
   const { data: cachedWatchlist } = useSwrCache<WatchlistResponse>(
-    auth?.authenticated ? 'watchlist:all:all:all' : null,
+    activeUid ? `watchlist:u${activeUid}:all:all:all` : null,
     () => api.getWatchlist({ filter: 'all', predicted_tier: 'all', genre_key: 'all' }),
-    { enabled: Boolean(auth?.authenticated), staleMs: 30_000, refreshToken: refreshKey }
+    { enabled: Boolean(activeUid), staleMs: 30_000, refreshToken: refreshKey }
   );
 
   const triggerRefresh = useCallback(() => {
@@ -226,11 +239,19 @@ export default function App() {
   }, []);
 
   const syncOfflineQueueNow = useCallback(async () => {
-    if (syncingOffline) return;
+    if (syncingOffline || !activeUid) return;
     setSyncingOffline(true);
     try {
-      const res = await flushOfflineQueue();
+      const res = await flushOfflineQueue(activeUid);
       setPendingOfflineCount(res.remaining);
+      if (res.authExpired) {
+        pushToast('Session expired — sign in again to finish syncing your queued offline edits.', {
+          tone: 'error',
+          durationMs: 6000,
+        });
+        await checkAuth();
+        return;
+      }
       if (res.synced > 0) {
         triggerRefresh();
         pushToast(
@@ -243,20 +264,23 @@ export default function App() {
     } finally {
       setSyncingOffline(false);
     }
-  }, [syncingOffline, triggerRefresh, pushToast]);
+  }, [syncingOffline, activeUid, triggerRefresh, pushToast, checkAuth]);
 
   useEffect(() => {
+    setActiveOfflineUser(activeUid);
+    setPendingOfflineCount(activeUid ? listOfflineMutations(activeUid).length : 0);
+
     const unsub = subscribeOfflineState(() => {
-      setPendingOfflineCount(listOfflineMutations().length);
+      setPendingOfflineCount(activeUid ? listOfflineMutations(activeUid).length : 0);
     });
     const onOnline = () => {
       setIsOnline(true);
-      syncOfflineQueueNow();
+      if (activeUid) syncOfflineQueueNow();
     };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-    if (navigator.onLine && listOfflineMutations().length > 0) {
+    if (activeUid && navigator.onLine && listOfflineMutations(activeUid).length > 0) {
       syncOfflineQueueNow();
     }
     return () => {
@@ -264,7 +288,7 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [syncOfflineQueueNow]);
+  }, [activeUid, syncOfflineQueueNow]);
 
   const scheduleDiscoverRefresh = useCallback(() => {
     if (discoverRefreshTimerRef.current !== null) {
@@ -301,7 +325,10 @@ export default function App() {
     } catch {
       // Clear local state even if already expired
     }
-    invalidateCache();
+    // Detach active offline user WITHOUT discarding their queued edits (isolated per userId)
+    setActiveOfflineUser(null);
+    invalidateCache(undefined, { preservePersistedSnapshots: true });
+    setPendingOfflineCount(0);
     setActiveTab('discover');
     setFiltersOpen(false);
     setCommandOpen(false);
@@ -619,8 +646,9 @@ export default function App() {
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
       else if (e.key === '3') setActiveTab('tiers');
-      else if (e.key === '4') setActiveTab('insights');
-      else if (e.key === '5') setActiveTab('add');
+      else if (e.key === '4') setActiveTab('media');
+      else if (e.key === '5') setActiveTab('insights');
+      else if (e.key === '6') setActiveTab('add');
       else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setFiltersOpen((v) => !v);
@@ -662,6 +690,9 @@ export default function App() {
       <AuthScreen
         status={auth}
         onAuthenticated={async (user) => {
+          invalidateCache(undefined, { preservePersistedSnapshots: true });
+          setActiveOfflineUser(user.id);
+          setPendingOfflineCount(listOfflineMutations(user.id).length);
           setAuth({ ...auth, authenticated: true, needsSetup: false, user });
           pushToast(`Welcome, ${user.display_name}!`, { tone: 'success' });
         }}
@@ -790,6 +821,15 @@ export default function App() {
               onOpenDetail={(a) => setDetailId(a.id)}
               onOpenTasteExport={() => setTasteExportOpen(true)}
               onTierChanged={handleTierChanged}
+            />
+          )}
+
+          {activeTab === 'media' && (
+            <MediaCenterPage
+              user={auth.user}
+              libraryItems={cachedWatchlist?.items || []}
+              onOpenAnime={(id) => setDetailId(id)}
+              onChanged={triggerRefresh}
             />
           )}
 

@@ -1037,6 +1037,131 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 7,
+    name: 'v8_reliability_security_user_mappings_feedback_uniqueness',
+    async up(d) {
+      const idCol = pk(d.dialect);
+      const now = nowDefault(d.dialect);
+
+      // 1. Background job lease ownership tokens & explicit lease expiration timestamps
+      await ensureColumn('background_jobs', 'lease_token', 'TEXT DEFAULT NULL');
+      await ensureColumn('background_jobs', 'lease_expires_at', 'TEXT DEFAULT NULL');
+
+      // 2. Canonical uniqueness key on recommendation_feedback
+      await ensureColumn('recommendation_feedback', 'target_key', 'TEXT DEFAULT NULL');
+
+      await d.exec(`
+        CREATE INDEX IF NOT EXISTS idx_jobs_status_lease ON background_jobs(status, lease_expires_at);
+
+        -- Persistent database-backed auth rate limiter (survives restarts & multi-worker)
+        CREATE TABLE IF NOT EXISTS auth_rate_limits (
+          bucket_key TEXT PRIMARY KEY,
+          count INTEGER NOT NULL DEFAULT 0,
+          window_start_ms INTEGER NOT NULL,
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window ON auth_rate_limits(window_start_ms);
+
+        -- Per-user canonical anime identity overrides (isolated from global shared mappings)
+        CREATE TABLE IF NOT EXISTS user_canonical_overrides (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          anilist_id INTEGER DEFAULT NULL,
+          mal_id INTEGER DEFAULT NULL,
+          anidb_id INTEGER DEFAULT NULL,
+          tvdb_id INTEGER DEFAULT NULL,
+          tmdb_id TEXT DEFAULT NULL,
+          imdb_id TEXT DEFAULT NULL,
+          sonarr_series_id INTEGER DEFAULT NULL,
+          default_tvdb_season INTEGER DEFAULT NULL,
+          tvdb_episode_offset INTEGER DEFAULT NULL,
+          notes TEXT DEFAULT '',
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(user_id, anime_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_canonical_overrides_user ON user_canonical_overrides(user_id, anime_id);
+
+        -- Per-user episode mapping overrides (isolated from global episode_mappings)
+        CREATE TABLE IF NOT EXISTS user_episode_mapping_overrides (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL DEFAULT 'tvdb',
+          canonical_season INTEGER NOT NULL DEFAULT 1,
+          canonical_episode INTEGER NOT NULL,
+          external_season INTEGER NOT NULL DEFAULT 1,
+          external_episode INTEGER NOT NULL,
+          absolute_episode INTEGER DEFAULT NULL,
+          episode_type TEXT NOT NULL DEFAULT 'regular',
+          episode_title TEXT DEFAULT '',
+          air_date TEXT DEFAULT NULL,
+          notes TEXT DEFAULT '',
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(user_id, anime_id, provider, canonical_season, canonical_episode)
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_ep_overrides_lookup
+          ON user_episode_mapping_overrides(user_id, anime_id, provider, external_season, external_episode);
+
+        -- Media server scan cooldown & initiator audit log
+        CREATE TABLE IF NOT EXISTS media_scan_log (
+          id ${idCol},
+          provider TEXT NOT NULL,
+          instance_id INTEGER NOT NULL DEFAULT 0,
+          library_id TEXT NOT NULL DEFAULT '',
+          initiated_by_user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+          status TEXT NOT NULL DEFAULT 'running',
+          detail TEXT NOT NULL DEFAULT '',
+          started_at TEXT NOT NULL DEFAULT ${now},
+          finished_at TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_scan_log_key ON media_scan_log(provider, instance_id, library_id, started_at);
+      `);
+
+      // 3. Backfill & safely deduplicate recommendation_feedback before adding UNIQUE(user_id, target_key)
+      const fbRows = await d.all('SELECT id, user_id, anime_id, anilist_id, title, updated_at FROM recommendation_feedback ORDER BY updated_at DESC, id DESC');
+      const seenFb = new Set();
+      for (const r of fbRows) {
+        let resolvedAnimeId = r.anime_id ? Number(r.anime_id) : null;
+        let resolvedAnilistId = r.anilist_id ? Number(r.anilist_id) : null;
+        if (!resolvedAnimeId && resolvedAnilistId) {
+          const match = await d.get(
+            'SELECT id FROM anime WHERE user_id = ? AND anilist_id = ? LIMIT 1',
+            r.user_id,
+            resolvedAnilistId
+          );
+          if (match) resolvedAnimeId = Number(match.id);
+        } else if (resolvedAnimeId && !resolvedAnilistId) {
+          const match = await d.get('SELECT anilist_id FROM anime WHERE id = ?', resolvedAnimeId);
+          if (match?.anilist_id) resolvedAnilistId = Number(match.anilist_id);
+        }
+        const tKey = resolvedAnimeId
+          ? `anime:${resolvedAnimeId}`
+          : resolvedAnilistId
+          ? `anilist:${resolvedAnilistId}`
+          : `title:${String(r.title || r.id).trim().toLowerCase()}`;
+        const uniq = `${r.user_id}:${tKey}`;
+        if (seenFb.has(uniq)) {
+          await d.run('DELETE FROM recommendation_feedback WHERE id = ?', r.id);
+        } else {
+          seenFb.add(uniq);
+          await d.run(
+            `UPDATE recommendation_feedback SET anime_id = ?, anilist_id = ?, target_key = ? WHERE id = ?`,
+            resolvedAnimeId,
+            resolvedAnilistId,
+            tKey,
+            r.id
+          );
+        }
+      }
+
+      await d.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_rec_feedback_user_target
+          ON recommendation_feedback(user_id, target_key);
+      `);
+    },
+  },
 ];
 
 export async function runMigrations() {
@@ -1065,8 +1190,18 @@ export async function runMigrations() {
     });
   }
 
+  const defaultRegOpen =
+    process.env.REGISTRATION_OPEN !== undefined
+      ? String(process.env.REGISTRATION_OPEN).toLowerCase() === 'true'
+        ? 'true'
+        : 'false'
+      : process.env.NODE_ENV === 'production'
+      ? 'false'
+      : 'true';
+
   await db.run(
-    `INSERT INTO app_config (key, value) VALUES ('registration_open', 'true') ON CONFLICT(key) DO NOTHING`
+    `INSERT INTO app_config (key, value) VALUES ('registration_open', ?) ON CONFLICT(key) DO NOTHING`,
+    defaultRegOpen
   );
   await db.run(
     `INSERT INTO app_config (key, value) VALUES ('allow_non_admin_arr', 'false') ON CONFLICT(key) DO NOTHING`

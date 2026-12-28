@@ -34,58 +34,87 @@ export async function recordRecommendationFeedback(
     throw new Error(`Invalid feedback type. Allowed: ${FEEDBACK_TYPES.join(', ')}`);
   }
 
-  let existing = null;
-  if (animeId) {
-    existing = await db.get(
-      'SELECT * FROM recommendation_feedback WHERE user_id = ? AND anime_id = ? LIMIT 1',
-      userId,
-      Number(animeId)
-    );
-  } else if (anilistId) {
-    existing = await db.get(
-      'SELECT * FROM recommendation_feedback WHERE user_id = ? AND anilist_id = ? LIMIT 1',
-      userId,
-      Number(anilistId)
-    );
-  }
+  return db.transaction(async (tx) => {
+    let resolvedAnimeId = animeId ? Number(animeId) : null;
+    let resolvedAnilistId = anilistId ? Number(anilistId) : null;
+    let resolvedTitle = String(title || '').slice(0, 200);
 
-  if (existing) {
-    await db.run(
-      `UPDATE recommendation_feedback SET
-         feedback_type = ?, reason_note = ?, context_json = ?, title = COALESCE(NULLIF(?, ''), title), updated_at = datetime('now')
-       WHERE id = ?`,
+    // Consistently reconcile anime_id <-> anilist_id so feedback for the same show never splits across two rows
+    if (resolvedAnimeId) {
+      const animeRow = await tx.get(
+        'SELECT id, anilist_id, title FROM anime WHERE id = ? AND user_id = ?',
+        resolvedAnimeId,
+        userId
+      );
+      if (animeRow) {
+        if (!resolvedAnilistId && animeRow.anilist_id) resolvedAnilistId = Number(animeRow.anilist_id);
+        if (!resolvedTitle) resolvedTitle = String(animeRow.title || '').slice(0, 200);
+      }
+    } else if (resolvedAnilistId) {
+      const animeRow = await tx.get(
+        'SELECT id, anilist_id, title FROM anime WHERE user_id = ? AND anilist_id = ? LIMIT 1',
+        userId,
+        resolvedAnilistId
+      );
+      if (animeRow) {
+        resolvedAnimeId = Number(animeRow.id);
+        if (!resolvedTitle) resolvedTitle = String(animeRow.title || '').slice(0, 200);
+      }
+    }
+
+    const targetKey = resolvedAnimeId
+      ? `anime:${resolvedAnimeId}`
+      : resolvedAnilistId
+      ? `anilist:${resolvedAnilistId}`
+      : `title:${resolvedTitle.trim().toLowerCase() || 'unknown'}`;
+
+    // Also absorb any legacy row keyed solely by anilist:<id> when the anime was later added to the user's library
+    if (resolvedAnimeId && resolvedAnilistId) {
+      await tx.run(
+        `DELETE FROM recommendation_feedback
+         WHERE user_id = ? AND target_key = ? AND target_key != ?`,
+        userId,
+        `anilist:${resolvedAnilistId}`,
+        targetKey
+      );
+    }
+
+    await tx.run(
+      `INSERT INTO recommendation_feedback (
+         user_id, anime_id, anilist_id, target_key, title, feedback_type, reason_note, context_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(user_id, target_key) DO UPDATE SET
+         anime_id = COALESCE(excluded.anime_id, recommendation_feedback.anime_id),
+         anilist_id = COALESCE(excluded.anilist_id, recommendation_feedback.anilist_id),
+         title = COALESCE(NULLIF(excluded.title, ''), recommendation_feedback.title),
+         feedback_type = excluded.feedback_type,
+         reason_note = excluded.reason_note,
+         context_json = excluded.context_json,
+         updated_at = datetime('now')`,
+      userId,
+      resolvedAnimeId,
+      resolvedAnilistId,
+      targetKey,
+      resolvedTitle,
       feedbackType,
       String(reasonNote || '').slice(0, 400),
-      JSON.stringify(context || {}),
-      String(title || '').slice(0, 200),
-      existing.id
+      JSON.stringify(context || {})
     );
-    return db.get('SELECT * FROM recommendation_feedback WHERE id = ?', existing.id);
-  }
 
-  const id = await db.insertReturningId(
-    `INSERT INTO recommendation_feedback (
-       user_id, anime_id, anilist_id, title, feedback_type, reason_note, context_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    userId,
-    animeId ? Number(animeId) : null,
-    anilistId ? Number(anilistId) : null,
-    String(title || '').slice(0, 200),
-    feedbackType,
-    String(reasonNote || '').slice(0, 400),
-    JSON.stringify(context || {})
-  );
+    if (resolvedAnilistId && ['not_interested', 'already_watched', 'not_my_taste'].includes(feedbackType)) {
+      await tx.run(
+        'UPDATE discovery_candidates SET dismissed = 1 WHERE user_id = ? AND anilist_id = ?',
+        userId,
+        resolvedAnilistId
+      );
+    }
 
-  // If external discovery candidate is dismissed via negative feedback, also mark discovery candidate dismissed
-  if (anilistId && ['not_interested', 'already_watched', 'not_my_taste'].includes(feedbackType)) {
-    await db.run(
-      'UPDATE discovery_candidates SET dismissed = 1 WHERE user_id = ? AND anilist_id = ?',
+    return tx.get(
+      'SELECT * FROM recommendation_feedback WHERE user_id = ? AND target_key = ?',
       userId,
-      Number(anilistId)
+      targetKey
     );
-  }
-
-  return db.get('SELECT * FROM recommendation_feedback WHERE id = ?', id);
+  });
 }
 
 export async function getRecommendationFeedbackForUser(userId) {

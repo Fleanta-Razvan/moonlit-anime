@@ -2,6 +2,7 @@ import db from '../db.js';
 import {
   buildCanonicalMediaId,
   resolveOrCreateCanonicalIdentity,
+  resolveCanonicalIdentityReadOnly,
   mapExternalToCanonicalEpisode,
 } from '../mapping/canonical.js';
 import {
@@ -14,6 +15,7 @@ import {
  * Keyed by canonical `(user_id, media_id, season_number, episode_number, session_number, provider, server_id)`.
  *
  * Guarantees:
+ * - When `dryRun === true`, executes a STRICTLY READ-ONLY path with ZERO database mutations.
  * - Repeated syncs and repeated webhooks NEVER create duplicate watch_history rows.
  * - Historical first_watched_at is ALWAYS preserved.
  * - Rewatch sessions NEVER overwrite previous viewing sessions.
@@ -36,17 +38,21 @@ export async function upsertCanonicalWatchEvent({
   playCount = 1,
   dryRun = false,
 }) {
-  const { canonical } = await resolveOrCreateCanonicalIdentity(anime);
+  const { canonical } = dryRun
+    ? await resolveCanonicalIdentityReadOnly(anime, { userId })
+    : await resolveOrCreateCanonicalIdentity(anime, { userId });
+
   const mapped = await mapExternalToCanonicalEpisode(
-    canonical.id,
+    canonical?.id || null,
     provider,
     externalSeason,
-    externalEpisode
+    externalEpisode,
+    { userId, animeId: anime.id, canonicalOverride: canonical }
   );
 
   const seasonNumber = Math.max(0, Number(mapped.canonical_season ?? externalSeason ?? 1));
   const episodeNumber = Math.max(1, Number(mapped.canonical_episode ?? externalEpisode ?? 1));
-  const mediaId = buildCanonicalMediaId({ ...anime, canonical_id: canonical.id });
+  const mediaId = buildCanonicalMediaId({ ...anime, canonical_id: canonical?.id || anime.canonical_id });
 
   const dur = Math.max(0, Math.round(Number(durationSec) || 0));
   const pos = Math.max(0, Math.round(Number(playbackPositionSec) || 0));

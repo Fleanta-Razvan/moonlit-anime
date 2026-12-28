@@ -2,6 +2,7 @@ import multer from 'multer';
 import db, {
   getAllAnimeForUser,
   getAnimeByIdForUser,
+  getAppConfig,
   getUserDealbreakers,
   getIntegrationSettings,
   getRatingHistoryForAnime,
@@ -84,8 +85,8 @@ const backupUpload = multer({
 async function canUseArrDownloads(user) {
   if (!user) return false;
   if (user.role === 'admin') return true;
-  const settings = await getIntegrationSettings();
-  return settings.arr_allow_non_admin === 'true';
+  const allow = await getAppConfig('allow_non_admin_arr', 'false');
+  return allow === 'true';
 }
 
 export function registerV6Routes(app) {
@@ -310,9 +311,9 @@ export function registerV6Routes(app) {
     }
   });
 
-  app.post('/api/integrations/refresh-libraries', requireAuth, async (_req, res, next) => {
+  app.post('/api/integrations/refresh-libraries', requireAdmin, async (req, res, next) => {
     try {
-      const result = await triggerMediaServerRefresh();
+      const result = await triggerMediaServerRefresh({ userId: req.user.id });
       res.json(result);
     } catch (err) {
       next(err);
@@ -340,7 +341,7 @@ export function registerV6Routes(app) {
     try {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
-      const { canonical } = await resolveOrCreateCanonicalIdentity(anime);
+      const { canonical } = await resolveOrCreateCanonicalIdentity(anime, { userId: req.user.id });
       const history = await getCanonicalMappingHistory(canonical.id);
       res.json({ canonicalId: canonical.id, history });
     } catch (err) {
@@ -352,7 +353,21 @@ export function registerV6Routes(app) {
     try {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
-      const { canonical } = await resolveOrCreateCanonicalIdentity(anime);
+      // Non-admin users can only clear their own personal override; global canonical rollback requires admin
+      if (req.user.role !== 'admin') {
+        if (req.body?.scope === 'personal' || !req.body?.historyId) {
+          await db.run(
+            'DELETE FROM user_canonical_overrides WHERE user_id = ? AND anime_id = ?',
+            req.user.id,
+            anime.id
+          );
+          return res.json({ ok: true, scope: 'personal', cleared: true });
+        }
+        return res.status(403).json({
+          error: 'Only administrators can roll back shared global canonical mappings.',
+        });
+      }
+      const { canonical } = await resolveOrCreateCanonicalIdentity(anime, { userId: req.user.id });
       const historyId = Number(req.body?.historyId);
       if (!historyId) return res.status(400).json({ error: 'historyId is required.' });
       const result = await rollbackCanonicalMapping(canonical.id, historyId, req.user.id, anime.id);

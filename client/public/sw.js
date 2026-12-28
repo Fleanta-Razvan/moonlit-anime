@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moonlit-anime-shell-v18-v6-offline-pwa';
+const CACHE_NAME = 'moonlit-anime-shell-v19-account-isolated-pwa';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

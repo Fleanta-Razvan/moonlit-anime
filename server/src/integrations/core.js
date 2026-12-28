@@ -6,7 +6,7 @@ import db, {
   getIntegrationInstanceWithSecret,
   safeJsonParse,
 } from '../db.js';
-import { validateOutboundUrl } from '../security.js';
+import { validateOutboundUrl, validateOutboundUrlWithDns } from '../security.js';
 
 /**
  * Redacts API keys, Plex tokens, bearer tokens, and passwords from error strings and diagnostic exports.
@@ -38,7 +38,8 @@ export function joinServiceUrl(baseUrl, endpoint) {
 
 /**
  * Performs a resilient HTTP/HTTPS request for any media/acquisition integration:
- * - SSRF-validated outbound URL
+ * - DNS-resolving SSRF validation on initial URL AND every HTTP 3xx redirect hop (max 3 hops)
+ * - Disables blind automatic redirects (`redirect: 'manual'`) to prevent redirect-based SSRF
  * - Custom ports, URL base paths, reverse proxies & HTTPS
  * - Scoped per-instance self-signed TLS support (`allowInsecureTls`) without touching process-wide TLS settings
  * - Configurable timeout + exponential backoff with jitter on transient 5xx/network failures
@@ -54,77 +55,110 @@ export async function integrationHttpRequest({
   allowInsecureTls = false,
   retries = 1,
   expectJson = true,
+  maxRedirects = 3,
+  ssrfOptions = {},
 }) {
-  const validatedUrl = validateOutboundUrl(url, fieldName);
-  const parsedUrl = new URL(validatedUrl);
-  const isHttps = parsedUrl.protocol === 'https:';
-
+  const { url: initialValidatedUrl } = await validateOutboundUrlWithDns(url, fieldName, ssrfOptions);
   let attempt = 0;
   let lastErr = null;
+
+  const executeSingleHop = async (targetUrl, reqMethod, reqHeaders, reqBody) => {
+    const parsedUrl = new URL(targetUrl);
+    const isHttps = parsedUrl.protocol === 'https:';
+
+    if (isHttps && allowInsecureTls) {
+      return new Promise((resolve, reject) => {
+        const agent = new https.Agent({ rejectUnauthorized: false });
+        const req = https.request(
+          parsedUrl,
+          {
+            method: reqMethod,
+            headers: reqHeaders,
+            agent,
+            timeout: timeoutMs,
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              resolve({
+                status: res.statusCode || 0,
+                headers: res.headers || {},
+                text: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          }
+        );
+        req.on('timeout', () => {
+          req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+        });
+        req.on('error', reject);
+        if (reqBody !== undefined && reqBody !== null) {
+          req.write(typeof reqBody === 'string' || Buffer.isBuffer(reqBody) ? reqBody : JSON.stringify(reqBody));
+        }
+        req.end();
+      });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(targetUrl, {
+        method: reqMethod,
+        headers: reqHeaders,
+        redirect: 'manual',
+        body:
+          reqBody === undefined || reqBody === null
+            ? undefined
+            : typeof reqBody === 'string' || Buffer.isBuffer(reqBody) || reqBody instanceof URLSearchParams
+            ? reqBody
+            : JSON.stringify(reqBody),
+        signal: controller.signal,
+      });
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        text: await res.text(),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   while (attempt <= retries) {
     const startMs = performance.now();
     try {
+      let currentUrl = initialValidatedUrl;
+      let currentMethod = method;
+      let currentBody = body;
+      let hop = 0;
       let status = 0;
       let resHeaders = {};
       let rawText = '';
 
-      if (isHttps && allowInsecureTls) {
-        // Scoped self-signed TLS agent ONLY for explicitly configured homelab instances
-        const result = await new Promise((resolve, reject) => {
-          const agent = new https.Agent({ rejectUnauthorized: false });
-          const req = https.request(
-            parsedUrl,
-            {
-              method,
-              headers,
-              agent,
-              timeout: timeoutMs,
-            },
-            (res) => {
-              const chunks = [];
-              res.on('data', (c) => chunks.push(c));
-              res.on('end', () => {
-                resolve({
-                  status: res.statusCode || 0,
-                  headers: res.headers || {},
-                  text: Buffer.concat(chunks).toString('utf8'),
-                });
-              });
-            }
-          );
-          req.on('timeout', () => {
-            req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
-          });
-          req.on('error', reject);
-          if (body !== undefined && body !== null) {
-            req.write(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
-          }
-          req.end();
-        });
-        status = result.status;
-        resHeaders = result.headers;
-        rawText = result.text;
-      } else {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          const res = await fetch(validatedUrl, {
-            method,
-            headers,
-            body:
-              body === undefined || body === null
-                ? undefined
-                : typeof body === 'string' || Buffer.isBuffer(body) || body instanceof URLSearchParams
-                ? body
-                : JSON.stringify(body),
-            signal: controller.signal,
-          });
-          status = res.status;
-          resHeaders = Object.fromEntries(res.headers.entries());
-          rawText = await res.text();
-        } finally {
-          clearTimeout(timer);
+      while (true) {
+        const hopRes = await executeSingleHop(currentUrl, currentMethod, headers, currentBody);
+        status = hopRes.status;
+        resHeaders = hopRes.headers;
+        rawText = hopRes.text;
+
+        const isRedirect = [301, 302, 303, 307, 308].includes(status);
+        const location = resHeaders.location || resHeaders.Location;
+        if (!isRedirect || !location) break;
+
+        if (hop >= maxRedirects) {
+          const rErr = new Error(`Too many redirects (>${maxRedirects}) for ${fieldName}.`);
+          rErr.status = 400;
+          throw rErr;
+        }
+        hop += 1;
+        const resolvedNext = new URL(String(location), currentUrl).toString();
+        // Re-validate redirect target via DNS-resolving SSRF guard before following
+        const { url: safeNext } = await validateOutboundUrlWithDns(resolvedNext, `${fieldName} redirect`, ssrfOptions);
+        currentUrl = safeNext;
+        if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
+          currentMethod = 'GET';
+          currentBody = undefined;
         }
       }
 
@@ -167,7 +201,8 @@ export async function integrationHttpRequest({
     } catch (err) {
       lastErr = err;
       const isTimeout = err?.name === 'AbortError' || String(err?.message || '').includes('timed out');
-      const isNet = !err?.status || err.status >= 500;
+      const isSsrfOrRedirect = /Blocked|Too many redirects|Invalid URL|DNS resolution/i.test(String(err?.message || ''));
+      const isNet = !isSsrfOrRedirect && (!err?.status || err.status >= 500);
       if (attempt < retries && (isTimeout || isNet)) {
         attempt += 1;
         const jitter = Math.floor(Math.random() * 250);
@@ -646,15 +681,17 @@ export async function getMediaAvailabilityForAnime(userId, animeId) {
 }
 
 /**
- * Computes the unified, strictly separated 7-state availability model for an anime:
- * 1. monitored  2. missing  3. downloading  4. imported (Arr)  5. indexed (Media server)  6. playable  7. watched
+ * Computes the unified, strictly separated 10-state canonical availability model for an anime:
+ * 1. monitored  2. missing  3. requested  4. searching  5. downloading
+ * 6. downloaded (pending import)  7. imported (Arr)  8. indexed (Media server)  9. playable  10. watched
  *
- * Never equates Sonarr/Radarr `hasFile` with media-server `playable`!
+ * Strictly excludes specials, duplicate copies, unmapped files, and unknown totals from corrupting
+ * regular episode availability percentages, and NEVER equates Arr `hasFile` with media-server `playable`!
  */
 export async function buildUnifiedAnimeAvailability(
   userId,
   anime,
-  { arrDetails = null, activeDownloads = [], episodesProgress = [] } = {}
+  { arrDetails = null, activeDownloads = [], episodesProgress = [], searchingKeys = new Set() } = {}
 ) {
   const indexedRows = await getMediaAvailabilityForAnime(userId, anime.id);
   const isMovie = String(anime.format || '').toUpperCase() === 'MOVIE';
@@ -723,7 +760,10 @@ export async function buildUnifiedAnimeAvailability(
     downloadByKey.set(key, dl);
   }
 
-  // Build per-item 7-state rows
+  const isRequestedSeries =
+    anime.arr_status === 'REQUESTED' || Boolean(arrDetails?.inLibrary);
+
+  // Build per-item 10-state rows
   const items = [];
   if (isMovie) {
     const copies = indexedByKey.get('movie:1') || [];
@@ -733,6 +773,9 @@ export async function buildUnifiedAnimeAvailability(
     const monitored = Boolean(arrDetails?.monitored ?? anime.sonarr_monitored);
     const dl = downloadByKey.get('movie:1') || downloadByKey.get('series') || null;
     const downloading = Boolean(dl && ['queued', 'downloading', 'paused'].includes(dl.status));
+    const downloaded = Boolean(dl && (dl.pendingImport || (dl.status === 'completed' && !imported)));
+    const searching = Boolean(searchingKeys?.has?.('movie:1') || anime.arr_status === 'SEARCHING');
+    const requested = Boolean((isRequestedSeries || monitored) && !imported && !indexed);
     const watched = Boolean(anime.watch_status === 'completed' || watchedByKey.get('movie:1')?.watched);
     const missing = !indexed && !imported && !downloading;
 
@@ -742,7 +785,18 @@ export async function buildUnifiedAnimeAvailability(
       seasonNumber: 1,
       episodeNumber: 1,
       title: anime.title,
-      states: { monitored, missing, downloading, imported, indexed, playable, watched },
+      states: {
+        monitored,
+        missing,
+        requested,
+        searching,
+        downloading,
+        downloaded,
+        imported,
+        indexed,
+        playable,
+        watched,
+      },
       unindexedImport: imported && !indexed,
       duplicateCopies: copies.reduce((s, c) => s + c.copy_count, 0),
       copies,
@@ -784,7 +838,7 @@ export async function buildUnifiedAnimeAvailability(
       }
     }
 
-    // Fill up to known episodes_total for Season 1 if neither Sonarr nor Plex/JF had all episodes
+    // Fill up to known episodes_total for targetSeason if neither Sonarr nor Plex/JF had all episodes
     const knownTotal = Math.min(200, Number(anime.episodes_total || 0));
     const targetSeason = Number(arrDetails?.targetSeason || 1);
     if (knownTotal > 0 && arrEps.length === 0) {
@@ -817,6 +871,9 @@ export async function buildUnifiedAnimeAvailability(
       const monitored = entry.monitored;
       const dl = downloadByKey.get(k) || null;
       const downloading = Boolean(dl && ['queued', 'downloading', 'paused'].includes(dl.status));
+      const downloaded = Boolean(dl && (dl.pendingImport || (dl.status === 'completed' && !imported)));
+      const searching = Boolean(searchingKeys?.has?.(k) || anime.arr_status === 'SEARCHING');
+      const requested = Boolean((monitored || isRequestedSeries) && !imported && !indexed);
       const wInfo = watchedByKey.get(k);
       const watched = Boolean(
         wInfo?.watched ||
@@ -832,7 +889,18 @@ export async function buildUnifiedAnimeAvailability(
         title: entry.title,
         sonarrEpisodeId: entry.sonarrEpisodeId,
         airDateUtc: entry.airDateUtc,
-        states: { monitored, missing, downloading, imported, indexed, playable, watched },
+        states: {
+          monitored,
+          missing,
+          requested,
+          searching,
+          downloading,
+          downloaded,
+          imported,
+          indexed,
+          playable,
+          watched,
+        },
         unindexedImport: imported && !indexed,
         duplicateCopies: copies.reduce((s, c) => s + c.copy_count, 0),
         copies,
@@ -841,13 +909,20 @@ export async function buildUnifiedAnimeAvailability(
     }
   }
 
+  // Strictly separate regular canonical episodes vs Season 0 specials; count unique episodes (never duplicate copies!)
   const regularItems = items.filter((i) => i.mediaType !== 'special');
   const specialItems = items.filter((i) => i.mediaType === 'special');
-  const denom = Math.max(regularItems.length, Number(anime.episodes_total || 0), isMovie ? 1 : 0);
+  const knownExpected = isMovie ? 1 : Number(anime.episodes_total || 0);
+  const totalExpected = knownExpected > 0 ? Math.max(knownExpected, regularItems.length) : regularItems.length;
+  const totalKnown = knownExpected > 0 || regularItems.length > 0;
+
   const playableRegular = regularItems.filter((i) => i.states.playable).length;
   const importedRegular = regularItems.filter((i) => i.states.imported).length;
   const missingRegular = regularItems.filter((i) => i.states.missing).length;
+  const requestedRegular = regularItems.filter((i) => i.states.requested).length;
+  const searchingRegular = regularItems.filter((i) => i.states.searching).length;
   const downloadingCount = items.filter((i) => i.states.downloading).length;
+  const downloadedCount = items.filter((i) => i.states.downloaded).length;
   const unindexedImportsCount = items.filter((i) => i.unindexedImport).length;
   const watchedCount = regularItems.filter((i) => i.states.watched).length;
 
@@ -856,17 +931,22 @@ export async function buildUnifiedAnimeAvailability(
     format: anime.format,
     servers: [...serversMap.values()],
     summary: {
-      totalExpected: denom,
+      totalExpected,
+      totalKnown,
       monitoredCount: regularItems.filter((i) => i.states.monitored).length,
       missingCount: missingRegular,
+      requestedCount: requestedRegular,
+      searchingCount: searchingRegular,
       downloadingCount,
+      downloadedCount,
       importedCount: importedRegular,
       indexedCount: regularItems.filter((i) => i.states.indexed).length,
       playableCount: playableRegular,
       watchedCount,
       specialsPlayableCount: specialItems.filter((i) => i.states.playable).length,
       specialsMissingCount: specialItems.filter((i) => i.states.missing).length,
-      availabilityPct: denom > 0 ? Math.min(100, Math.round((playableRegular / denom) * 100)) : 0,
+      availabilityPct:
+        totalKnown && totalExpected > 0 ? Math.min(100, Math.round((playableRegular / totalExpected) * 100)) : null,
       unindexedImportsCount,
       duplicateItemsCount,
       inaccessibleCount,

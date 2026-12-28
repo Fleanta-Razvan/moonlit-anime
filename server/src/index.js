@@ -23,8 +23,13 @@ import db, {
   findUserIdByCalendarToken,
   upsertEpisodeRating,
   recordRatingHistory,
+  SECRET_INTEGRATION_KEYS,
 } from './db.js';
-import { validateOutboundUrl, createOriginGuardMiddleware } from './security.js';
+import {
+  validateOutboundUrl,
+  createOriginGuardMiddleware,
+  recoverPendingKeyRotation,
+} from './security.js';
 import {
   hashPassword,
   verifyPassword,
@@ -33,6 +38,7 @@ import {
   requireAuth,
   requireAdmin,
   validateCredentials,
+  MIN_PASSWORD_LENGTH,
   getAuthStatus,
   revokeOtherUserSessions,
   createAuthRateLimiter,
@@ -77,6 +83,7 @@ import {
   scrobblePlexProgress,
   buildPlexDeepLink,
 } from './integrations/plex.js';
+import { scrobbleJellyfinProgress } from './integrations/jellyfin.js';
 import { testArrConnection, requestAnimeViaArr } from './integrations/arr.js';
 import { sendNotification } from './integrations/notifications.js';
 import { refreshWeeklyDiscovery, getDiscoveryCandidates } from './discovery.js';
@@ -84,6 +91,7 @@ import { refreshAiringSchedule, getUpcomingCalendar, buildCalendarIcs } from './
 import { startBackgroundScheduler, stopBackgroundScheduler, restartMediaPolling } from './scheduler.js';
 import { registerV5Routes } from './routes/v5Routes.js';
 import { registerV6Routes } from './routes/v6Routes.js';
+import { registerMediaCenterRoutes } from './routes/mediaCenterRoutes.js';
 import { getAllSubRatingsForUser } from './ratings/templates.js';
 import { getAllWatchSessionsForUser } from './rewatches/sessions.js';
 import { getUserTasteProfile } from './ai/tasteProfile.js';
@@ -107,6 +115,9 @@ const BUILD_TIME = process.env.BUILD_TIME || new Date().toISOString();
 const DEFAULT_CSV_PATH = process.env.SEED_CSV_PATH || '';
 
 await initDatabase();
+await recoverPendingKeyRotation(SECRET_INTEGRATION_KEYS).catch((err) => {
+  console.error('[Security] Key rotation recovery warning:', err.message);
+});
 
 const totalAnimeRow = await db.get('SELECT COUNT(*) as c FROM anime');
 if (Number(totalAnimeRow?.c || 0) === 0 && DEFAULT_CSV_PATH && fs.existsSync(DEFAULT_CSV_PATH)) {
@@ -118,8 +129,16 @@ if (Number(totalAnimeRow?.c || 0) === 0 && DEFAULT_CSV_PATH && fs.existsSync(DEF
   }
 }
 
+function parseTrustProxySetting(raw) {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (!val || val === 'false' || val === '0') return false;
+  if (val === 'true') return true;
+  if (/^\d+$/.test(val)) return Number(val);
+  return String(raw).trim();
+}
+
 const app = express();
-app.set('trust proxy', 1);
+app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -176,10 +195,18 @@ const authRateLimiter = createAuthRateLimiter({ windowMs: 15 * 60 * 1000, maxAtt
 
 app.get('/api/health', async (_req, res, next) => {
   try {
-    const [usersRow, animeRow, dbOk] = await Promise.all([
+    const dbOk = await db.healthCheck();
+    const isProd = process.env.NODE_ENV === 'production';
+    if (isProd) {
+      return res.json({
+        status: dbOk ? 'ok' : 'degraded',
+        version: PKG_VERSION,
+        dialect: DB_DIALECT,
+      });
+    }
+    const [usersRow, animeRow] = await Promise.all([
       db.get('SELECT COUNT(*) as c FROM users'),
       db.get('SELECT COUNT(*) as c FROM anime'),
-      db.healthCheck(),
     ]);
     res.json({
       status: dbOk ? 'ok' : 'degraded',
@@ -301,8 +328,10 @@ app.post('/api/auth/logout', async (req, res, next) => {
 app.put('/api/auth/password', requireAuth, async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
-    if (!currentPassword || !newPassword || String(newPassword).length < 6) {
-      return res.status(400).json({ error: 'Current password and new password (6+ chars) are required.' });
+    if (!currentPassword || !newPassword || String(newPassword).length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        error: `Current password and new password (${MIN_PASSWORD_LENGTH}+ chars) are required.`,
+      });
     }
     const row = await db.get('SELECT password_hash FROM users WHERE id = ?', req.user.id);
     if (!row || !verifyPassword(currentPassword, row.password_hash)) {
@@ -1253,8 +1282,13 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
     }
 
     const updated = await getAnimeByIdForUser(id, req.user.id);
-    if (episodesWatched > existing.episodes_watched && existing.plex_rating_key) {
-      scrobblePlexProgress(existing, episodesWatched).catch(() => {});
+    if (episodesWatched > existing.episodes_watched) {
+      if (existing.plex_rating_key) {
+        scrobblePlexProgress(existing, episodesWatched).catch(() => {});
+      }
+      if (existing.jellyfin_item_id) {
+        scrobbleJellyfinProgress(existing, episodesWatched, req.user.id).catch(() => {});
+      }
     }
 
     const noteFields = [
@@ -1731,6 +1765,25 @@ app.put('/api/integrations/settings', requireAdmin, async (req, res) => {
     'email_webhook_token',
     'email_to',
     'arr_release_prefs',
+    'arr_upgrade_prefs',
+    'plex_allow_insecure_tls',
+    'jellyfin_allow_insecure_tls',
+    'emby_allow_insecure_tls',
+    'sonarr_allow_insecure_tls',
+    'radarr_allow_insecure_tls',
+    'prowlarr_url',
+    'prowlarr_api_key',
+    'prowlarr_allow_insecure_tls',
+    'bazarr_url',
+    'bazarr_api_key',
+    'bazarr_allow_insecure_tls',
+    'seerr_url',
+    'seerr_api_key',
+    'seerr_allow_insecure_tls',
+    'qbittorrent_url',
+    'qbittorrent_username',
+    'qbittorrent_password',
+    'qbittorrent_allow_insecure_tls',
     'backup_schedule_enabled',
     'backup_retention_count',
   ];
@@ -2008,8 +2061,13 @@ app.put('/api/anime/:id/episode-rating', requireAuth, async (req, res, next) => 
     }
 
     const updated = await getAnimeByIdForUser(id, req.user.id);
-    if (nextWatched > existing.episodes_watched && existing.plex_rating_key) {
-      scrobblePlexProgress(existing, nextWatched).catch(() => {});
+    if (nextWatched > existing.episodes_watched) {
+      if (existing.plex_rating_key) {
+        scrobblePlexProgress(existing, nextWatched).catch(() => {});
+      }
+      if (existing.jellyfin_item_id) {
+        scrobbleJellyfinProgress(existing, nextWatched, req.user.id).catch(() => {});
+      }
     }
 
     const [allAnime, dealbreakers, signalContext, episodes] = await Promise.all([
@@ -2262,7 +2320,10 @@ registerV5Routes(app);
 // Register all v6 evolution routes (Emby, Multi-Instance, Security, Backups, Lists, Bulk, Goals, Relations, NL Discovery, Analytics, Journal, Comparison)
 registerV6Routes(app);
 
-// Clean JSON error handler
+// Register Media Center & Unified Media Integration routes (7-State Availability, Multi-Instance Health, Bulk/Franchise Arr, Quality Upgrades, Optional Extras)
+registerMediaCenterRoutes(app);
+
+// Clean JSON error handler (redacts raw internal 500 exception messages in production)
 app.use((err, req, res, next) => {
   if (!err) return next();
   if (err.type === 'entity.parse.failed') {
@@ -2272,8 +2333,12 @@ app.use((err, req, res, next) => {
     return res.status(413).json({ error: 'Uploaded file exceeds the size limit.' });
   }
   if (req.path.startsWith('/api')) {
+    const status = Number(err.status) || 500;
     console.error('[API Error]', req.method, req.path, err.message);
-    return res.status(err.status || 500).json({ error: err.message || 'Internal server error' });
+    const isProd = process.env.NODE_ENV === 'production';
+    const safeMessage =
+      status >= 500 && isProd ? 'Internal server error' : err.message || 'Internal server error';
+    return res.status(status).json({ error: safeMessage });
   }
   return next(err);
 });
@@ -2295,8 +2360,11 @@ const server = app.listen(PORT, HOST, () => {
   startBackgroundScheduler().catch((err) => console.error('[Scheduler] Start error:', err.message));
 });
 
+let shuttingDown = false;
 const gracefulShutdown = async () => {
-  stopBackgroundScheduler();
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await stopBackgroundScheduler().catch(() => {});
   server.close(() => {
     db.close().finally(() => process.exit(0));
   });

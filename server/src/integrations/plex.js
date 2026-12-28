@@ -10,11 +10,24 @@ import db, {
 import { fetchExternalAnimeDetailsByTitle } from '../anilist.js';
 import { sendNotification } from './notifications.js';
 import { upsertCanonicalWatchEvent, reconcileAnimeProgressFromHistory } from './mediaSync.js';
+import { tokenJaccard } from '../mapping/canonical.js';
+import {
+  integrationHttpRequest,
+  joinServiceUrl,
+  normalizeServiceUrl,
+  resolveInstancesForService,
+  recordInstanceHealth,
+  logMediaActivity,
+  upsertSyncCursor,
+  upsertMediaAvailabilityRecord,
+  markRemovedMediaForServer,
+  redactSecrets,
+} from './core.js';
 
 const activePlexSyncs = new Map();
 
 function normalizeBaseUrl(url) {
-  return String(url || '').trim().replace(/\/+$/, '');
+  return normalizeServiceUrl(url);
 }
 
 function cleanPlexToken(token) {
@@ -32,46 +45,292 @@ function normalizeTitle(str) {
     .trim();
 }
 
-async function plexFetchJson(baseUrl, token, endpoint, timeoutMs = 10000) {
-  const url = `${normalizeBaseUrl(baseUrl)}${endpoint}`;
+async function plexRequest(baseUrl, token, endpoint, opts = {}) {
+  const options = typeof opts === 'number' ? { timeoutMs: opts } : opts || {};
   const cleanTok = cleanPlexToken(token);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'X-Plex-Token': cleanTok,
-        'X-Plex-Product': 'Moonlit Anime',
-        'X-Plex-Client-Identifier': 'moonlit-anime-homelab',
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Plex HTTP ${res.status}`);
-    }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  const url = joinServiceUrl(baseUrl, endpoint);
+  return integrationHttpRequest({
+    url,
+    fieldName: 'plex_url',
+    method: options.method || 'GET',
+    headers: {
+      Accept: 'application/json',
+      'X-Plex-Token': cleanTok,
+      'X-Plex-Product': 'Moonlit Anime',
+      'X-Plex-Version': '6.1.0',
+      'X-Plex-Client-Identifier': 'moonlit-anime-homelab',
+      ...(options.headers || {}),
+    },
+    timeoutMs: options.timeoutMs || 12000,
+    allowInsecureTls: Boolean(options.allowInsecureTls),
+    retries: options.retries ?? 1,
+    expectJson: options.expectJson !== false,
+  });
 }
 
-export async function testPlexConnection({ url, token }) {
+async function plexFetchJson(baseUrl, token, endpoint, opts = 12000) {
+  const res = await plexRequest(baseUrl, token, endpoint, opts);
+  return res.data;
+}
+
+function normalizeResolutionLabel(videoResolution, height) {
+  const raw = String(videoResolution || '').toLowerCase();
+  if (raw === '4k' || raw === '2160' || Number(height) >= 2000) return '4K';
+  if (raw === '1080' || Number(height) >= 1000) return '1080p';
+  if (raw === '720' || Number(height) >= 680) return '720p';
+  if (raw === '576' || raw === '480' || raw === 'sd' || (Number(height) > 0 && Number(height) < 680)) return '480p';
+  return raw ? (raw.endsWith('p') ? raw : `${raw}p`) : '';
+}
+
+function normalizeVideoCodecLabel(codec) {
+  const c = String(codec || '').toLowerCase();
+  if (!c) return '';
+  if (c.includes('hevc') || c.includes('265')) return 'HEVC';
+  if (c.includes('av1')) return 'AV1';
+  if (c.includes('h264') || c.includes('264') || c === 'avc') return 'H.264';
+  if (c.includes('vp9')) return 'VP9';
+  return c.toUpperCase();
+}
+
+/**
+ * Extracts full video/audio/subtitle/HDR/file/accessibility/duplicate-copy traits from a Plex Metadata node.
+ */
+export function extractPlexMediaTraits(mediaNode) {
+  const audioLanguages = new Set();
+  const audioCodecs = new Set();
+  const subtitleLanguages = new Set();
+  let hasEnglish = false;
+  let resolution = '';
+  let videoCodec = '';
+  let hdrFormat = '';
+  let filePath = '';
+  let fileSizeBytes = 0;
+  let accessible = true;
+  let sawPart = false;
+
+  const mediaList = Array.isArray(mediaNode?.Media) ? mediaNode.Media : [];
+  const copyCount = Math.max(1, mediaList.length);
+
+  for (const m of mediaList) {
+    if (!resolution) resolution = normalizeResolutionLabel(m.videoResolution, m.height);
+    if (!videoCodec) videoCodec = normalizeVideoCodecLabel(m.videoCodec);
+    if (m.audioCodec) audioCodecs.add(String(m.audioCodec).toUpperCase());
+
+    const parts = Array.isArray(m.Part) ? m.Part : [];
+    for (const p of parts) {
+      sawPart = true;
+      if (!filePath && p.file) filePath = String(p.file);
+      if (!fileSizeBytes && p.size) fileSizeBytes = Number(p.size || 0);
+      if (p.accessible === false || p.accessible === 0 || p.exists === false || p.exists === 0) {
+        accessible = false;
+      }
+
+      const streams = Array.isArray(p.Stream) ? p.Stream : [];
+      for (const s of streams) {
+        const sType = Number(s.streamType);
+        if (sType === 1) {
+          if (!resolution && s.height) resolution = normalizeResolutionLabel('', s.height);
+          if (!videoCodec && s.codec) videoCodec = normalizeVideoCodecLabel(s.codec);
+          const disp = String(s.displayTitle || s.extendedDisplayTitle || '').toLowerCase();
+          if (s.DOVIPresent || s.DOVIProfile || disp.includes('dolby vision') || disp.includes('dovi')) {
+            hdrFormat = 'Dolby Vision';
+          } else if (
+            !hdrFormat &&
+            (String(s.colorTrc || '').toLowerCase() === 'smpte2084' || disp.includes('hdr10'))
+          ) {
+            hdrFormat = 'HDR10';
+          } else if (!hdrFormat && (disp.includes('hdr') || String(s.colorTrc || '').toLowerCase() === 'arib-std-b67')) {
+            hdrFormat = 'HDR';
+          } else if (!hdrFormat && Number(s.bitDepth) === 10) {
+            hdrFormat = '10-bit';
+          }
+        } else if (sType === 2) {
+          if (s.codec) audioCodecs.add(String(s.codec).toUpperCase());
+          const code = String(s.languageCode || s.languageTag || '').toLowerCase();
+          const lang = String(s.language || s.displayTitle || '').toLowerCase();
+          if (code) audioLanguages.add(code);
+          else if (lang) audioLanguages.add(lang);
+          if (code === 'eng' || code === 'en' || lang.includes('english') || /\beng\b/.test(lang)) {
+            hasEnglish = true;
+          }
+        } else if (sType === 3) {
+          const code = String(s.languageCode || s.languageTag || '').toLowerCase();
+          const lang = String(s.language || s.displayTitle || '').toLowerCase();
+          if (code) subtitleLanguages.add(code);
+          else if (lang) subtitleLanguages.add(lang);
+        }
+      }
+    }
+  }
+
+  return {
+    hasEnglish: audioLanguages.size === 0 ? null : hasEnglish,
+    languages: [...audioLanguages],
+    audioLanguages: [...audioLanguages],
+    audioCodecs: [...audioCodecs],
+    subtitleLanguages: [...subtitleLanguages],
+    resolution,
+    videoCodec,
+    hdrFormat,
+    filePath,
+    fileSizeBytes,
+    accessible: sawPart ? accessible : true,
+    copyCount,
+  };
+}
+
+export async function testPlexConnection({ url, token, allowInsecureTls = false }) {
   const cleanUrl = normalizeBaseUrl(url);
   if (!cleanUrl || !token) throw new Error('Plex URL and X-Plex-Token are required.');
 
-  const identity = await plexFetchJson(cleanUrl, token, '/identity');
-  const machineId = identity?.MediaContainer?.machineIdentifier || '';
-  const serverVersion = identity?.MediaContainer?.version || '';
+  const idRes = await plexRequest(cleanUrl, token, '/identity', { allowInsecureTls, retries: 0 });
+  const machineId = idRes.data?.MediaContainer?.machineIdentifier || '';
+  const serverVersion = idRes.data?.MediaContainer?.version || '';
 
-  const sectionsData = await plexFetchJson(cleanUrl, token, '/library/sections');
-  const sections = (sectionsData?.MediaContainer?.Directory || []).map((d) => ({
-    id: String(d.key),
-    title: d.title,
-    type: d.type,
-  }));
+  const sectionsRes = await plexRequest(cleanUrl, token, '/library/sections', { allowInsecureTls, retries: 0 });
+  const dirs = sectionsRes.data?.MediaContainer?.Directory || [];
+  const sections = [];
 
-  return { ok: true, machineId, serverVersion, sections };
+  for (const d of dirs) {
+    let itemCount = null;
+    try {
+      const countData = await plexFetchJson(
+        cleanUrl,
+        token,
+        `/library/sections/${encodeURIComponent(d.key)}/all?X-Plex-Container-Start=0&X-Plex-Container-Size=0`,
+        { allowInsecureTls, retries: 0, timeoutMs: 5000 }
+      );
+      if (countData?.MediaContainer?.totalSize !== undefined) {
+        itemCount = Number(countData.MediaContainer.totalSize);
+      }
+    } catch {
+      // Optional count enhancement
+    }
+    sections.push({
+      id: String(d.key),
+      title: d.title,
+      type: d.type,
+      refreshing: Boolean(d.refreshing),
+      updatedAt: d.updatedAt ? new Date(Number(d.updatedAt) * 1000).toISOString() : null,
+      itemCount,
+    });
+  }
+
+  return {
+    ok: true,
+    machineId,
+    serverVersion,
+    latencyMs: idRes.latencyMs,
+    sections,
+  };
+}
+
+export async function getPlexActiveSessions({ url, token, allowInsecureTls = false }) {
+  try {
+    const data = await plexFetchJson(url, token, '/status/sessions', {
+      allowInsecureTls,
+      timeoutMs: 6000,
+      retries: 0,
+    });
+    const list = data?.MediaContainer?.Metadata || [];
+    return list.map((s) => {
+      const dur = Number(s.duration || 0);
+      const off = Number(s.viewOffset || 0);
+      return {
+        sessionKey: String(s.sessionKey || s.ratingKey || ''),
+        provider: 'plex',
+        user: s.User?.title || 'Unknown',
+        title: s.title || '',
+        seriesTitle: s.grandparentTitle || (s.type === 'movie' ? s.title : ''),
+        seasonNumber: s.parentIndex !== undefined ? Number(s.parentIndex) : null,
+        episodeNumber: s.index !== undefined ? Number(s.index) : null,
+        type: s.type || 'episode',
+        state: String(s.Player?.state || 'playing').toLowerCase(),
+        client: s.Player?.product || s.Player?.title || 'Plex Client',
+        progressPct: dur > 0 ? Math.min(100, Math.round((off / dur) * 100)) : 0,
+        transcoding: Boolean(s.TranscodeSession),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function getPlexServerDiagnostics(instance) {
+  try {
+    const conn = await testPlexConnection({
+      url: instance.url,
+      token: instance.secret,
+      allowInsecureTls: instance.allow_insecure_tls,
+    });
+    const activeSessions = await getPlexActiveSessions({
+      url: instance.url,
+      token: instance.secret,
+      allowInsecureTls: instance.allow_insecure_tls,
+    });
+    if (instance.id > 0) {
+      await recordInstanceHealth(instance.id, {
+        status: 'ok',
+        version: conn.serverVersion,
+        latencyMs: conn.latencyMs,
+        error: null,
+      });
+    }
+    return {
+      ok: true,
+      provider: 'plex',
+      instanceId: instance.id,
+      name: instance.name,
+      url: instance.url,
+      machineId: conn.machineId,
+      serverVersion: conn.serverVersion,
+      latencyMs: conn.latencyMs,
+      libraries: conn.sections,
+      scanning: conn.sections.some((s) => s.refreshing),
+      activeSessions,
+      error: null,
+    };
+  } catch (err) {
+    const cleanErr = redactSecrets(err.message);
+    if (instance.id > 0) {
+      await recordInstanceHealth(instance.id, { status: 'error', error: cleanErr });
+    }
+    return {
+      ok: false,
+      provider: 'plex',
+      instanceId: instance.id,
+      name: instance.name,
+      url: instance.url,
+      machineId: instance.config?.machineId || '',
+      serverVersion: instance.server_version || '',
+      latencyMs: err.latencyMs ?? null,
+      libraries: [],
+      scanning: false,
+      activeSessions: [],
+      error: cleanErr,
+    };
+  }
+}
+
+export async function refreshPlexLibrarySection({ url, token, sectionId, allowInsecureTls = false, userId = null, instanceId = 0 }) {
+  if (!url || !token) throw new Error('Plex URL and token are required.');
+  const target = sectionId
+    ? `/library/sections/${encodeURIComponent(sectionId)}/refresh`
+    : '/library/sections/all/refresh';
+  const res = await plexRequest(url, token, target, {
+    allowInsecureTls,
+    expectJson: false,
+    timeoutMs: 8000,
+  });
+  await logMediaActivity({
+    userId,
+    eventType: 'library_refreshed',
+    provider: 'plex',
+    instanceId,
+    title: sectionId ? `Plex Library #${sectionId} Scan Triggered` : 'Plex Full Library Scan Triggered',
+    detail: `Triggered Plex refresh (${res.latencyMs}ms)`,
+  });
+  return { ok: true, latencyMs: res.latencyMs };
 }
 
 function extractGuids(item) {
@@ -87,12 +346,12 @@ function extractGuids(item) {
   return guids;
 }
 
-export async function fetchPlexLibraryItems({ url, token, sectionId }) {
+export async function fetchPlexLibraryItems({ url, token, sectionId, allowInsecureTls = false }) {
   const data = await plexFetchJson(
     url,
     token,
     `/library/sections/${encodeURIComponent(sectionId)}/all?includeGuids=1`,
-    15000
+    { timeoutMs: 15000, allowInsecureTls }
   );
   const raw = data?.MediaContainer?.Metadata || [];
   return raw.map((item) => ({
@@ -112,18 +371,20 @@ export async function fetchPlexLibraryItems({ url, token, sectionId }) {
     viewOffset: Number(item.viewOffset || 0),
     duration: Number(item.duration || 0),
     lastViewedAt: item.lastViewedAt ? new Date(Number(item.lastViewedAt) * 1000).toISOString() : null,
+    updatedAt: item.updatedAt ? Number(item.updatedAt) : 0,
     thumb: item.thumb || null,
     guids: extractGuids(item),
+    rawMedia: item.Media || [],
   }));
 }
 
-async function fetchPlexShowEpisodes({ url, token, ratingKey }) {
+async function fetchPlexShowEpisodes({ url, token, ratingKey, allowInsecureTls = false }) {
   try {
     const data = await plexFetchJson(
       url,
       token,
       `/library/metadata/${encodeURIComponent(ratingKey)}/allLeaves`,
-      15000
+      { timeoutMs: 15000, allowInsecureTls }
     );
     const list = data?.MediaContainer?.Metadata || [];
     return list.map((ep) => ({
@@ -135,83 +396,110 @@ async function fetchPlexShowEpisodes({ url, token, ratingKey }) {
       viewOffsetMs: Number(ep.viewOffset || 0),
       durationMs: Number(ep.duration || 0),
       lastViewedAt: ep.lastViewedAt ? new Date(Number(ep.lastViewedAt) * 1000).toISOString() : null,
+      traits: extractPlexMediaTraits(ep),
     }));
   } catch {
     return [];
   }
 }
 
-export async function inspectPlexAudioStreams({ url, token, ratingKey, type }) {
+export async function inspectPlexAudioStreams({ url, token, ratingKey, type, allowInsecureTls = false }) {
   try {
     let mediaNode = null;
     if (type === 'movie') {
-      const d = await plexFetchJson(url, token, `/library/metadata/${encodeURIComponent(ratingKey)}`);
+      const d = await plexFetchJson(url, token, `/library/metadata/${encodeURIComponent(ratingKey)}`, {
+        allowInsecureTls,
+      });
       mediaNode = d?.MediaContainer?.Metadata?.[0];
     } else {
       const d = await plexFetchJson(
         url,
         token,
-        `/library/metadata/${encodeURIComponent(ratingKey)}/allLeaves?X-Plex-Container-Start=0&X-Plex-Container-Size=2`
+        `/library/metadata/${encodeURIComponent(ratingKey)}/allLeaves?X-Plex-Container-Start=0&X-Plex-Container-Size=2`,
+        { allowInsecureTls }
       );
       const firstEp = d?.MediaContainer?.Metadata?.[0];
       if (firstEp?.ratingKey) {
         const epDetail = await plexFetchJson(
           url,
           token,
-          `/library/metadata/${encodeURIComponent(firstEp.ratingKey)}`
-        );
+          `/library/metadata/${encodeURIComponent(firstEp.ratingKey)}`,
+          { allowInsecureTls }
+        ).catch(() => null);
         mediaNode = epDetail?.MediaContainer?.Metadata?.[0] || firstEp;
       }
     }
 
-    const langs = new Set();
-    let hasEnglish = false;
-    const mediaList = Array.isArray(mediaNode?.Media) ? mediaNode.Media : [];
-    for (const m of mediaList) {
-      const parts = Array.isArray(m.Part) ? m.Part : [];
-      for (const p of parts) {
-        const streams = Array.isArray(p.Stream) ? p.Stream : [];
-        for (const s of streams) {
-          if (Number(s.streamType) !== 2) continue;
-          const code = String(s.languageCode || s.languageTag || '').toLowerCase();
-          const lang = String(s.language || s.displayTitle || '').toLowerCase();
-          if (code) langs.add(code);
-          else if (lang) langs.add(lang);
-          if (code === 'eng' || code === 'en' || lang.includes('english') || /\beng\b/.test(lang)) {
-            hasEnglish = true;
-          }
-        }
-      }
+    if (!mediaNode) {
+      return {
+        hasEnglish: null,
+        languages: [],
+        audioLanguages: [],
+        audioCodecs: [],
+        subtitleLanguages: [],
+        resolution: '',
+        videoCodec: '',
+        hdrFormat: '',
+        filePath: '',
+        fileSizeBytes: 0,
+        accessible: true,
+        copyCount: 1,
+      };
     }
-
-    if (langs.size === 0) return { hasEnglish: null, languages: [] };
-    return { hasEnglish, languages: [...langs] };
+    return extractPlexMediaTraits(mediaNode);
   } catch {
-    return { hasEnglish: null, languages: [] };
+    return {
+      hasEnglish: null,
+      languages: [],
+      audioLanguages: [],
+      audioCodecs: [],
+      subtitleLanguages: [],
+      resolution: '',
+      videoCodec: '',
+      hdrFormat: '',
+      filePath: '',
+      fileSizeBytes: 0,
+      accessible: true,
+      copyCount: 1,
+    };
   }
 }
 
-export async function scrobblePlexProgress(anime, targetEpisodes) {
-  const settings = await getIntegrationSettings();
-  if (!settings.plex_url || !settings.plex_token || !anime.plex_rating_key) return { skipped: true };
+export async function scrobblePlexProgress(anime, targetEpisodes, instanceOverride = null) {
+  let cleanUrl = '';
+  let token = '';
+  let allowInsecureTls = false;
+
+  if (instanceOverride?.url && instanceOverride?.secret) {
+    cleanUrl = normalizeBaseUrl(instanceOverride.url);
+    token = cleanPlexToken(instanceOverride.secret);
+    allowInsecureTls = Boolean(instanceOverride.allow_insecure_tls);
+  } else {
+    const settings = await getIntegrationSettings();
+    cleanUrl = normalizeBaseUrl(settings.plex_url);
+    token = cleanPlexToken(settings.plex_token);
+    allowInsecureTls = settings.plex_allow_insecure_tls === 'true';
+  }
+
+  if (!cleanUrl || !token || !anime.plex_rating_key) return { skipped: true };
   try {
-    const cleanUrl = normalizeBaseUrl(settings.plex_url);
-    const token = cleanPlexToken(settings.plex_token);
     if ((anime.format || '').toUpperCase() === 'MOVIE') {
       if (targetEpisodes >= 1) {
-        await plexFetchJson(
+        await plexRequest(
           cleanUrl,
           token,
-          `/:/scrobble?key=${encodeURIComponent(anime.plex_rating_key)}&identifier=com.plexapp.plugins.library`
+          `/:/scrobble?key=${encodeURIComponent(anime.plex_rating_key)}&identifier=com.plexapp.plugins.library`,
+          { allowInsecureTls, expectJson: false }
         );
       }
-      return { ok: true, scrobbled: 1 };
+      return { ok: true, scrobbled: targetEpisodes >= 1 ? 1 : 0 };
     }
 
     const leaves = await plexFetchJson(
       cleanUrl,
       token,
-      `/library/metadata/${encodeURIComponent(anime.plex_rating_key)}/allLeaves`
+      `/library/metadata/${encodeURIComponent(anime.plex_rating_key)}/allLeaves`,
+      { allowInsecureTls }
     );
     const episodes = (leaves?.MediaContainer?.Metadata || []).filter(
       (ep) => Number(ep.parentIndex ?? 1) > 0
@@ -220,81 +508,147 @@ export async function scrobblePlexProgress(anime, targetEpisodes) {
     for (let i = 0; i < Math.min(targetEpisodes, episodes.length); i += 1) {
       const ep = episodes[i];
       if (!ep.viewCount || Number(ep.viewCount) === 0) {
-        await fetch(
-          `${cleanUrl}/:/scrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
-          {
-            headers: { 'X-Plex-Token': token },
-            signal: AbortSignal.timeout(8000),
-          }
+        await plexRequest(
+          cleanUrl,
+          token,
+          `/:/scrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
+          { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
         ).catch(() => {});
         scrobbled += 1;
       }
     }
     return { ok: true, scrobbled };
   } catch (err) {
-    return { ok: false, error: err.message };
+    return { ok: false, error: redactSecrets(err.message) };
   }
 }
 
-function matchPlexItemToAnime(plexItem, animeList) {
+function matchPlexItemWithConfidence(plexItem, animeList) {
   const byKey = animeList.find((a) => a.plex_rating_key === plexItem.ratingKey);
-  if (byKey) return byKey;
+  if (byKey) return { match: byKey, confidence: 1.0, reason: 'exact_plex_rating_key' };
 
   if (plexItem.guids.tvdb) {
     const byTvdb = animeList.find((a) => a.tvdb_id && String(a.tvdb_id) === String(plexItem.guids.tvdb));
-    if (byTvdb) return byTvdb;
+    if (byTvdb) return { match: byTvdb, confidence: 0.96, reason: 'tvdb_guid' };
   }
   if (plexItem.guids.imdb) {
     const byImdb = animeList.find((a) => a.imdb_id && a.imdb_id === plexItem.guids.imdb);
-    if (byImdb) return byImdb;
+    if (byImdb) return { match: byImdb, confidence: 0.96, reason: 'imdb_guid' };
   }
   if (plexItem.guids.tmdb) {
     const byTmdb = animeList.find((a) => a.tmdb_id && String(a.tmdb_id) === String(plexItem.guids.tmdb));
-    if (byTmdb) return byTmdb;
+    if (byTmdb) return { match: byTmdb, confidence: 0.95, reason: 'tmdb_guid' };
+  }
+  if (plexItem.guids.anidb) {
+    const byAnidb = animeList.find((a) => a.anidb_id && String(a.anidb_id) === String(plexItem.guids.anidb));
+    if (byAnidb) return { match: byAnidb, confidence: 0.98, reason: 'anidb_guid' };
   }
 
   const pTitles = [normalizeTitle(plexItem.title), normalizeTitle(plexItem.originalTitle)].filter(Boolean);
+  let best = null;
+  let bestScore = 0;
+
   for (const a of animeList) {
-    const aTitles = [normalizeTitle(a.title), ...(a.alt_titles || []).map(normalizeTitle)].filter(Boolean);
-    const hit = pTitles.some((pt) => aTitles.includes(pt));
-    if (hit) {
-      if (!plexItem.year || !a.release_year || Math.abs(plexItem.year - a.release_year) <= 1) {
-        return a;
+    const names = [a.title, ...(a.alt_titles || [])].filter(Boolean);
+    const aTitles = names.map(normalizeTitle).filter(Boolean);
+    const exactHit = pTitles.some((pt) => aTitles.includes(pt));
+    if (exactHit && (!plexItem.year || !a.release_year || Math.abs(plexItem.year - a.release_year) <= 1)) {
+      return { match: a, confidence: 0.92, reason: 'exact_title' };
+    }
+    for (const candidate of names) {
+      const sim = Math.max(
+        tokenJaccard(candidate, plexItem.title),
+        plexItem.originalTitle ? tokenJaccard(candidate, plexItem.originalTitle) : 0
+      );
+      const yearBonus = a.release_year && plexItem.year && Math.abs(a.release_year - plexItem.year) <= 1 ? 0.08 : 0;
+      const total = Math.min(0.95, sim + yearBonus);
+      if (total > bestScore) {
+        bestScore = total;
+        best = a;
       }
     }
   }
-  return null;
+
+  if (best && bestScore >= 0.82) {
+    return { match: best, confidence: Number(bestScore.toFixed(2)), reason: 'high_confidence_title' };
+  }
+  if (best && bestScore >= 0.5) {
+    return {
+      match: null,
+      uncertainCandidate: best,
+      confidence: Number(bestScore.toFixed(2)),
+      reason: 'ambiguous_plex_title_similarity',
+    };
+  }
+  return { match: null, confidence: 0, reason: 'no_match' };
 }
 
-export async function syncPlexForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
-  if (!dryRun && activePlexSyncs.has(userId)) {
-    return activePlexSyncs.get(userId);
+function matchPlexItemToAnime(plexItem, animeList) {
+  return matchPlexItemWithConfidence(plexItem, animeList).match;
+}
+
+export async function syncPlexForUser(
+  userId,
+  { triggerType = 'manual', dryRun = false, instanceId = null } = {}
+) {
+  const lockKey = `${userId}:${instanceId ?? 'all'}`;
+  if (!dryRun && activePlexSyncs.has(lockKey)) {
+    return activePlexSyncs.get(lockKey);
   }
-  const run = runPlexSyncForUser(userId, { triggerType, dryRun }).finally(() => {
-    if (!dryRun) activePlexSyncs.delete(userId);
+  const run = runPlexSyncForUser(userId, { triggerType, dryRun, instanceId }).finally(() => {
+    if (!dryRun) activePlexSyncs.delete(lockKey);
   });
-  if (!dryRun) activePlexSyncs.set(userId, run);
+  if (!dryRun) activePlexSyncs.set(lockKey, run);
   return run;
 }
 
-async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
-  const settings = await getIntegrationSettings();
-  const url = normalizeBaseUrl(settings.plex_url);
-  const token = cleanPlexToken(settings.plex_token);
-  const sectionId = settings.plex_library_section_id;
-  if (!url || !token || !sectionId) {
-    throw new Error('Plex is not configured yet (URL, Token, and Library Section required).');
+async function syncSinglePlexInstance(userId, instance, animeList, { triggerType, dryRun }) {
+  const url = instance.url;
+  const token = cleanPlexToken(instance.secret);
+  const allowInsecureTls = Boolean(instance.allow_insecure_tls);
+  const rawSectionIds = String(instance.config?.sectionId || instance.config?.section_id || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let sectionIds = rawSectionIds;
+  let machineId = instance.config?.machineId || instance.config?.machine_id || '';
+  let serverVersion = instance.server_version || '';
+  let latencyMs = null;
+
+  const idRes = await plexRequest(url, token, '/identity', { allowInsecureTls });
+  latencyMs = idRes.latencyMs;
+  if (!machineId) {
+    machineId = idRes.data?.MediaContainer?.machineIdentifier || `plex-${instance.id}`;
+  }
+  serverVersion = idRes.data?.MediaContainer?.version || serverVersion;
+
+  if (sectionIds.length === 0) {
+    // Auto-discover show/movie sections on multi-instance servers when no explicit section was pinned
+    const secData = await plexFetchJson(url, token, '/library/sections', { allowInsecureTls });
+    const dirs = secData?.MediaContainer?.Directory || [];
+    const animeLike = dirs.filter((d) => /anime/i.test(String(d.title || '')));
+    const fallback = dirs.filter((d) => ['show', 'movie'].includes(String(d.type || '')));
+    sectionIds = (animeLike.length ? animeLike : fallback).map((d) => String(d.key));
   }
 
-  const userLink = await getUserMediaServerLink(userId, 'plex');
-  if (userLink && !userLink.enabled && triggerType === 'scheduled') {
-    return { ok: true, skipped: true, summary: 'Plex sync disabled for this user.' };
+  if (sectionIds.length === 0) {
+    throw new Error('Plex library section is not configured and no show/movie library was discovered.');
   }
 
-  let machineId = settings.plex_machine_id || '';
-  const runId = dryRun ? null : await createSyncRun({ userId, provider: 'plex', serverId: machineId, triggerType });
-
+  const matchedIds = new Set();
+  const seenExternalIds = new Set();
   const stats = {
+    totalPlexItems: 0,
+    matchedCount: 0,
+    progressUpdated: 0,
+    enAudioVerified: 0,
+    newlyAvailable: 0,
+    newlyIndexedItems: 0,
+    removedCount: 0,
+    inaccessibleCount: 0,
+    duplicateMediaCount: 0,
+    uncertain_queued: 0,
     imported_count: 0,
     updated_count: 0,
     skipped_count: 0,
@@ -304,29 +658,66 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
     previews: [],
   };
 
-  try {
-    if (!machineId) {
-      const idResp = await plexFetchJson(url, token, '/identity');
-      machineId = idResp?.MediaContainer?.machineIdentifier || 'plex-default';
-    }
-
-    const plexItems = await fetchPlexLibraryItems({ url, token, sectionId });
-    const animeList = await getAllAnimeForUser(userId);
-    const matchedIds = new Set();
-
-    let matchedCount = 0;
-    let progressUpdated = 0;
-    let enAudioVerified = 0;
-    let newlyAvailable = 0;
+  for (const sectionId of sectionIds) {
+    const plexItems = await fetchPlexLibraryItems({ url, token, sectionId, allowInsecureTls });
+    stats.totalPlexItems += plexItems.length;
+    let maxUpdatedAt = 0;
 
     for (const item of plexItems) {
-      const anime = matchPlexItemToAnime(item, animeList);
+      if (item.updatedAt > maxUpdatedAt) maxUpdatedAt = item.updatedAt;
+      const matchRes = matchPlexItemWithConfidence(item, animeList);
+      const anime = matchRes.match;
+
       if (!anime) {
         stats.skipped_count += 1;
+        seenExternalIds.add(item.ratingKey);
+        if (!dryRun) {
+          // Persist unmatched server item so Media Center Libraries surfaces unmatched records
+          await upsertMediaAvailabilityRecord({
+            userId,
+            animeId: null,
+            provider: 'plex',
+            instanceId: instance.id,
+            serverId: machineId,
+            libraryId: String(sectionId),
+            externalItemId: item.ratingKey,
+            mediaType: item.type === 'movie' ? 'movie' : 'show',
+            seasonNumber: 1,
+            episodeNumber: 1,
+            title: item.title,
+            accessible: true,
+            copyCount: Math.max(1, (item.rawMedia || []).length),
+          }).catch(() => {});
+
+          if (matchRes.uncertainCandidate) {
+            await db
+              .run(
+                `INSERT INTO uncertain_matches (
+                   user_id, provider, external_item_id, external_title, external_year,
+                   candidate_anime_id, confidence, reason, payload_json, status
+                 ) VALUES (?, 'plex', ?, ?, ?, ?, ?, ?, ?, 'pending')
+                 ON CONFLICT(user_id, provider, external_item_id) DO UPDATE SET
+                   candidate_anime_id = excluded.candidate_anime_id,
+                   confidence = excluded.confidence,
+                   reason = excluded.reason`,
+                userId,
+                item.ratingKey,
+                item.title,
+                item.year,
+                matchRes.uncertainCandidate.id,
+                matchRes.confidence,
+                matchRes.reason,
+                JSON.stringify({ guids: item.guids, type: item.type, serverId: machineId })
+              )
+              .catch(() => {});
+            stats.uncertain_queued += 1;
+          }
+        }
         continue;
       }
+
       matchedIds.add(anime.id);
-      matchedCount += 1;
+      stats.matchedCount += 1;
 
       try {
         const audio = await inspectPlexAudioStreams({
@@ -334,11 +725,41 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
           token,
           ratingKey: item.ratingKey,
           type: item.type,
+          allowInsecureTls,
         });
-        if (audio.hasEnglish === true) enAudioVerified += 1;
+        if (audio.hasEnglish === true) stats.enAudioVerified += 1;
 
-        // Episode-level strictly idempotent watch-history sync
         if (item.type === 'movie') {
+          seenExternalIds.add(item.ratingKey);
+          if (!audio.accessible) stats.inaccessibleCount += 1;
+          if (audio.copyCount > 1) stats.duplicateMediaCount += 1;
+          if (!dryRun) {
+            const availRes = await upsertMediaAvailabilityRecord({
+              userId,
+              animeId: anime.id,
+              provider: 'plex',
+              instanceId: instance.id,
+              serverId: machineId,
+              libraryId: String(sectionId),
+              externalItemId: item.ratingKey,
+              mediaType: 'movie',
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: item.title,
+              filePath: audio.filePath,
+              fileSizeBytes: audio.fileSizeBytes,
+              resolution: audio.resolution,
+              videoCodec: audio.videoCodec,
+              audioCodecs: audio.audioCodecs,
+              audioLanguages: audio.audioLanguages,
+              subtitleLanguages: audio.subtitleLanguages,
+              hdrFormat: audio.hdrFormat,
+              accessible: audio.accessible,
+              copyCount: audio.copyCount,
+            });
+            if (availRes.isNew) stats.newlyIndexedItems += 1;
+          }
+
           if (item.viewCount > 0 || item.viewOffset > 0) {
             const ev = await upsertCanonicalWatchEvent({
               userId,
@@ -359,17 +780,58 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
             });
             if (ev.action === 'imported' || ev.action === 'would_import') {
               stats.imported_count += 1;
-              progressUpdated += 1;
+              stats.progressUpdated += 1;
             } else if (ev.action === 'updated' || ev.action === 'would_update') {
               stats.updated_count += 1;
-              progressUpdated += 1;
+              stats.progressUpdated += 1;
             } else {
               stats.duplicates_prevented += 1;
             }
             if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
           }
         } else {
-          const episodes = await fetchPlexShowEpisodes({ url, token, ratingKey: item.ratingKey });
+          const episodes = await fetchPlexShowEpisodes({
+            url,
+            token,
+            ratingKey: item.ratingKey,
+            allowInsecureTls,
+          });
+
+          // Index every real episode in media_availability (independent of watch state!)
+          for (const ep of episodes) {
+            seenExternalIds.add(ep.ratingKey);
+            const t = ep.traits || audio;
+            if (!t.accessible) stats.inaccessibleCount += 1;
+            if (t.copyCount > 1) stats.duplicateMediaCount += 1;
+            if (!dryRun) {
+              const availRes = await upsertMediaAvailabilityRecord({
+                userId,
+                animeId: anime.id,
+                provider: 'plex',
+                instanceId: instance.id,
+                serverId: machineId,
+                libraryId: String(sectionId),
+                externalItemId: ep.ratingKey,
+                parentExternalId: item.ratingKey,
+                mediaType: ep.seasonNumber === 0 ? 'special' : 'episode',
+                seasonNumber: ep.seasonNumber,
+                episodeNumber: ep.episodeNumber,
+                title: ep.title,
+                filePath: t.filePath || audio.filePath,
+                fileSizeBytes: t.fileSizeBytes || 0,
+                resolution: t.resolution || audio.resolution,
+                videoCodec: t.videoCodec || audio.videoCodec,
+                audioCodecs: t.audioCodecs?.length ? t.audioCodecs : audio.audioCodecs,
+                audioLanguages: t.audioLanguages?.length ? t.audioLanguages : audio.audioLanguages,
+                subtitleLanguages: t.subtitleLanguages?.length ? t.subtitleLanguages : audio.subtitleLanguages,
+                hdrFormat: t.hdrFormat || audio.hdrFormat,
+                accessible: t.accessible,
+                copyCount: t.copyCount || 1,
+              });
+              if (availRes.isNew) stats.newlyIndexedItems += 1;
+            }
+          }
+
           const watchedOrInProgress = episodes.filter((ep) => ep.viewCount > 0 || ep.viewOffsetMs > 0);
           if (watchedOrInProgress.length > 0) {
             for (const ep of watchedOrInProgress) {
@@ -392,17 +854,16 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
               });
               if (ev.action === 'imported' || ev.action === 'would_import') {
                 stats.imported_count += 1;
-                progressUpdated += 1;
+                stats.progressUpdated += 1;
               } else if (ev.action === 'updated' || ev.action === 'would_update') {
                 stats.updated_count += 1;
-                progressUpdated += 1;
+                stats.progressUpdated += 1;
               } else {
                 stats.duplicates_prevented += 1;
               }
               if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
             }
           } else if (item.viewedLeafCount > 0) {
-            // Fallback when Plex leaf listing is empty/unavailable: synthesize 1..viewedLeafCount idempotently
             for (let epNum = 1; epNum <= item.viewedLeafCount; epNum += 1) {
               const ev = await upsertCanonicalWatchEvent({
                 userId,
@@ -420,10 +881,10 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
               });
               if (ev.action === 'imported' || ev.action === 'would_import') {
                 stats.imported_count += 1;
-                progressUpdated += 1;
+                stats.progressUpdated += 1;
               } else if (ev.action === 'updated' || ev.action === 'would_update') {
                 stats.updated_count += 1;
-                progressUpdated += 1;
+                stats.progressUpdated += 1;
               } else {
                 stats.duplicates_prevented += 1;
               }
@@ -439,7 +900,7 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
         const nextStatus = reconciled?.watch_status ?? anime.watch_status;
 
         if (nextWatched > item.viewedLeafCount && nextStatus !== 'dropped') {
-          await scrobblePlexProgress({ ...anime, plex_rating_key: item.ratingKey }, nextWatched);
+          await scrobblePlexProgress({ ...anime, plex_rating_key: item.ratingKey }, nextWatched, instance);
         }
 
         const existingSources = Array.isArray(anime.dub_sources) ? anime.dub_sources : [];
@@ -457,7 +918,7 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
         const wasRequested = anime.arr_status === 'REQUESTED' || anime.arr_status === 'DOWNLOADING';
         const nextArrStatus = wasRequested || !anime.plex_available ? 'AVAILABLE' : anime.arr_status;
         if (wasRequested && !anime.plex_available) {
-          newlyAvailable += 1;
+          stats.newlyAvailable += 1;
           sendNotification({
             eventType: 'plex_available',
             title: `Now on Plex: ${anime.title}`,
@@ -466,17 +927,26 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
               : `${anime.title} is now available in your Plex library.`,
             imageUrl: anime.poster_url || '',
           }).catch(() => {});
+          await logMediaActivity({
+            userId,
+            eventType: 'media_indexed',
+            provider: 'plex',
+            instanceId: instance.id,
+            animeId: anime.id,
+            title: `Indexed on Plex: ${anime.title}`,
+            detail: `${audio.resolution || 'Media'} · ${audio.videoCodec || 'Video'} · ${audio.audioLanguages.join('/') || 'Audio'}`,
+          });
         }
 
         await db.run(
           `UPDATE anime SET
-            plex_rating_key = @plex_rating_key,
-            plex_machine_id = @plex_machine_id,
+            plex_rating_key = COALESCE(plex_rating_key, @plex_rating_key),
+            plex_machine_id = COALESCE(plex_machine_id, @plex_machine_id),
             plex_available = 1,
-            plex_watched_count = @plex_watched_count,
-            plex_total_episodes = @plex_total_episodes,
-            plex_has_en_audio = @plex_has_en_audio,
-            plex_audio_languages = @plex_audio_languages,
+            plex_watched_count = CASE WHEN @plex_watched_count > plex_watched_count THEN @plex_watched_count ELSE plex_watched_count END,
+            plex_total_episodes = COALESCE(@plex_total_episodes, plex_total_episodes),
+            plex_has_en_audio = COALESCE(@plex_has_en_audio, plex_has_en_audio),
+            plex_audio_languages = CASE WHEN @plex_audio_languages != '[]' THEN @plex_audio_languages ELSE plex_audio_languages END,
             plex_last_synced_at = datetime('now'),
             dub_status = @dub_status,
             dub_confidence = @dub_confidence,
@@ -502,14 +972,155 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
         );
       } catch (itemErr) {
         stats.failed_count += 1;
-        stats.errors.push({ title: item.title, ratingKey: item.ratingKey, error: itemErr.message });
+        stats.errors.push({
+          title: item.title,
+          ratingKey: item.ratingKey,
+          instance: instance.name,
+          error: redactSecrets(itemErr.message),
+        });
       }
     }
 
-    // Safely handle deleted/removed media on Plex without deleting watch history
     if (!dryRun) {
+      const removed = await markRemovedMediaForServer({
+        userId,
+        provider: 'plex',
+        serverId: machineId,
+        libraryId: String(sectionId),
+        seenExternalIds,
+      });
+      stats.removedCount += removed;
+      await upsertSyncCursor(userId, 'plex', instance.id, String(sectionId), {
+        cursorValue: maxUpdatedAt ? String(maxUpdatedAt) : new Date().toISOString(),
+        isFullReconcile: true,
+        itemsSeen: plexItems.length,
+        itemsAdded: stats.newlyIndexedItems,
+        itemsRemoved: removed,
+        latencyMs,
+      });
+    }
+  }
+
+  if (!dryRun && instance.id > 0) {
+    await recordInstanceHealth(instance.id, {
+      status: stats.failed_count > 0 ? 'partial' : 'ok',
+      version: serverVersion,
+      latencyMs,
+      error: stats.errors[0]?.error || null,
+    });
+  }
+
+  return { machineId, serverVersion, latencyMs, matchedIds, stats };
+}
+
+async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = false, instanceId = null } = {}) {
+  const instances = await resolveInstancesForService('plex', { instanceId });
+  if (instances.length === 0) {
+    throw new Error('Plex is not configured yet (URL, Token, and Library Section required).');
+  }
+
+  const userLink = await getUserMediaServerLink(userId, 'plex');
+  if (userLink && !userLink.enabled && triggerType === 'scheduled') {
+    return { ok: true, skipped: true, summary: 'Plex sync disabled for this user.' };
+  }
+
+  const runId = dryRun
+    ? null
+    : await createSyncRun({
+        userId,
+        provider: 'plex',
+        serverId: instances[0]?.config?.machineId || 'plex-multi',
+        triggerType,
+      });
+
+  const combined = {
+    totalPlexItems: 0,
+    matchedCount: 0,
+    progressUpdated: 0,
+    enAudioVerified: 0,
+    newlyAvailable: 0,
+    newlyIndexedItems: 0,
+    removedCount: 0,
+    inaccessibleCount: 0,
+    duplicateMediaCount: 0,
+    uncertain_queued: 0,
+    imported_count: 0,
+    updated_count: 0,
+    skipped_count: 0,
+    duplicates_prevented: 0,
+    failed_count: 0,
+    errors: [],
+    previews: [],
+    instancesSynced: [],
+  };
+
+  try {
+    const animeList = await getAllAnimeForUser(userId);
+    const allMatchedIds = new Set();
+    let anyInstanceSucceeded = false;
+    let firstFatalError = null;
+    let primaryMachineId = instances[0]?.config?.machineId || '';
+
+    for (const inst of instances) {
+      try {
+        const res = await syncSinglePlexInstance(userId, inst, animeList, { triggerType, dryRun });
+        anyInstanceSucceeded = true;
+        if (!primaryMachineId) primaryMachineId = res.machineId;
+        for (const id of res.matchedIds) allMatchedIds.add(id);
+
+        combined.totalPlexItems += res.stats.totalPlexItems;
+        combined.matchedCount += res.stats.matchedCount;
+        combined.progressUpdated += res.stats.progressUpdated;
+        combined.enAudioVerified += res.stats.enAudioVerified;
+        combined.newlyAvailable += res.stats.newlyAvailable;
+        combined.newlyIndexedItems += res.stats.newlyIndexedItems;
+        combined.removedCount += res.stats.removedCount;
+        combined.inaccessibleCount += res.stats.inaccessibleCount;
+        combined.duplicateMediaCount += res.stats.duplicateMediaCount;
+        combined.uncertain_queued += res.stats.uncertain_queued;
+        combined.imported_count += res.stats.imported_count;
+        combined.updated_count += res.stats.updated_count;
+        combined.skipped_count += res.stats.skipped_count;
+        combined.duplicates_prevented += res.stats.duplicates_prevented;
+        combined.failed_count += res.stats.failed_count;
+        combined.errors.push(...res.stats.errors);
+        if (combined.previews.length < 40) {
+          combined.previews.push(...res.stats.previews.slice(0, 40 - combined.previews.length));
+        }
+        combined.instancesSynced.push({
+          instanceId: inst.id,
+          name: inst.name,
+          machineId: res.machineId,
+          ok: true,
+          latencyMs: res.latencyMs,
+          matchedCount: res.stats.matchedCount,
+          totalItems: res.stats.totalPlexItems,
+        });
+      } catch (instErr) {
+        if (!firstFatalError) firstFatalError = instErr;
+        const cleanMsg = redactSecrets(instErr.message);
+        combined.failed_count += 1;
+        combined.errors.push({ instance: inst.name, error: cleanMsg });
+        combined.instancesSynced.push({
+          instanceId: inst.id,
+          name: inst.name,
+          ok: false,
+          error: cleanMsg,
+        });
+        if (!dryRun && inst.id > 0) {
+          await recordInstanceHealth(inst.id, { status: 'error', error: cleanMsg });
+        }
+      }
+    }
+
+    if (!anyInstanceSucceeded && firstFatalError) {
+      throw firstFatalError;
+    }
+
+    // Only clear plex_available when syncing across all instances and no instance errored
+    if (!dryRun && instanceId === null && combined.instancesSynced.every((i) => i.ok)) {
       for (const a of animeList) {
-        if (a.plex_available && !matchedIds.has(a.id)) {
+        if (a.plex_available && !allMatchedIds.has(a.id)) {
           await db.run(
             `UPDATE anime SET plex_available = 0, updated_at = datetime('now') WHERE id = ?`,
             a.id
@@ -518,59 +1129,74 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = fal
       }
     }
 
-    const summary = `${dryRun ? '[Dry Run] ' : ''}Matched ${matchedCount}/${plexItems.length} Plex items · ${stats.imported_count} imported · ${stats.updated_count} updated · ${stats.duplicates_prevented} duplicates prevented · ${enAudioVerified} EN audio verified${newlyAvailable ? ` · ${newlyAvailable} newly available` : ''}`;
-    const finalStatus = stats.failed_count > 0 ? 'partial' : 'ok';
+    const summary = `${dryRun ? '[Dry Run] ' : ''}Matched ${combined.matchedCount}/${combined.totalPlexItems} Plex items across ${combined.instancesSynced.length} server(s) · ${combined.imported_count} imported · ${combined.updated_count} updated · ${combined.duplicates_prevented} duplicates prevented · ${combined.enAudioVerified} EN audio verified${combined.newlyAvailable ? ` · ${combined.newlyAvailable} newly available` : ''}`;
+    const finalStatus = combined.failed_count > 0 ? 'partial' : 'ok';
 
     if (!dryRun) {
-      await finishSyncRun(runId, { ...stats, status: finalStatus, summary });
+      await finishSyncRun(runId, { ...combined, status: finalStatus, summary });
       await upsertUserMediaServerLink(userId, 'plex', {
-        server_id: machineId,
+        server_id: primaryMachineId,
         last_synced_at: new Date().toISOString(),
         last_status: finalStatus,
-        last_stats: { ...stats, matchedCount, totalItems: plexItems.length, enAudioVerified, newlyAvailable },
-        last_error: stats.errors[0]?.error || null,
+        last_stats: {
+          ...combined,
+          totalItems: combined.totalPlexItems,
+        },
+        last_error: combined.errors[0]?.error || null,
       });
       await addSyncLog('plex', finalStatus === 'ok' ? 'ok' : 'error', summary);
+      await logMediaActivity({
+        userId,
+        eventType: finalStatus === 'ok' ? 'watch_history_synced' : 'sync_failed',
+        provider: 'plex',
+        title: `Plex Sync (${triggerType})`,
+        detail: summary,
+        severity: finalStatus === 'ok' ? 'info' : 'warning',
+      });
     }
 
     return {
       ok: true,
       dryRun,
       runId,
-      totalPlexItems: plexItems.length,
-      matchedCount,
-      unmatchedCount: plexItems.length - matchedCount,
-      progressUpdated,
-      enAudioVerified,
-      newlyAvailable,
-      ...stats,
+      unmatchedCount: Math.max(0, combined.totalPlexItems - combined.matchedCount),
+      ...combined,
       summary,
     };
   } catch (err) {
+    const cleanErr = redactSecrets(err.message);
     if (!dryRun && runId) {
       await finishSyncRun(runId, {
-        ...stats,
+        ...combined,
         status: 'error',
-        failed_count: stats.failed_count + 1,
-        errors: [...stats.errors, { error: err.message }],
-        summary: err.message,
+        failed_count: combined.failed_count + 1,
+        errors: [...combined.errors, { error: cleanErr }],
+        summary: cleanErr,
       });
       await upsertUserMediaServerLink(userId, 'plex', {
         last_status: 'error',
-        last_error: err.message,
+        last_error: cleanErr,
       }).catch(() => {});
-      await addSyncLog('plex', 'error', err.message);
+      await addSyncLog('plex', 'error', cleanErr);
+      await logMediaActivity({
+        userId,
+        eventType: 'sync_failed',
+        provider: 'plex',
+        title: 'Plex Sync Failed',
+        detail: cleanErr,
+        severity: 'error',
+      });
     }
     throw err;
   }
 }
 
 /**
- * Strictly idempotent Plex webhook processor (`media.scrobble`, `media.play`, `media.pause`, `media.stop`).
+ * Strictly idempotent Plex webhook processor (`media.scrobble`, `media.play`, `media.pause`, `media.resume`, `media.stop`).
  */
 export async function handlePlexWebhook(payload, userId) {
   const event = String(payload?.event || '');
-  if (!['media.scrobble', 'media.play', 'media.pause', 'media.stop'].includes(event)) {
+  if (!['media.scrobble', 'media.play', 'media.pause', 'media.resume', 'media.stop'].includes(event)) {
     return { ok: true, ignored: true, event };
   }
 
@@ -618,20 +1244,36 @@ export async function handlePlexWebhook(payload, userId) {
     playCount: Number(meta.viewCount || (completed ? 1 : 0)),
   });
 
-  await reconcileAnimeProgressFromHistory(userId, anime.id);
+  if (ev.action !== 'stale_ignored') {
+    await reconcileAnimeProgressFromHistory(userId, anime.id);
+    if (completed) {
+      await logMediaActivity({
+        userId,
+        eventType: 'playback_completed',
+        provider: 'plex',
+        animeId: anime.id,
+        title: `Completed on Plex: ${anime.title}`,
+        detail: `S${seasonNumber}E${episodeNumber}${meta.title ? ` — ${meta.title}` : ''}`,
+      });
+    }
+  }
   return { ok: true, matched: true, animeId: anime.id, event, ...ev };
 }
 
-export async function getUnimportedPlexItems(userId) {
-  const settings = await getIntegrationSettings();
-  const url = normalizeBaseUrl(settings.plex_url);
-  const token = settings.plex_token;
-  const sectionId = settings.plex_library_section_id;
-  if (!url || !token || !sectionId) {
+export async function getUnimportedPlexItems(userId, { instanceId = null } = {}) {
+  const instances = await resolveInstancesForService('plex', { instanceId });
+  const inst = instances[0];
+  const sectionId = inst?.config?.sectionId;
+  if (!inst || !sectionId) {
     throw new Error('Plex is not configured.');
   }
 
-  const plexItems = await fetchPlexLibraryItems({ url, token, sectionId });
+  const plexItems = await fetchPlexLibraryItems({
+    url: inst.url,
+    token: inst.secret,
+    sectionId,
+    allowInsecureTls: inst.allow_insecure_tls,
+  });
   const animeList = await getAllAnimeForUser(userId);
   const unimported = [];
   for (const item of plexItems) {
@@ -649,16 +1291,19 @@ export async function getUnimportedPlexItems(userId) {
   return unimported;
 }
 
-export async function importPlexItems(userId, ratingKeys) {
-  const settings = await getIntegrationSettings();
-  const url = normalizeBaseUrl(settings.plex_url);
-  const token = settings.plex_token;
-  const sectionId = settings.plex_library_section_id;
-  if (!url || !token || !sectionId) throw new Error('Plex is not configured.');
+export async function importPlexItems(userId, ratingKeys, { instanceId = null } = {}) {
+  const instances = await resolveInstancesForService('plex', { instanceId });
+  const inst = instances[0];
+  const sectionId = inst?.config?.sectionId;
+  if (!inst || !sectionId) throw new Error('Plex is not configured.');
 
-  const idResp = await plexFetchJson(url, token, '/identity').catch(() => null);
-  const machineId = settings.plex_machine_id || idResp?.MediaContainer?.machineIdentifier || '';
-  const plexItems = await fetchPlexLibraryItems({ url, token, sectionId });
+  const url = inst.url;
+  const token = inst.secret;
+  const allowInsecureTls = inst.allow_insecure_tls;
+
+  const idResp = await plexFetchJson(url, token, '/identity', { allowInsecureTls }).catch(() => null);
+  const machineId = inst.config?.machineId || idResp?.MediaContainer?.machineIdentifier || '';
+  const plexItems = await fetchPlexLibraryItems({ url, token, sectionId, allowInsecureTls });
   const keySet = new Set((ratingKeys || []).map(String));
   const selected = plexItems.filter((p) => keySet.has(p.ratingKey));
 
@@ -677,6 +1322,7 @@ export async function importPlexItems(userId, ratingKeys) {
       token,
       ratingKey: item.ratingKey,
       type: item.type,
+      allowInsecureTls,
     });
     const meta = await fetchExternalAnimeDetailsByTitle(item.title, item.year).catch(() => null);
     if (meta?.anilist_id) {
@@ -775,6 +1421,15 @@ export async function importPlexItems(userId, ratingKeys) {
         });
       }
     }
+    await logMediaActivity({
+      userId,
+      eventType: 'anime_added',
+      provider: 'plex',
+      instanceId: inst.id,
+      animeId,
+      title: `Imported from Plex: ${meta?.title || item.title}`,
+      detail: `${item.leafCount || 0} episode(s)`,
+    });
     imported += 1;
   }
 

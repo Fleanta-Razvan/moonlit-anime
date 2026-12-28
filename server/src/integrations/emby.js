@@ -8,6 +8,7 @@ import db, {
   upsertUserMediaServerLink,
 } from '../db.js';
 import { validateOutboundUrl } from '../security.js';
+import { integrationHttpRequest, joinServiceUrl } from './core.js';
 import { fetchExternalAnimeDetailsByTitle } from '../anilist.js';
 import { sendNotification } from './notifications.js';
 import { upsertCanonicalWatchEvent, reconcileAnimeProgressFromHistory } from './mediaSync.js';
@@ -34,31 +35,23 @@ function ticksToSeconds(ticks) {
 }
 
 async function embyFetchJson(baseUrl, apiKey, endpoint, options = {}, timeoutMs = 12000) {
-  const cleanUrl = validateOutboundUrl(baseUrl, 'emby_url');
-  const url = `${cleanUrl}${endpoint}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        'X-Emby-Token': apiKey,
-        'X-MediaBrowser-Token': apiKey,
-        ...(options.headers || {}),
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Emby HTTP ${res.status}: ${text.slice(0, 180)}`);
-    }
-    const text = await res.text();
-    return text ? JSON.parse(text) : {};
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await integrationHttpRequest({
+    url: joinServiceUrl(baseUrl, endpoint),
+    fieldName: 'emby_url',
+    method: options.method || 'GET',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Emby-Token': apiKey,
+      'X-MediaBrowser-Token': apiKey,
+      ...(options.headers || {}),
+    },
+    body: options.body,
+    timeoutMs,
+    retries: 0,
+    expectJson: false,
+  });
+  return res.data ?? {};
 }
 
 export async function testEmbyConnection({ url, apiKey }) {

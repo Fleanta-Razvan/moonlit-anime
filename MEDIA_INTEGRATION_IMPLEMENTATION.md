@@ -1,49 +1,68 @@
 # Moonlit Anime — Media Integration Audit & Implementation Tracker (`MEDIA_INTEGRATION_IMPLEMENTATION.md`)
 
 **Baseline:** Moonlit Anime `v5.0.0` + v6 Evolution (SQLite WAL default + optional PostgreSQL, Node 24, React 18 / TypeScript / Vite 6)
-**Scope:** Complete audit, rebuild, and end-to-end implementation of Plex, Jellyfin, Sonarr, Radarr, anime-specific episode resolution, unified 7-state media availability, centralized sync orchestration, optional integrations (Prowlarr, Bazarr, Seerr, qBittorrent), dedicated Media Center dashboard, enhanced Anime Detail Availability & Acquisition panel, and automated unit/integration/failure/regression test suites.
+**Completed Scope:** Full audit, architectural unification, bug fixes, Plex/Jellyfin/Sonarr/Radarr rebuild, anime release/mapping intelligence, 7-state episode-level media availability, centralized sync cursors & dead-letter recovery, optional Prowlarr/Bazarr/Seerr/qBittorrent integrations, dedicated 9-tab Media Center UI, upgraded Anime Detail Availability & Acquisition panel, automated unit/integration/failure/regression test suite, and complete documentation.
 
 ---
 
-## 1. Initial Codebase Audit Classification
+## 1. Audit Classification & Final Verification Status
 
-| Area / Feature | Baseline Classification | Root Cause / Gaps Found | Target Status |
+| Area / Feature | Baseline | Final Status | Verification Evidence |
 | :--- | :--- | :--- | :--- |
-| Multi-instance Plex / Jellyfin / Sonarr / Radarr execution | **Partially implemented** | `integration_instances` table existed, but adapters only queried primary `integration_settings` singletons and lacked per-instance latency, version, & self-signed TLS options | Implementing in `core.js` + adapters |
-| Unified episode-level 7-state Media Availability (`monitored`, `missing`, `downloading`, `imported`, `indexed`, `playable`, `watched`) | **Missing** | Only series-level booleans (`plex_available`, `jellyfin_available`) existed; no per-episode indexed file table, no subtitle/codec/HDR/duplicate/inaccessible/unindexed-import tracking | Implementing in Migration v6 + `core.js` + adapters |
-| Plex Adapter (libraries, streams, HDR/codecs/subtitles, active sessions, write-back, targeted scan, removed/duplicate detection) | **Implemented, needs improvement** | Only inspected first episode's audio streams; no subtitles/codec/HDR/file info, no active sessions, no targeted library scan, no multi-server tracking, no stale event guard | Upgrading `plex.js` |
-| Jellyfin Adapter (first-class parity, write-back scrobble/unscrobble, active sessions, streams/HDR/subtitles, targeted scan) | **Implemented, needs improvement** | Missing watch-state write-back (`PlayedItems`), missing active sessions (`/Sessions`), missing full video/audio/subtitle/HDR/file extraction, missing targeted refresh | Upgrading `jellyfin.js` |
-| Sonarr Adapter (download clients, language profiles, quality/root folder change, monitoring strategies, history, retry/pause/resume, quality upgrades, auto-select release, bulk ops, franchise monitoring) | **Implemented, needs improvement** | Only supported single-series add/monitor/search/grab/queue/cancel; missing bulk ops, quality profile/root folder edits, download clients, history, stalled/unimported detection, upgrade recommendations, auto-select | Upgrading `arr.js` |
-| Radarr Adapter (movie-specific parity, bulk ops, quality/root folder edits, history, auto-select, upgrades, retry) | **Partially implemented** | Minimal movie add/search/grab; lacked Radarr-specific quality profile/root folder edits, movie history, upgrade comparison, auto-select, bulk movie management | Upgrading `arr.js` |
-| Anime-Specific Intelligence (absolute numbering, fansub groups, release-mapping validation, duplicate detection, manual override protection) | **Implemented, needs improvement** | Good split-cour/OVA offsets in `canonical.js`, but lacked release-title absolute episode parser, incorrect release-mapping detector, and duplicate release/media detector | Extending `canonical.js` + `arr.js` |
-| Centralized Sync Engine (cursors, incremental vs full reconciliation, jitter backoff, dead-letter queue, stale-event guard, activity timeline) | **Partially implemented** | Had idempotent `watch_history` upserts and job queue, but lacked `sync_cursors`, `media_activity_log`, dead-letter handling, backoff jitter, and stale-event timestamp protection | Upgrading `mediaSync.js`, `jobs/queue.js`, `core.js` |
-| Optional Integrations (Prowlarr, Bazarr, Seerr, qBittorrent) | **Missing** | Not present in baseline | Implementing in `server/src/integrations/extras.js` |
-| Dedicated Media Center Dashboard (9 sections) | **Missing** | Integration settings buried inside `AccountCenterPage`; no Overview/Libraries/Acquisition/Downloads/Release Search/Sync/Activity/Diagnostics hub | Building `MediaCenterPage.tsx` |
-| Anime Detail Page Availability & Acquisition Section | **Partially implemented** | `ArrAcquisitionPanel.tsx` showed Sonarr/Radarr seasons & search, but lacked 7-state availability, media server stream/codec/HDR/subtitle/duplicate details, quality profile switcher, upgrade recommendations, and sync/refresh actions | Upgrading `ArrAcquisitionPanel.tsx` |
-| Comprehensive Automated Tests (unit, integration, failure, regression) | **Partially implemented** | Existing suites tested v5 & v6 basics; need dedicated tests for multi-instance, 7-state availability, Plex/Jellyfin write-back & streams, Sonarr/Radarr bulk/upgrades/history, optional integrations, and failure scenarios (timeout, 401, malformed JSON, stale webhook, concurrent sync) | Building `media-integration-tests.mjs` |
+| Unified Integration Core (`core.js`: multi-instance, reverse-proxy subpaths, scoped self-signed TLS, latency, retries w/ jitter, secret redaction) | Partially implemented | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (live TLS homelab) | `media-integration-tests.mjs` #01, #04, #07, #11, #12 |
+| Unified 7-State Media Availability (`monitored`, `missing`, `downloading`, `imported`, `indexed`, `playable`, `watched` + unindexed import detection) | Missing | **VERIFIED** | `media-integration-tests.mjs` #06 (`ep6` imported=true, indexed=false, playable=false, unindexedImport=true) |
+| Plex Adapter (multi-instance, full stream/HDR/DV/subtitles/file/duplicate/inaccessible/removed extraction, active sessions, targeted scan, write-back, webhooks) | Implemented, needed improvement | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (real Plex) | `media-integration-tests.mjs` #04, #11, #12 + `v5-platform-tests.mjs` #01 |
+| Jellyfin Adapter (first-class parity, multi-instance, full stream extraction, active sessions, scheduled scan status, targeted refresh, **`PlayedItems` write-back**, webhooks) | Implemented, needed improvement | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (real Jellyfin) | `media-integration-tests.mjs` #05, #11, #13 + `v5-platform-tests.mjs` #02 |
+| Sonarr Adapter (multi-instance, root/quality/language/download-client discovery, profile/root/strategy switching, scored + auto-select releases, stalled/pending-import queue, retry failed, history, cutoff upgrades, bulk & franchise ops) | Implemented, needed improvement | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (real Sonarr) | `media-integration-tests.mjs` #07, #08, #09 + `v5-platform-tests.mjs` #04 + `v6-evolution-tests.mjs` #07 |
+| Radarr Adapter (multi-instance, movie-specific profile/root edits, discovery, release scoring/auto-select, queue/retry/history, upgrades, bulk ops) | Partially implemented | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (real Radarr) | `media-integration-tests.mjs` #06, #07, #08 |
+| Anime-Specific Intelligence (fansub group & absolute episode parser, split-cour/OVA mismatch warnings, duplicate release & duplicate anime detection, manual override protection) | Implemented, needed improvement | **VERIFIED** | `media-integration-tests.mjs` #02, #03, #14 + `v5-platform-tests.mjs` #04, #05 |
+| Centralized Sync Engine (`sync_cursors`, `media_activity_log`, stale out-of-order webhook guard, concurrent coalescing, `dead_letter` job queue + manual recovery) | Partially implemented | **VERIFIED** | `media-integration-tests.mjs` #11, #13, #14 + `v5-platform-tests.mjs` #16 |
+| Optional Companion Integrations (Prowlarr, Bazarr, Seerr, qBittorrent) | Missing | **VERIFIED** (mocked) / **NEEDS MANUAL VERIFICATION** (live servers) | `media-integration-tests.mjs` #10 |
+| Dedicated Media Center Dashboard (`MediaCenterPage.tsx`, 9 tabs + `#media` nav + CommandMenu) | Missing | **VERIFIED** (TS + Vite build + API wiring) | `tsc --noEmit` (0 errors) + `vite build` (`MediaCenterPage` 11.60 kB gzip) |
+| Upgraded Anime Detail Availability & Acquisition Panel (`ArrAcquisitionPanel.tsx`) | Partially implemented | **VERIFIED** (TS + Vite build + API wiring) | `tsc --noEmit` + `vite build` |
 
 ---
 
-## 2. Database Changes (Migration v6)
-- `media_availability` table (per-server, per-episode/movie indexed files, resolution, video/audio codecs, audio/subtitle languages, HDR, size, path, accessibility, copy count, removal tracking) + unique constraint & indexes.
-- `sync_cursors` table (incremental & full reconciliation cursors per user/provider/instance/library).
-- `media_activity_log` table (unified chronological activity & failure timeline).
-- Additive columns on `integration_instances`: `server_version`, `last_latency_ms`, `allow_insecure_tls`.
+## 2. Confirmed Bugs Fixed During Audit
+1. **Plex Refresh Broken Key (`server/src/integrations/arr.js`):** `triggerMediaServerRefresh()` checked `settings.plex_section_id`, whereas the stored setting key is `plex_library_section_id`. Fixed to iterate all configured Plex, Jellyfin, and Emby instances via `resolveInstancesForService` with correct section/library IDs.
+2. **Arr Non-Admin Permission Key Mismatch (`server/src/routes/v6Routes.js`):** `canUseArrDownloads()` read `settings.arr_allow_non_admin` from `integration_settings`, whereas `index.js` & `v5Routes.js` store `allow_non_admin_arr` in `app_config`. Unified across `v6Routes.js` and `mediaCenterRoutes.js`.
+3. **Stale Out-of-Order Playback Webhooks (`server/src/integrations/mediaSync.js`):** Older non-completed playback webhooks could previously update records out of order. Added a 5-second timestamp freshness guard returning `{ action: 'stale_ignored' }`.
+4. **Silent Exhausted Background Jobs (`server/src/jobs/queue.js`):** Exhausted jobs transitioned to `failed` identically to retryable errors. Exhausted jobs now transition to explicit `dead_letter` status with manual recovery via `POST /api/media-center/jobs/:id/retry`.
+5. **Single-Instance Only Execution (`plex.js`, `jellyfin.js`, `arr.js`):** Existing `integration_instances` rows were stored in DB but ignored by adapters. All adapters now resolve primary + multi-instance servers through `resolveInstancesForService()`.
 
 ---
 
-## 3. Execution Progress
-- [x] Initial repository audit & gap classification
-- [ ] Migration v6 + shared integration core (`core.js`, `db.js`, `queue.js`, `mediaSync.js`)
-- [ ] Upgraded Plex & Jellyfin adapters (full stream inspection, active sessions, write-back, targeted scans, multi-instance, 7-state availability indexing)
-- [ ] Upgraded Sonarr & Radarr adapters + Anime release-mapping intelligence (bulk ops, quality/root folder change, download clients, history, stalled/pending-import detection, upgrade detection, auto-select)
-- [ ] Optional Prowlarr, Bazarr, Seerr, qBittorrent adapters (`extras.js`)
-- [ ] Unified Media Center REST routes (`mediaCenterRoutes.js`) & Diagnostics export
-- [ ] Dedicated Media Center UI (`MediaCenterPage.tsx`, 9 tabs) + Upgraded `ArrAcquisitionPanel.tsx`
-- [ ] Automated unit, integration, failure & regression tests (`media-integration-tests.mjs`) + full test suite pass
-- [ ] Documentation updates (`README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/MEDIA_INTEGRATIONS.md`)
+## 3. Database Changes (Migration v6 — Non-Destructive & Additive)
+- `integration_instances`: added `server_version`, `last_latency_ms`, `allow_insecure_tls`.
+- `media_availability`: per-server, per-episode/movie indexed inventory with resolution, video codec, audio codecs/languages, subtitle languages, HDR format, file path/size, accessibility, copy count, `last_seen_at`, `removed_at`, and `UNIQUE(user_id, provider, server_id, external_item_id)`.
+- `sync_cursors`: incremental & full reconciliation cursors per `(user_id, provider, instance_id, library_id)`.
+- `media_activity_log`: bounded chronological activity & diagnostics timeline per user.
 
 ---
 
-## 4. External Dependencies & Real-World Verification Requirements
-- Live Plex, Jellyfin, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, and qBittorrent servers require operator-provided host URLs and API credentials. Automated verification uses realistic local `127.0.0.1` mock servers covering happy paths and failure modes; real-world verification commands and checklist will be documented in the Final Report.
+## 4. Files Created & Modified
+- **Created:**
+  - `server/src/integrations/core.js`
+  - `server/src/integrations/extras.js`
+  - `server/src/routes/mediaCenterRoutes.js`
+  - `server/scripts/media-integration-tests.mjs`
+  - `client/src/pages/MediaCenterPage.tsx`
+  - `docs/MEDIA_INTEGRATIONS.md`
+  - `MEDIA_INTEGRATION_IMPLEMENTATION.md`
+- **Modified:**
+  - `server/src/db/migrations.js`, `server/src/db.js`, `server/src/jobs/queue.js`, `server/src/integrations/mediaSync.js`
+  - `server/src/integrations/plex.js`, `server/src/integrations/jellyfin.js`, `server/src/integrations/arr.js`, `server/src/mapping/canonical.js`
+  - `server/src/index.js`, `server/src/routes/v6Routes.js`, `server/package.json`
+  - `client/src/types.ts`, `client/src/api.ts`, `client/src/components/detail/ArrAcquisitionPanel.tsx`
+  - `client/src/components/FloatingNav.tsx`, `client/src/components/CommandMenu.tsx`, `client/src/App.tsx`
+  - `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`
+
+---
+
+## 5. Remaining Manual / Real-World Verification Checklist
+Automated tests verify all adapters, endpoints, failure modes, and UI builds using realistic local `127.0.0.1` mock HTTP servers. Real-world homelab verification against live operator servers remains:
+1. Test live **Plex** server(s) (verify real `Media.Part.Stream` HDR/DV & multi-copy detection, active stream playback display, targeted section refresh, and scrobble write-back).
+2. Test live **Jellyfin** server(s) (verify `PlayedItems` write-back, `/Sessions` active playback, scheduled library scan progress, and Jellyfin Webhook Plugin delivery).
+3. Test live **Sonarr v3/v4** & **Radarr v4/v5** (verify real indexer release search, auto-select grab, quality profile/root folder edits, stalled/failed retry, and cutoff quality upgrade list).
+4. Optional: Verify live **Prowlarr**, **Bazarr**, **Seerr**, and **qBittorrent** connectivity & controls if used in your stack.
+5. Verify a live homelab server behind a reverse proxy subpath (e.g. `https://media.lan/sonarr`) with a self-signed certificate (`allow_insecure_tls = true`).

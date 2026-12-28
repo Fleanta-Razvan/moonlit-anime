@@ -104,29 +104,67 @@ export async function revokeSessionByPrefix(userId, idPrefix) {
 }
 
 export function createAuthRateLimiter({ windowMs = 15 * 60 * 1000, maxAttempts = 25 } = {}) {
-  const buckets = new Map();
-  return function authRateLimiter(req, res, next) {
+  return async function authRateLimiter(req, res, next) {
     if (process.env.DISABLE_AUTH_RATE_LIMIT === 'true') return next();
-    const key = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 120);
+    const routeTag = String(req.path || 'auth').slice(0, 40);
+    const bucketKey = `${routeTag}:${ip}`;
     const now = Date.now();
-    const cutoff = now - windowMs;
-    const prev = buckets.get(key) || [];
-    const recent = prev.filter((ts) => ts > cutoff);
-    if (recent.length >= maxAttempts) {
-      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSec));
-      return res.status(429).json({
-        error: 'Too many authentication attempts. Please try again shortly.',
+
+    try {
+      const check = await db.transaction(async (tx) => {
+        const existing = await tx.get(
+          'SELECT count, window_start_ms FROM auth_rate_limits WHERE bucket_key = ?',
+          bucketKey
+        );
+
+        if (!existing || now - Number(existing.window_start_ms) >= windowMs) {
+          await tx.run(
+            `INSERT INTO auth_rate_limits (bucket_key, count, window_start_ms, updated_at)
+             VALUES (?, 1, ?, datetime('now'))
+             ON CONFLICT(bucket_key) DO UPDATE SET
+               count = 1,
+               window_start_ms = excluded.window_start_ms,
+               updated_at = datetime('now')`,
+            bucketKey,
+            now
+          );
+          return { limited: false, count: 1, retryAfterSec: 0 };
+        }
+
+        const currentCount = Number(existing.count || 0);
+        if (currentCount >= maxAttempts) {
+          const retryAfterSec = Math.max(
+            1,
+            Math.ceil((Number(existing.window_start_ms) + windowMs - now) / 1000)
+          );
+          return { limited: true, count: currentCount, retryAfterSec };
+        }
+
+        await tx.run(
+          `UPDATE auth_rate_limits
+           SET count = count + 1, updated_at = datetime('now')
+           WHERE bucket_key = ?`,
+          bucketKey
+        );
+        return { limited: false, count: currentCount + 1, retryAfterSec: 0 };
       });
-    }
-    recent.push(now);
-    buckets.set(key, recent);
-    if (buckets.size > 500) {
-      for (const [k, list] of buckets.entries()) {
-        if (!list.some((ts) => ts > cutoff)) buckets.delete(k);
+
+      // Occasional background prune of expired buckets
+      if (Math.random() < 0.05) {
+        db.run('DELETE FROM auth_rate_limits WHERE window_start_ms < ?', now - windowMs * 2).catch(() => {});
       }
+
+      if (check.limited) {
+        res.setHeader('Retry-After', String(check.retryAfterSec));
+        return res.status(429).json({
+          error: 'Too many authentication attempts. Please try again shortly.',
+        });
+      }
+      return next();
+    } catch (err) {
+      return next(err);
     }
-    return next();
   };
 }
 
@@ -231,7 +269,9 @@ export async function requireAdmin(req, res, next) {
   }
 }
 
-export function validateCredentials(username, password) {
+export const MIN_PASSWORD_LENGTH = 8;
+
+export function validateCredentials(username, password, { isLogin = false } = {}) {
   const cleanUser = String(username || '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
     return {
@@ -239,8 +279,14 @@ export function validateCredentials(username, password) {
       error: 'Username must be 3–32 characters (letters, numbers, ".", "_", or "-").',
     };
   }
-  if (!password || String(password).length < 6) {
-    return { ok: false, error: 'Password must be at least 6 characters long.' };
+  const minLen = isLogin ? 1 : MIN_PASSWORD_LENGTH;
+  if (!password || String(password).length < minLen) {
+    return {
+      ok: false,
+      error: isLogin
+        ? 'Password is required.'
+        : `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
+    };
   }
   return { ok: true, cleanUser };
 }
