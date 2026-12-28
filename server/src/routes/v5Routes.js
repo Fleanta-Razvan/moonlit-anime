@@ -21,7 +21,8 @@ import {
   revokeSessionByPrefix,
   revokeOtherUserSessions,
 } from '../auth.js';
-import { enqueueJob, listJobs, getJobById } from '../jobs/queue.js';
+import { enqueueJob, listJobs, getJobById, retryJobById, cancelJobById } from '../jobs/queue.js';
+import { validateOutboundUrl, checkAndRecordWebhookReplay } from '../security.js';
 import { triggerWorkerNow } from '../jobs/worker.js';
 import { getMetadataCacheHealth } from '../metadata/cache.js';
 import {
@@ -192,7 +193,7 @@ export function registerV5Routes(app) {
           ? String(b.display_name).trim().slice(0, 48) || nextUsername
           : existing.display_name;
       const nextBio = b.bio !== undefined ? String(b.bio).trim().slice(0, 400) : existing.bio || '';
-      const allowedThemes = ['midnight', 'obsidian', 'aurora', 'slate'];
+      const allowedThemes = ['midnight', 'obsidian', 'aurora', 'slate', 'light'];
       const nextTheme = allowedThemes.includes(b.profile_theme) ? b.profile_theme : existing.profile_theme || 'midnight';
       const allowedAccents = ['violet', 'sky', 'emerald', 'rose', 'amber'];
       const nextAccent = allowedAccents.includes(b.accent_color) ? b.accent_color : existing.accent_color || 'violet';
@@ -429,7 +430,7 @@ export function registerV5Routes(app) {
     try {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
-      const canonical = await saveManualCanonicalOverride(anime, req.body || {});
+      const canonical = await saveManualCanonicalOverride(anime, req.body || {}, req.user.id);
       const refreshedAnime = await getAnimeByIdForUser(anime.id, req.user.id);
       const { mappings } = await generateEpisodeMappings(refreshedAnime, { provider: 'tvdb' });
       res.json({ ok: true, canonical, mappings });
@@ -487,7 +488,8 @@ export function registerV5Routes(app) {
 
   app.put('/api/integrations/user-link/:provider', requireAuth, async (req, res, next) => {
     try {
-      const provider = req.params.provider === 'jellyfin' ? 'jellyfin' : 'plex';
+      const p = String(req.params.provider || '').toLowerCase();
+      const provider = p === 'jellyfin' ? 'jellyfin' : p === 'emby' ? 'emby' : 'plex';
       const updated = await upsertUserMediaServerLink(req.user.id, provider, {
         external_user_id: req.body?.external_user_id,
         external_username: req.body?.external_username,
@@ -504,7 +506,7 @@ export function registerV5Routes(app) {
   app.post('/api/integrations/jellyfin/test', requireAdmin, async (req, res) => {
     try {
       const saved = await getIntegrationSettings();
-      const url = req.body?.url || saved.jellyfin_url;
+      const url = validateOutboundUrl(req.body?.url || saved.jellyfin_url, 'jellyfin_url');
       const apiKey = req.body?.apiKey || saved.jellyfin_api_key;
       const result = await testJellyfinConnection({ url, apiKey });
       res.json(result);
@@ -515,7 +517,10 @@ export function registerV5Routes(app) {
 
   app.post('/api/integrations/jellyfin/sync', requireAuth, async (req, res) => {
     try {
-      const result = await syncJellyfinForUser(req.user.id, { triggerType: 'manual' });
+      const result = await syncJellyfinForUser(req.user.id, {
+        triggerType: 'manual',
+        dryRun: Boolean(req.body?.dryRun),
+      });
       res.json(result);
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message });
@@ -574,6 +579,10 @@ export function registerV5Routes(app) {
         return res.status(401).json({ error: 'Invalid or unconfigured Plex webhook secret' });
       }
       const rawPayload = req.body?.payload ? JSON.parse(req.body.payload) : req.body;
+      const replayCheck = await checkAndRecordWebhookReplay('plex', rawPayload, 300);
+      if (replayCheck.replay) {
+        return res.json({ ok: true, action: 'duplicate_prevented', replayBlocked: true });
+      }
       const targetUserId = Number(req.query.userId) || (await db.get(`SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1`))?.id;
       if (!targetUserId) return res.status(404).json({ error: 'No target user found' });
       const result = await handlePlexWebhook(rawPayload, Number(targetUserId));
@@ -593,6 +602,10 @@ export function registerV5Routes(app) {
         return res.status(401).json({ error: 'Invalid or unconfigured Jellyfin webhook secret' });
       }
       const payload = req.body || {};
+      const replayCheck = await checkAndRecordWebhookReplay('jellyfin', payload, 300);
+      if (replayCheck.replay) {
+        return res.json({ ok: true, action: 'duplicate_prevented', replayBlocked: true });
+      }
       let targetUserId = Number(req.query.userId) || null;
       if (!targetUserId && payload.UserId) {
         const mapped = await db.get(

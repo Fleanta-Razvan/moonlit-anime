@@ -790,8 +790,21 @@ export async function mapCanonicalToExternalEpisode(canonicalAnimeId, provider, 
 /**
  * Persists a manual canonical identity or episode mapping override so sync never corrupts it.
  */
-export async function saveManualCanonicalOverride(anime, patch) {
+export async function saveManualCanonicalOverride(anime, patch, userId = null) {
   const { canonical } = await resolveOrCreateCanonicalIdentity(anime);
+  const previousSnapshot = {
+    anilist_id: canonical.anilist_id,
+    mal_id: canonical.mal_id,
+    anidb_id: canonical.anidb_id,
+    tvdb_id: canonical.tvdb_id,
+    tmdb_id: canonical.tmdb_id,
+    imdb_id: canonical.imdb_id,
+    sonarr_series_id: canonical.sonarr_series_id,
+    default_tvdb_season: canonical.default_tvdb_season,
+    tvdb_episode_offset: canonical.tvdb_episode_offset,
+    mapping_source: canonical.mapping_source,
+    manual_override: canonical.manual_override,
+  };
   await db.run(
     `UPDATE canonical_anime SET
        anilist_id = COALESCE(@anilist_id, anilist_id),
@@ -856,7 +869,27 @@ export async function saveManualCanonicalOverride(anime, patch) {
     );
   }
 
-  return db.get('SELECT * FROM canonical_anime WHERE id = ?', canonical.id);
+  const updatedCanonical = await db.get('SELECT * FROM canonical_anime WHERE id = ?', canonical.id);
+  await db
+    .run(
+      `INSERT INTO canonical_mapping_history (canonical_anime_id, user_id, action, previous_json, next_json, reason)
+       VALUES (?, ?, 'manual_override', ?, ?, ?)`,
+      canonical.id,
+      userId || anime.user_id || null,
+      JSON.stringify(previousSnapshot),
+      JSON.stringify({
+        anilist_id: updatedCanonical.anilist_id,
+        mal_id: updatedCanonical.mal_id,
+        anidb_id: updatedCanonical.anidb_id,
+        tvdb_id: updatedCanonical.tvdb_id,
+        default_tvdb_season: updatedCanonical.default_tvdb_season,
+        tvdb_episode_offset: updatedCanonical.tvdb_episode_offset,
+      }),
+      String(patch.reason || 'Manual canonical mapping override').slice(0, 240)
+    )
+    .catch(() => {});
+
+  return updatedCanonical;
 }
 
 export async function saveManualEpisodeMapping(anime, entry) {

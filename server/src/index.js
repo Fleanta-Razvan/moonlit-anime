@@ -22,7 +22,9 @@ import db, {
   getOrCreateCalendarToken,
   findUserIdByCalendarToken,
   upsertEpisodeRating,
+  recordRatingHistory,
 } from './db.js';
+import { validateOutboundUrl, createOriginGuardMiddleware } from './security.js';
 import {
   hashPassword,
   verifyPassword,
@@ -81,6 +83,7 @@ import { refreshWeeklyDiscovery, getDiscoveryCandidates } from './discovery.js';
 import { refreshAiringSchedule, getUpcomingCalendar, buildCalendarIcs } from './airing.js';
 import { startBackgroundScheduler, stopBackgroundScheduler, restartMediaPolling } from './scheduler.js';
 import { registerV5Routes } from './routes/v5Routes.js';
+import { registerV6Routes } from './routes/v6Routes.js';
 import { getAllSubRatingsForUser } from './ratings/templates.js';
 import { getAllWatchSessionsForUser } from './rewatches/sessions.js';
 import { getUserTasteProfile } from './ai/tasteProfile.js';
@@ -120,11 +123,17 @@ app.set('trust proxy', 1);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-// Security headers
+// Security headers (CSP, clickjacking, MIME sniffing, Permissions-Policy)
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+  );
   next();
 });
 
@@ -134,6 +143,8 @@ const EXTRA_CORS_ORIGINS = new Set(
     .map((s) => s.trim())
     .filter(Boolean)
 );
+
+app.use(createOriginGuardMiddleware(EXTRA_CORS_ORIGINS));
 
 app.use(
   cors((req, cb) => {
@@ -464,16 +475,63 @@ app.post('/api/discover/reset-skips', requireAuth, async (req, res, next) => {
 
 app.get('/api/watchlist', requireAuth, async (req, res, next) => {
   try {
-    const [allAnime, dealbreakers] = await Promise.all([
-      getAllAnimeForUser(req.user.id),
-      getUserDealbreakers(req.user.id),
-    ]);
-    const data = await buildDiscoverAndQueue(allAnime, dealbreakers, null, null, req.user.id);
-
     const filter = String(req.query.filter || 'all');
     const search = String(req.query.search || '').trim().toLowerCase();
     const tierFilter = String(req.query.predicted_tier || 'all');
     const genreFilter = String(req.query.genre_key || 'all');
+    const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : null;
+    const limit = req.query.limit ? Math.min(500, Math.max(1, Number(req.query.limit) || 60)) : null;
+
+    const [allAnime, dealbreakers] = await Promise.all([
+      getAllAnimeForUser(req.user.id),
+      getUserDealbreakers(req.user.id),
+    ]);
+
+    // Fast path for non-ranked history/status views (O(N) even at 10,000+ anime!)
+    if (filter === 'completed' || filter === 'dropped' || filter === 'on_hold') {
+      let items = allAnime.filter((a) => a.watch_status === filter);
+      if (genreFilter !== 'all') items = items.filter((a) => getAnimeGenreKey(a) === genreFilter);
+      if (search) {
+        items = items.filter(
+          (a) =>
+            a.title.toLowerCase().includes(search) ||
+            (a.genres || []).some((g) => g.toLowerCase().includes(search))
+        );
+      }
+      const totalItems = items.length;
+      let pagination = null;
+      if (page !== null || limit !== null) {
+        const effLimit = limit || 60;
+        const effPage = page || 1;
+        const start = (effPage - 1) * effLimit;
+        items = items.slice(start, start + effLimit);
+        pagination = {
+          page: effPage,
+          limit: effLimit,
+          totalItems,
+          totalPages: Math.max(1, Math.ceil(totalItems / effLimit)),
+          hasMore: start + effLimit < totalItems,
+        };
+      }
+      return res.json({
+        items,
+        totalItems,
+        pagination,
+        counts: {
+          totalLibrary: allAnime.length,
+          completed: allAnime.filter((a) => a.watch_status === 'completed').length,
+          watching: allAnime.filter((a) => a.watch_status === 'watching').length,
+          wishlist: allAnime.filter((a) => a.watch_status === 'wishlist').length,
+          dropped: allAnime.filter((a) => a.watch_status === 'dropped').length,
+          eligibleQueue: allAnime.filter((a) => a.watch_status !== 'completed' && a.watch_status !== 'dropped').length,
+        },
+        dealbreakers,
+        genreProfiles: GENRE_PROFILE_META,
+        hiddenNoDubCount: 0,
+      });
+    }
+
+    const data = await buildDiscoverAndQueue(allAnime, dealbreakers, null, null, req.user.id);
 
     let items = filter === 'hidden' ? data.hiddenNoDub : data.rankedQueue;
     if (genreFilter !== 'all') items = items.filter((a) => a.genre_key === genreFilter);
@@ -493,8 +551,26 @@ app.get('/api/watchlist', requireAuth, async (req, res, next) => {
       );
     }
 
+    const totalItems = items.length;
+    let pagination = null;
+    if (page !== null || limit !== null) {
+      const effLimit = limit || 60;
+      const effPage = page || 1;
+      const start = (effPage - 1) * effLimit;
+      items = items.slice(start, start + effLimit);
+      pagination = {
+        page: effPage,
+        limit: effLimit,
+        totalItems,
+        totalPages: Math.max(1, Math.ceil(totalItems / effLimit)),
+        hasMore: start + effLimit < totalItems,
+      };
+    }
+
     res.json({
       items,
+      totalItems,
+      pagination,
       counts: data.counts,
       dealbreakers: data.dealbreakers,
       genreProfiles: GENRE_PROFILE_META,
@@ -894,28 +970,43 @@ app.post('/api/anime', requireAuth, async (req, res, next) => {
     const tier = body.tier && TIERS.includes(body.tier) ? body.tier : null;
     const watchStatus =
       body.watch_status || (tier === 'DROPPED' ? 'dropped' : tier ? 'completed' : 'wishlist');
+    const parsedEpTotal =
+      body.episodes_total !== undefined && body.episodes_total !== null && Number.isFinite(Number(body.episodes_total)) && Number(body.episodes_total) > 0
+        ? Math.round(Number(body.episodes_total))
+        : null;
+    const rawEpWatched = Number.isFinite(Number(body.episodes_watched)) ? Math.max(0, Math.round(Number(body.episodes_watched))) : 0;
+    const clampedEpWatched =
+      watchStatus === 'completed' && parsedEpTotal
+        ? parsedEpTotal
+        : parsedEpTotal
+        ? Math.min(parsedEpTotal, rawEpWatched)
+        : rawEpWatched;
+    const parsedPersonalRating =
+      body.personal_rating !== undefined && body.personal_rating !== null && body.personal_rating !== '' && Number.isFinite(Number(body.personal_rating))
+        ? Math.max(0, Math.min(10, Number(body.personal_rating)))
+        : null;
 
     const newId = await db.insertReturningId(
       `INSERT INTO anime (
          user_id, title, alt_titles, format, watch_status, tier, airing_status,
          release_year, release_date, episodes_watched, episodes_total,
-         seasons_count, current_season, runtime_min, genres, tags, user_tags,
+         seasons_count, current_season, runtime_min, studio, genres, tags, user_tags,
          synopsis, poster_url, banner_url, personal_rating, personal_notes,
          liked_summary, disliked_summary, wish_different, favorite_characters,
          favorite_moments, relationship_notes, story_notes,
          dub_status, dub_source, original_language, mal_id, anilist_id, anidb_id, tvdb_id,
          mal_score, anilist_score, imdb_score, external_links,
-         is_enriched, date_added
+         is_enriched, date_added, date_completed
        ) VALUES (
          @user_id, @title, @alt_titles, @format, @watch_status, @tier, @airing_status,
          @release_year, @release_date, @episodes_watched, @episodes_total,
-         @seasons_count, @current_season, @runtime_min, @genres, @tags, @user_tags,
+         @seasons_count, @current_season, @runtime_min, @studio, @genres, @tags, @user_tags,
          @synopsis, @poster_url, @banner_url, @personal_rating, @personal_notes,
          @liked_summary, @disliked_summary, @wish_different, @favorite_characters,
          @favorite_moments, @relationship_notes, @story_notes,
          @dub_status, @dub_source, @original_language, @mal_id, @anilist_id, @anidb_id, @tvdb_id,
          @mal_score, @anilist_score, @imdb_score, @external_links,
-         @is_enriched, datetime('now')
+         @is_enriched, datetime('now'), @date_completed
        )`,
       {
         user_id: req.user.id,
@@ -927,18 +1018,19 @@ app.post('/api/anime', requireAuth, async (req, res, next) => {
         airing_status: body.airing_status || 'UNKNOWN',
         release_year: body.release_year || null,
         release_date: body.release_date || null,
-        episodes_watched: Number(body.episodes_watched) || 0,
-        episodes_total: body.episodes_total ? Number(body.episodes_total) : null,
+        episodes_watched: clampedEpWatched,
+        episodes_total: parsedEpTotal,
         seasons_count: body.seasons_count ? Number(body.seasons_count) : null,
-        current_season: Number(body.current_season) || 1,
+        current_season: Math.max(1, Number(body.current_season) || 1),
         runtime_min: body.runtime_min ? Number(body.runtime_min) : null,
+        studio: String(body.studio || '').slice(0, 120),
         genres: JSON.stringify(body.genres || []),
         tags: JSON.stringify(body.tags || []),
         user_tags: JSON.stringify(body.user_tags || []),
         synopsis: body.synopsis || '',
         poster_url: body.poster_url || null,
         banner_url: body.banner_url || null,
-        personal_rating: body.personal_rating ? Number(body.personal_rating) : null,
+        personal_rating: parsedPersonalRating,
         personal_notes: body.personal_notes || '',
         liked_summary: body.liked_summary || '',
         disliked_summary: body.disliked_summary || '',
@@ -959,8 +1051,36 @@ app.post('/api/anime', requireAuth, async (req, res, next) => {
         imdb_score: body.imdb_score ?? null,
         external_links: JSON.stringify(body.external_links || {}),
         is_enriched: body.anilist_id ? 1 : 0,
+        date_completed: watchStatus === 'completed' ? new Date().toISOString() : null,
       }
     );
+
+    if (watchStatus === 'watching' || watchStatus === 'completed') {
+      const nowIso = new Date().toISOString();
+      await db
+        .run(
+          `INSERT INTO watch_sessions (user_id, anime_id, session_number, status, started_at, completed_at, rating, episodes_watched, source)
+           VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'manual')
+           ON CONFLICT(user_id, anime_id, session_number) DO NOTHING`,
+          req.user.id,
+          newId,
+          watchStatus,
+          nowIso,
+          watchStatus === 'completed' ? nowIso : null,
+          parsedPersonalRating,
+          clampedEpWatched
+        )
+        .catch(() => {});
+    }
+    if (parsedPersonalRating !== null || tier !== null) {
+      await recordRatingHistory(req.user.id, newId, {
+        oldRating: null,
+        newRating: parsedPersonalRating,
+        oldTier: null,
+        newTier: tier,
+        source: 'create',
+      }).catch(() => {});
+    }
 
     const created = await getAnimeByIdForUser(newId, req.user.id);
     const [allAnime, dealbreakers, signalContext] = await Promise.all([
@@ -995,17 +1115,40 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
         ? b.watch_status
         : existing.watch_status;
 
-    let episodesWatched =
-      b.episodes_watched !== undefined ? Math.max(0, Number(b.episodes_watched)) : existing.episodes_watched;
     const episodesTotal =
       b.episodes_total !== undefined
-        ? b.episodes_total
-          ? Number(b.episodes_total)
+        ? b.episodes_total && Number.isFinite(Number(b.episodes_total)) && Number(b.episodes_total) > 0
+          ? Math.round(Number(b.episodes_total))
           : null
         : existing.episodes_total;
 
+    let episodesWatched = existing.episodes_watched;
+    if (b.episodes_watched !== undefined) {
+      const parsed = Number(b.episodes_watched);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return res.status(400).json({ error: 'episodes_watched must be a non-negative number.' });
+      }
+      episodesWatched = Math.round(parsed);
+    }
+    if (episodesTotal && episodesWatched > episodesTotal) {
+      episodesWatched = episodesTotal;
+    }
+
     if (watchStatus === 'completed' && episodesTotal && episodesWatched < episodesTotal) {
       episodesWatched = episodesTotal;
+    }
+
+    let nextPersonalRating = existing.personal_rating;
+    if (b.personal_rating !== undefined) {
+      if (b.personal_rating === null || b.personal_rating === '') {
+        nextPersonalRating = null;
+      } else {
+        const parsedR = Number(b.personal_rating);
+        if (!Number.isFinite(parsedR) || parsedR < 0 || parsedR > 10) {
+          return res.status(400).json({ error: 'personal_rating must be between 0 and 10.' });
+        }
+        nextPersonalRating = Number(parsedR.toFixed(2));
+      }
     }
 
     let nextTier = existing.tier;
@@ -1015,15 +1158,31 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
       nextTier = null;
     }
 
+    const nextManualStatusLock =
+      b.manual_status_lock !== undefined
+        ? b.manual_status_lock
+          ? 1
+          : 0
+        : b.watch_status === 'on_hold' || b.watch_status === 'dropped'
+        ? 1
+        : b.watch_status === 'watching' || b.watch_status === 'wishlist'
+        ? 0
+        : existing.manual_status_lock
+        ? 1
+        : 0;
+
     await db.run(
       `UPDATE anime SET
          watch_status = @watch_status,
+         manual_status_lock = @manual_status_lock,
          tier = @tier,
          episodes_watched = @episodes_watched,
          episodes_total = @episodes_total,
          current_season = @current_season,
          personal_rating = @personal_rating,
          personal_rating_manual = @personal_rating_manual,
+         rated_on = CASE WHEN @personal_rating IS NOT NULL AND (@personal_rating != personal_rating OR rated_on IS NULL) THEN datetime('now') ELSE rated_on END,
+         date_completed = CASE WHEN @watch_status = 'completed' THEN COALESCE(date_completed, datetime('now')) ELSE date_completed END,
          personal_notes = @personal_notes,
          liked_summary = @liked_summary,
          disliked_summary = @disliked_summary,
@@ -1044,16 +1203,12 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
         id,
         user_id: req.user.id,
         watch_status: watchStatus,
+        manual_status_lock: nextManualStatusLock,
         tier: nextTier,
         episodes_watched: episodesWatched,
         episodes_total: episodesTotal,
-        current_season: b.current_season !== undefined ? Number(b.current_season) || 1 : existing.current_season,
-        personal_rating:
-          b.personal_rating !== undefined
-            ? b.personal_rating === null || b.personal_rating === ''
-              ? null
-              : Number(b.personal_rating)
-            : existing.personal_rating,
+        current_season: b.current_season !== undefined ? Math.max(1, Number(b.current_season) || 1) : existing.current_season,
+        personal_rating: nextPersonalRating,
         personal_rating_manual:
           b.personal_rating !== undefined ? 1 : existing.personal_rating_manual ? 1 : 0,
         personal_notes: b.personal_notes !== undefined ? String(b.personal_notes) : existing.personal_notes,
@@ -1085,6 +1240,17 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
             : existing.dropped_at_episode ?? null,
       }
     );
+
+    if (nextPersonalRating !== existing.personal_rating || nextTier !== existing.tier) {
+      await recordRatingHistory(req.user.id, id, {
+        oldRating: existing.personal_rating,
+        newRating: nextPersonalRating,
+        oldTier: existing.tier,
+        newTier: nextTier,
+        source: 'manual',
+        reason: b.rating_reason || '',
+      }).catch(() => {});
+    }
 
     const updated = await getAnimeByIdForUser(id, req.user.id);
     if (episodesWatched > existing.episodes_watched && existing.plex_rating_key) {
@@ -1551,6 +1717,22 @@ app.put('/api/integrations/settings', requireAdmin, async (req, res) => {
     'llm_timeout_ms',
     'embedding_ollama_url',
     'embedding_ollama_model',
+    'emby_url',
+    'emby_client_base_url',
+    'emby_api_key',
+    'emby_user_id',
+    'emby_library_id',
+    'emby_server_id',
+    'emby_poll_minutes',
+    'emby_webhook_secret',
+    'telegram_bot_token',
+    'telegram_chat_id',
+    'email_webhook_url',
+    'email_webhook_token',
+    'email_to',
+    'arr_release_prefs',
+    'backup_schedule_enabled',
+    'backup_retention_count',
   ];
   const patch = {};
   for (const k of allowed) {
@@ -1573,9 +1755,10 @@ app.put('/api/integrations/settings', requireAdmin, async (req, res) => {
 app.post('/api/integrations/llm/test', requireAdmin, async (req, res) => {
   try {
     const saved = await getIntegrationSettings();
+    const rawBaseUrl = req.body?.base_url || saved.llm_base_url;
     const settings = {
       llm_provider: req.body?.provider ?? saved.llm_provider,
-      llm_base_url: req.body?.base_url || saved.llm_base_url,
+      llm_base_url: rawBaseUrl ? validateOutboundUrl(rawBaseUrl, 'llm_base_url') : '',
       llm_model: req.body?.model || saved.llm_model,
       llm_api_key: req.body?.api_key || saved.llm_api_key,
       llm_timeout_ms: req.body?.timeout_ms || saved.llm_timeout_ms || 2500,
@@ -1608,7 +1791,7 @@ app.post('/api/integrations/llm/test', requireAdmin, async (req, res) => {
 app.post('/api/integrations/plex/test', requireAdmin, async (req, res) => {
   try {
     const saved = await getIntegrationSettings();
-    const url = req.body?.url || saved.plex_url;
+    const url = validateOutboundUrl(req.body?.url || saved.plex_url, 'plex_url');
     const token = req.body?.token || saved.plex_token;
     const result = await testPlexConnection({ url, token });
     if (result.machineId) {
@@ -1622,7 +1805,10 @@ app.post('/api/integrations/plex/test', requireAdmin, async (req, res) => {
 
 app.post('/api/integrations/plex/sync', requireAuth, async (req, res) => {
   try {
-    const result = await syncPlexForUser(req.user.id, { triggerType: 'manual' });
+    const result = await syncPlexForUser(req.user.id, {
+      triggerType: 'manual',
+      dryRun: Boolean(req.body?.dryRun),
+    });
     res.json(result);
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
@@ -2072,6 +2258,9 @@ app.post('/api/notifications/test', requireAdmin, async (_req, res, next) => {
 
 // Register all v5 platform routes (Profile, Avatars, Jobs, Mapping, Jellyfin, Sonarr/Radarr Acquisition, Sub-Ratings, Rewatches, AI Taste Profile, Feedback, Importers, Lossless Export)
 registerV5Routes(app);
+
+// Register all v6 evolution routes (Emby, Multi-Instance, Security, Backups, Lists, Bulk, Goals, Relations, NL Discovery, Analytics, Journal, Comparison)
+registerV6Routes(app);
 
 // Clean JSON error handler
 app.use((err, req, res, next) => {

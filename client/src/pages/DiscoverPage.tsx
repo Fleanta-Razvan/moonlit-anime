@@ -32,6 +32,7 @@ import { DiscoverHeroSkeleton } from '../components/Skeletons';
 import { DiscoverNewView } from '../components/DiscoverNewView';
 import { CalendarView } from '../components/CalendarView';
 import { SeasonalChartsView } from '../components/SeasonalChartsView';
+import { NaturalDiscoveryBar } from '../components/NaturalDiscoveryBar';
 import type { NavTab } from '../components/FloatingNav';
 
 export type DiscoverSubView = 'for_you' | 'discover_new' | 'seasonal' | 'calendar';
@@ -574,6 +575,9 @@ export function DiscoverPage({
         {/* For You Rails */}
         {subView === 'for_you' && data && (
           <div className="space-y-11">
+            {/* Local Natural-Language & Mood Discovery */}
+            <NaturalDiscoveryBar onOpenDetail={onOpenDetail} />
+
             {/* Slim Non-Intrusive Now-Airing Sequel Pill */}
             {airingBanners.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-500/25 bg-violet-500/[0.08] px-4 py-2.5 text-xs">

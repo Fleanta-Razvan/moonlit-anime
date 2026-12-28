@@ -1,0 +1,42 @@
+# Moonlit Anime — System Architecture (`docs/ARCHITECTURE.md`)
+
+## 1. High-Level Stack
+- **Backend:** Node.js 24+ (ESM), Express 4, built-in `node:sqlite` (`DatabaseSync`, WAL mode) as the zero-config default database, with optional PostgreSQL (`pg`) via `DATABASE_URL` through a unified dialect adapter (`server/src/db/adapter.js`).
+- **Frontend:** React 18, TypeScript, Tailwind CSS v3, Motion, Vite 6 with route-level and modal `React.lazy()` code splitting, SWR caching (`useSwrCache.ts`), and an offline-first PWA shell (`client/public/sw.js` + `client/src/utils/offlineQueue.ts`).
+- **Local AI:** `@huggingface/transformers` (ONNX Runtime `Xenova/all-MiniLM-L6-v2` 384-dim embeddings cached in `DATA_DIR/models` and SQLite `embeddings_cache`), paired with a deterministic 384-dim offline semantic encoder fallback and sentence-level negation/conditional/contradiction note analysis (`server/src/ai/`).
+
+---
+
+## 2. Database & Migration Architecture
+- **Abstraction (`server/src/db/adapter.js`):** Translates `@named` / `?` parameters and dialect differences (`datetime('now')` ↔ `NOW()`, `INSERT ... RETURNING id`, `AsyncLocalStorage`-scoped serialized transactions on SQLite and pooled transactions on PostgreSQL).
+- **Versioned Migrations (`server/src/db/migrations.js`):** Tracked in `schema_migrations` (currently **v1 through v5**):
+  - **v1–v4:** Core users/sessions, anime library, watch history, watch sessions, canonical identity & episode mappings, sub-rating templates, embeddings cache, metadata cache, rate-limit state, background jobs, sync runs.
+  - **v5 (`v6_platform_evolution_security_emby_lists_analytics_journal`):** Additive `anime` columns (`emby_*`, `studio`, `manual_status_lock`), 5 scalability indexes (`idx_anime_user_updated`, `idx_anime_user_title`, `idx_anime_user_rating`, `idx_anime_emby_id`, `idx_watch_history_user_date`), and 14 new tables (`rating_history`, `custom_lists`, `custom_list_items`, `user_goals`, `anime_relations`, `canonical_mapping_history`, `uncertain_matches`, `integration_instances`, `webhook_events`, `notification_log`, `import_batches`, `backup_snapshots`, `journal_entries`, `user_inferred_preferences`).
+- **Integrity & Backups (`server/src/backups.js`):**
+  - `PRAGMA integrity_check` + `PRAGMA foreign_key_check` exposed via `GET /api/system/integrity`.
+  - Atomic write-then-rename snapshots with read-back SHA-256 verification, optional `scrypt` + AES-256-GCM passphrase encryption, configurable retention pruning, and a single-flight lock preventing concurrent backup/restore corruption.
+
+---
+
+## 3. Security Controls (`server/src/security.js`, `server/src/auth.js`)
+- **At-Rest Secret Encryption:** All integration tokens/API keys/webhook secrets are encrypted with AES-256-GCM (`enc:v1:<iv>:<tag>:<ciphertext>`) using a 256-bit key stored in `DATA_DIR/.secret.key` (`0600`) or `MOONLIT_ENCRYPTION_KEY`, with live atomic key rotation (`POST /api/security/rotate-keys`).
+- **SSRF Protection:** `validateOutboundUrl` rejects non-`http(s)` protocols, embedded credentials, cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`), link-local IPv4/IPv6 ranges, and `0.0.0.0` while allowing homelab LAN servers.
+- **Transport & Browser Hardening:** HttpOnly `SameSite=Lax` sessions (SHA-256 hashed tokens), `Content-Security-Policy`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `createOriginGuardMiddleware` CSRF protection on cookie-authenticated mutations.
+- **Webhook Replay Guard:** Constant-time secret checks (`crypto.timingSafeEqual`) + SHA-256 event fingerprinting persisted in `webhook_events` with automatic TTL cleanup.
+
+---
+
+## 4. Synchronization, Acquisition & Background Worker
+- **Idempotent Media Sync (`server/src/integrations/mediaSync.js`):** Shared transactional upsert engine powering **Plex**, **Jellyfin**, and **Emby** with database-level uniqueness on `(user_id, media_id, season_number, episode_number, session_number, provider, server_id)`. Protects manual `on_hold`/`dropped` statuses via `manual_status_lock`, clamps episodes against `episodes_total`, supports non-mutating `dryRun` previews, and routes low-confidence fuzzy title matches into `uncertain_matches` instead of silently merging.
+- **Sonarr & Radarr (`server/src/integrations/arr.js`):** Season/episode monitoring, split-cour TVDB offset mapping, preference-scored release search (resolution, codec, HDR, language, preferred/blocked groups), live download queue with bounded `speedTracker` memory, download cancellation, and post-acquisition Plex/Jellyfin/Emby library refresh.
+- **Background Jobs (`server/src/jobs/` & `server/src/scheduler.js`):** Persistent SQLite/PG job table with deduplication keys, crash lease recovery, exponential backoff retries, manual retry (`POST /api/jobs/:id/retry`), manual cancel (`POST /api/jobs/:id/cancel`), and scheduled Plex/Jellyfin/Emby/Arr/airing/backup jobs.
+
+---
+
+## 5. Local AI & Performance Scalability
+- **Recommendation Pipeline:** Combines genre-aware tier anchors, weighted sub-ratings, positive/negative note embeddings, sentence-level negation/conditional/contradiction parsing, user-editable inferred preferences, rewatch boosts, explicit dealbreakers, and recommendation feedback. Respects `DISABLE_AI=true` and per-user `privacy_prefs.ai_enabled = false`.
+- **10,000-Anime Scalability Optimizations:**
+  - Anchor capping (top 48 loved / 32 disliked weighted anchors; top 40 / 30 tier anchors) keeps hybrid scoring O(Q) rather than O(N²).
+  - Active-queue-only hybrid scoring + fast-path status filtering in `GET /api/watchlist` reduced 10,000-row paginated `completed` latency from **18,962 ms → 352 ms** (53.9× speedup) and full 10,000-row ranked watchlist from **18,962 ms → 2,279 ms** (8.3× speedup).
+  - Route-level & modal `React.lazy()` code splitting cut the initial frontend JS bundle from **379.78 kB (93.13 kB gzip)** → **150.33 kB (41.60 kB gzip)** (-60.4% raw / -55.3% gzip), paired with windowed poster rendering (60 cards/chunk) in `WatchlistPage`.
+- **Offline PWA (`client/public/sw.js` v18 + `client/src/utils/offlineQueue.ts`):** Caches static Vite `/assets/*` bundles and library snapshots in `localStorage`; queues offline episode/status updates and automatically replays them on reconnect with episode-progress conflict protection.

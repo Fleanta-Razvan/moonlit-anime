@@ -17,6 +17,7 @@ import {
   Database,
 } from 'lucide-react';
 import { api } from '../api';
+import { V6IntegrationsAddon } from './settings/V6IntegrationsAddon';
 import type {
   IntegrationSettingsResponse,
   UnimportedPlexItem,
@@ -1003,6 +1004,14 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
         </button>
       )}
 
+      {/* Emby, Dry-Run Sync, Multi-Instance Registry, Release Prefs, Telegram/Email & Uncertain Match Queue */}
+      <V6IntegrationsAddon
+        isAdmin={isAdmin}
+        settings={s}
+        onChanged={onChanged}
+        onStatusMessage={(status) => setMsg(status)}
+      />
+
       {/* Background Jobs Queue Monitor */}
       {jobs.length > 0 && (
         <div className="rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 space-y-2">
@@ -1017,17 +1026,43 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
                   {j.progress_msg && <span className="ml-2 text-slate-400">{j.progress_msg}</span>}
                   {j.last_error && <p className="truncate text-[10px] text-rose-300">{j.last_error}</p>}
                 </div>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    j.status === 'completed'
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : j.status === 'failed'
-                      ? 'bg-rose-500/15 text-rose-300'
-                      : 'bg-sky-500/15 text-sky-300'
-                  }`}
-                >
-                  {j.status} {j.status === 'running' ? `${j.progress_pct}%` : ''}
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {j.status === 'failed' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.retryJob(j.id);
+                        load();
+                      }}
+                      className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30"
+                    >
+                      Retry
+                    </button>
+                  )}
+                  {(j.status === 'queued' || j.status === 'pending' || j.status === 'retry') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.cancelJob(j.id);
+                        load();
+                      }}
+                      className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      j.status === 'completed'
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : j.status === 'failed'
+                        ? 'bg-rose-500/15 text-rose-300'
+                        : 'bg-sky-500/15 text-sky-300'
+                    }`}
+                  >
+                    {j.status} {j.status === 'running' ? `${j.progress_pct}%` : ''}
+                  </span>
+                </div>
               </div>
             ))}
           </div>

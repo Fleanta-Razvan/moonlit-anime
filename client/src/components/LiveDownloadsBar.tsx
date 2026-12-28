@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api';
 import type { ArrDownloadItem } from '../types';
@@ -133,6 +134,21 @@ interface Props {
 
 export function LiveDownloadsBar({ items, loading, onRefresh, onOpenAnimeById }: Props) {
   const [collapsed, setCollapsed] = useState(false);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+
+  const handleCancel = async (dl: ArrDownloadItem) => {
+    const rawId = Number(String(dl.queueId).split(':').pop());
+    if (!Number.isFinite(rawId)) return;
+    setCancelingId(dl.queueId);
+    try {
+      await api.cancelArrDownload(dl.service, rawId, false);
+      onRefresh();
+    } catch {
+      // handled silently if non-admin
+    } finally {
+      setCancelingId(null);
+    }
+  };
 
   if (items.length === 0) return null;
 
@@ -269,6 +285,16 @@ export function LiveDownloadsBar({ items, loading, onRefresh, onOpenAnimeById }:
                     <span className="flex items-center gap-2">
                       {dl.speedFormatted && <span className="text-sky-300">{dl.speedFormatted}</span>}
                       {dl.timeleft && <span>ETA {dl.timeleft}</span>}
+                      <button
+                        type="button"
+                        disabled={cancelingId === dl.queueId}
+                        onClick={() => handleCancel(dl)}
+                        title="Cancel download"
+                        aria-label={`Cancel download for ${dl.animeTitle}`}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/30 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" /> Cancel
+                      </button>
                     </span>
                   </div>
 

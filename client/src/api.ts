@@ -26,7 +26,24 @@ import type {
   CalendarEpisodeItem,
   ImportPreviewResult,
   RecommendationFeedbackType,
+  IntegrationInstanceItem,
+  UncertainMatchItem,
+  MappingHistoryEntry,
+  AnimeRelationsGraph,
+  RatingHistoryItem,
+  DiscoveryIntentChip,
+  NaturalDiscoveryResponse,
+  InferredPreferenceItem,
+  CustomListItem,
+  UserGoalItem,
+  ImportBatchItem,
+  BackupSnapshotItem,
+  AnalyticsResponse,
+  JournalEntryItem,
+  YearlyRetrospectiveResponse,
+  CompareAnimeResponse,
 } from './types';
+import { enqueueOfflineMutation } from './utils/offlineQueue';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -535,4 +552,276 @@ export const api = {
     request<{ ok: boolean; results: Record<string, string | null> }>('/api/notifications/test', {
       method: 'POST',
     }),
+
+  // =========================================================================
+  // V6 EVOLUTION ENDPOINTS
+  // =========================================================================
+
+  // Account Deletion, Key Rotation & DB Integrity
+  deleteAccount: (password: string) =>
+    request<{ ok: boolean; deleted: boolean }>('/api/profile/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
+    }),
+  rotateEncryptionKeys: () =>
+    request<{ ok: boolean; rotatedSettings: number; rotatedInstances: number }>('/api/security/rotate-keys', {
+      method: 'POST',
+    }),
+  checkDatabaseIntegrity: () =>
+    request<{ ok: boolean; dialect: string; integrity: string; foreignKeyViolations: number; dbSizeBytes: number; checkedAt: string }>(
+      '/api/system/integrity'
+    ),
+
+  // Job Controls
+  retryJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
+  cancelJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: 'POST' }),
+
+  // Media Server Dry-Run, Emby & Multi-Instance Registry
+  syncPlexDryRun: () =>
+    request<{ ok: boolean; dryRun: boolean; summary: string; imported_count: number; updated_count: number; duplicates_prevented: number }>(
+      '/api/integrations/plex/sync',
+      { method: 'POST', body: JSON.stringify({ dryRun: true }) }
+    ),
+  syncJellyfinDryRun: () =>
+    request<{ ok: boolean; dryRun: boolean; summary: string; imported_count: number; updated_count: number; duplicates_prevented: number }>(
+      '/api/integrations/jellyfin/sync',
+      { method: 'POST', body: JSON.stringify({ dryRun: true }) }
+    ),
+  testEmby: (payload?: { url?: string; apiKey?: string }) =>
+    request<{
+      ok: boolean;
+      serverName: string;
+      version: string;
+      serverId: string;
+      users: { id: string; name: string }[];
+      libraries: { id: string; name: string; collectionType: string }[];
+    }>('/api/integrations/emby/test', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  syncEmby: (dryRun = false) =>
+    request<{
+      ok: boolean;
+      dryRun?: boolean;
+      summary: string;
+      imported_count: number;
+      updated_count: number;
+      duplicates_prevented: number;
+    }>('/api/integrations/emby/sync', { method: 'POST', body: JSON.stringify({ dryRun }) }),
+  getEmbyUnimported: () => request<{ items: UnimportedJellyfinItem[] }>('/api/integrations/emby/unimported'),
+  importEmbyItems: (itemIds: string[]) =>
+    request<{ ok: boolean; imported: number }>('/api/integrations/emby/import', {
+      method: 'POST',
+      body: JSON.stringify({ itemIds }),
+    }),
+  getEmbyLink: (id: number) => request<{ link: { webUrl: string } | null }>(`/api/anime/${id}/emby-link`),
+
+  getIntegrationInstances: (serviceType?: string) =>
+    request<{ instances: IntegrationInstanceItem[] }>(
+      `/api/integrations/instances${serviceType ? `?service_type=${encodeURIComponent(serviceType)}` : ''}`
+    ),
+  saveIntegrationInstance: (payload: {
+    id?: number;
+    service_type: 'plex' | 'jellyfin' | 'emby' | 'sonarr' | 'radarr';
+    name: string;
+    url: string;
+    secret?: string;
+    enabled?: boolean;
+    is_default?: boolean;
+  }) =>
+    request<{ ok: boolean; id: number; instances: IntegrationInstanceItem[] }>('/api/integrations/instances', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteIntegrationInstance: (id: number) =>
+    request<{ ok: boolean }>(`/api/integrations/instances/${id}`, { method: 'DELETE' }),
+
+  // Arr Download Cancel & Media Refresh
+  cancelArrDownload: (service: 'sonarr' | 'radarr', queueId: number, blocklist = false) =>
+    request<{ ok: boolean }>(`/api/arr/queue/${service}/${queueId}?removeFromClient=true&blocklist=${blocklist}`, {
+      method: 'DELETE',
+    }),
+  refreshMediaLibraries: () =>
+    request<{ ok: boolean; results: Record<string, string | null> }>('/api/integrations/refresh-libraries', {
+      method: 'POST',
+    }),
+
+  // Franchise Relations, Mapping History/Rollback & Uncertain Matches
+  getAnimeRelations: (id: number, refresh = false) =>
+    request<AnimeRelationsGraph>(`/api/anime/${id}/relations${refresh ? '?refresh=1' : ''}`),
+  getMappingHistory: (id: number) =>
+    request<{ canonicalId: number; history: MappingHistoryEntry[] }>(`/api/anime/${id}/mapping/history`),
+  rollbackMapping: (id: number, historyId: number) =>
+    request<{ ok: boolean }>(`/api/anime/${id}/mapping/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ historyId }),
+    }),
+  getUncertainMatches: (status = 'pending') =>
+    request<{ matches: UncertainMatchItem[] }>(`/api/mapping/uncertain?status=${encodeURIComponent(status)}`),
+  resolveUncertainMatch: (id: number, payload: { action: 'approve' | 'reject'; animeId?: number | null }) =>
+    request<{ ok: boolean }>(`/api/mapping/uncertain/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Natural-Language Mood Discovery, Inferred Preferences & Rating History
+  getDiscoveryChips: () => request<{ chips: DiscoveryIntentChip[] }>('/api/discover/chips'),
+  discoverNatural: (payload: { query?: string; chips?: string[]; includeRewatches?: boolean; limit?: number }) =>
+    request<NaturalDiscoveryResponse>('/api/discover/natural', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getInferredPreferences: () => request<{ preferences: InferredPreferenceItem[] }>('/api/taste-profile/inferred'),
+  updateInferredPreference: (
+    prefKey: string,
+    patch: { polarity?: 'positive' | 'negative'; strength?: 'strong' | 'mild' | 'dislike' | 'dealbreaker'; dismissed?: boolean }
+  ) =>
+    request<{ ok: boolean; preference: InferredPreferenceItem }>(
+      `/api/taste-profile/inferred/${encodeURIComponent(prefKey)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    ),
+  getRatingHistory: (id: number) => request<{ history: RatingHistoryItem[] }>(`/api/anime/${id}/rating-history`),
+
+  // Custom & Smart Lists, Bulk Operations & Completion Goals
+  getLists: () => request<{ lists: CustomListItem[] }>('/api/lists'),
+  createList: (payload: {
+    name: string;
+    description?: string;
+    color?: string;
+    is_smart?: boolean;
+    smart_rules?: CustomListItem['smart_rules'];
+  }) =>
+    request<{ ok: boolean; list: CustomListItem }>('/api/lists', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteList: (id: number) => request<{ ok: boolean }>(`/api/lists/${id}`, { method: 'DELETE' }),
+  addAnimeToList: (listId: number, animeIds: number[]) =>
+    request<{ ok: boolean; added: number }>(`/api/lists/${listId}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ animeIds }),
+    }),
+  removeAnimeFromList: (listId: number, animeId: number) =>
+    request<{ ok: boolean }>(`/api/lists/${listId}/items/${animeId}`, { method: 'DELETE' }),
+  executeBulkAnimeAction: (payload: {
+    animeIds: number[];
+    action: 'set_status' | 'set_tier' | 'add_to_list' | 'add_tag' | 'delete';
+    value?: unknown;
+  }) =>
+    request<{ ok: boolean; affected: number }>('/api/anime/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getGoals: () => request<{ goals: UserGoalItem[] }>('/api/goals'),
+  createGoal: (payload: {
+    title: string;
+    goal_type?: 'anime_completed' | 'episodes_watched' | 'rewatches';
+    target_value: number;
+    year?: number | null;
+    deadline?: string | null;
+  }) =>
+    request<{ ok: boolean; goal: UserGoalItem }>('/api/goals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteGoal: (id: number) => request<{ ok: boolean }>(`/api/goals/${id}`, { method: 'DELETE' }),
+
+  // Import Batch Rollback & Encrypted Backups
+  getImportBatches: () => request<{ batches: ImportBatchItem[] }>('/api/import/batches'),
+  rollbackImportBatch: (batchId: number) =>
+    request<{ ok: boolean; removedCount: number; restoredCount: number }>(`/api/import/batches/${batchId}/rollback`, {
+      method: 'POST',
+    }),
+  getBackups: () => request<{ snapshots: BackupSnapshotItem[] }>('/api/backups'),
+  createBackup: (payload?: { passphrase?: string; keepCount?: number }) =>
+    request<{ ok: boolean; snapshot: BackupSnapshotItem }>('/api/backups', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  verifyBackup: (id: number) =>
+    request<{ ok: boolean; valid: boolean; reason?: string; checksum?: string }>(`/api/backups/${id}/verify`, {
+      method: 'POST',
+    }),
+  restoreBackup: (payload: { file?: File; snapshotId?: number; passphrase?: string; conflictStrategy?: string }) => {
+    const fd = new FormData();
+    if (payload.file) fd.append('file', payload.file);
+    if (payload.snapshotId) fd.append('snapshotId', String(payload.snapshotId));
+    if (payload.passphrase) fd.append('passphrase', payload.passphrase);
+    fd.append('conflictStrategy', payload.conflictStrategy || 'merge_safe');
+    return request<{ ok: boolean; decrypted: boolean; added: number; updated: number; merged: number }>(
+      '/api/backups/restore',
+      { method: 'POST', body: fd }
+    );
+  },
+  deleteBackup: (id: number) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
+
+  // Analytics, Personal Journal & Side-by-Side Comparison
+  getAnalytics: (params?: { year?: number | null; from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.year) qs.set('year', String(params.year));
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    return request<AnalyticsResponse>(`/api/analytics${qs.toString() ? `?${qs.toString()}` : ''}`);
+  },
+  getJournal: (params?: { animeId?: number; search?: string; year?: number; includeSpoilers?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.animeId) qs.set('animeId', String(params.animeId));
+    if (params?.search) qs.set('search', params.search);
+    if (params?.year) qs.set('year', String(params.year));
+    if (params?.includeSpoilers === false) qs.set('includeSpoilers', 'false');
+    return request<{ entries: JournalEntryItem[]; noteMatches: { anime_id: number; title: string; poster_url: string | null; personal_notes: string; liked_summary: string; disliked_summary: string }[] }>(
+      `/api/journal${qs.toString() ? `?${qs.toString()}` : ''}`
+    );
+  },
+  createJournalEntry: (payload: {
+    anime_id?: number | null;
+    episode_number?: number | null;
+    title?: string;
+    body: string;
+    mood_tag?: string;
+    has_spoiler?: boolean;
+    favorite_scene?: string;
+    favorite_character?: string;
+    entry_type?: string;
+  }) =>
+    request<{ ok: boolean; entry: JournalEntryItem }>('/api/journal', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteJournalEntry: (id: number) => request<{ ok: boolean }>(`/api/journal/${id}`, { method: 'DELETE' }),
+  getRetrospective: (year?: number) =>
+    request<YearlyRetrospectiveResponse>(`/api/journal/retrospective${year ? `?year=${year}` : ''}`),
+  compareAnime: (a: number, b: number) =>
+    request<CompareAnimeResponse>(`/api/compare?a=${a}&b=${b}`),
 };
+
+export async function updateAnimeOfflineSafe(
+  id: number,
+  patch: Record<string, unknown>,
+  label = 'Anime update'
+): Promise<{ queuedOffline: boolean }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineMutation({
+      method: 'PATCH',
+      url: `/api/anime/${id}`,
+      body: patch,
+      animeId: id,
+      label,
+    });
+    return { queuedOffline: true };
+  }
+  try {
+    await api.updateAnime(id, patch);
+    return { queuedOffline: false };
+  } catch (err) {
+    // Only queue on true network failure (TypeError: Failed to fetch), never on HTTP 4xx validation error
+    if (err instanceof TypeError) {
+      enqueueOfflineMutation({
+        method: 'PATCH',
+        url: `/api/anime/${id}`,
+        body: patch,
+        animeId: id,
+        label,
+      });
+      return { queuedOffline: true };
+    }
+    throw err;
+  }
+}

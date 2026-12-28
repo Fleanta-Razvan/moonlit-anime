@@ -1,25 +1,51 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { api } from './api';
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import { WifiOff, RefreshCw } from 'lucide-react';
+import { api, updateAnimeOfflineSafe } from './api';
 import type { AuthStatus, DiscoverResponse, ScoredAnime, TierKey, WatchStatus, WatchlistResponse } from './types';
 import { useSwrCache, invalidateCache } from './hooks/useSwrCache';
+import { flushOfflineQueue, listOfflineMutations, subscribeOfflineState } from './utils/offlineQueue';
 import { AuthScreen } from './components/AuthScreen';
 import { FloatingNav, type NavTab } from './components/FloatingNav';
 import { FilterDrawer } from './components/FilterDrawer';
-import { CommandMenu } from './components/CommandMenu';
 import { ToastHost, type ToastItem } from './components/ToastHost';
 import { DiscoverPage, type DiscoverSubView } from './pages/DiscoverPage';
-import { WatchlistPage } from './pages/WatchlistPage';
-import { TierListPage } from './pages/TierListPage';
-import { AddAnimePage } from './pages/AddAnimePage';
-import { AccountCenterPage } from './pages/AccountCenterPage';
-import { DropModal } from './components/DropModal';
-import { AnimeDetailModal } from './components/AnimeDetailModal';
-import { TasteExportModal } from './components/TasteExportModal';
+
+// Route-level & modal code splitting to minimize initial JS payload
+const WatchlistPage = lazy(() => import('./pages/WatchlistPage').then((m) => ({ default: m.WatchlistPage })));
+const TierListPage = lazy(() => import('./pages/TierListPage').then((m) => ({ default: m.TierListPage })));
+const AddAnimePage = lazy(() => import('./pages/AddAnimePage').then((m) => ({ default: m.AddAnimePage })));
+const AccountCenterPage = lazy(() => import('./pages/AccountCenterPage').then((m) => ({ default: m.AccountCenterPage })));
+const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
+const CommandMenu = lazy(() => import('./components/CommandMenu').then((m) => ({ default: m.CommandMenu })));
+const DropModal = lazy(() => import('./components/DropModal').then((m) => ({ default: m.DropModal })));
+const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
+const TasteExportModal = lazy(() => import('./components/TasteExportModal').then((m) => ({ default: m.TasteExportModal })));
+
+function PageLoadingFallback() {
+  return (
+    <div className="pt-nav-safe mx-auto max-w-6xl space-y-4 px-4 sm:px-6">
+      <div className="ac-skeleton h-10 w-56 rounded-xl" />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="ac-skeleton h-48 rounded-2xl" />
+        <div className="ac-skeleton h-48 rounded-2xl" />
+        <div className="ac-skeleton h-48 rounded-2xl" />
+        <div className="ac-skeleton h-48 rounded-2xl" />
+      </div>
+    </div>
+  );
+}
 
 function readInitialTab(): NavTab {
   if (typeof window === 'undefined') return 'discover';
   const hash = window.location.hash.replace('#', '');
-  if (hash === 'watchlist' || hash === 'tiers' || hash === 'add' || hash === 'discover' || hash === 'account') {
+  if (
+    hash === 'watchlist' ||
+    hash === 'tiers' ||
+    hash === 'insights' ||
+    hash === 'add' ||
+    hash === 'discover' ||
+    hash === 'account'
+  ) {
     return hash;
   }
   return 'discover';
@@ -44,8 +70,11 @@ export default function App() {
   const [tasteExportOpen, setTasteExportOpen] = useState(false);
   const [prevNonAccountTab, setPrevNonAccountTab] = useState<Exclude<NavTab, 'account'>>('discover');
 
-  // Actionable Undo Toast Stack (up to 3 simultaneous)
+  // Actionable Undo Toast Stack (up to 3 simultaneous) & Offline PWA sync state
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(() => listOfflineMutations().length);
+  const [syncingOffline, setSyncingOffline] = useState(false);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const discoverRefreshTimerRef = useRef<number | null>(null);
 
@@ -196,6 +225,47 @@ export default function App() {
     setDiscoverRefreshKey((k) => k + 1);
   }, []);
 
+  const syncOfflineQueueNow = useCallback(async () => {
+    if (syncingOffline) return;
+    setSyncingOffline(true);
+    try {
+      const res = await flushOfflineQueue();
+      setPendingOfflineCount(res.remaining);
+      if (res.synced > 0) {
+        triggerRefresh();
+        pushToast(
+          res.conflicts.length > 0
+            ? `Synced ${res.synced} offline update(s) (${res.conflicts[0]})`
+            : `Synced ${res.synced} queued offline change(s)`,
+          { tone: 'success', durationMs: 5000 }
+        );
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  }, [syncingOffline, triggerRefresh, pushToast]);
+
+  useEffect(() => {
+    const unsub = subscribeOfflineState(() => {
+      setPendingOfflineCount(listOfflineMutations().length);
+    });
+    const onOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueueNow();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    if (navigator.onLine && listOfflineMutations().length > 0) {
+      syncOfflineQueueNow();
+    }
+    return () => {
+      unsub();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [syncOfflineQueueNow]);
+
   const scheduleDiscoverRefresh = useCallback(() => {
     if (discoverRefreshTimerRef.current !== null) {
       window.clearTimeout(discoverRefreshTimerRef.current);
@@ -296,10 +366,20 @@ export default function App() {
       );
 
       try {
-        await api.updateAnime(anime.id, {
-          episodes_watched: clampedEp,
-          watch_status: completed ? 'completed' : 'watching',
-        });
+        const res = await updateAnimeOfflineSafe(
+          anime.id,
+          {
+            episodes_watched: clampedEp,
+            watch_status: completed ? 'completed' : 'watching',
+          },
+          `${anime.title} Ep ${clampedEp}`
+        );
+        if (res.queuedOffline) {
+          pushToast(`Saved "${anime.title}" Ep ${clampedEp} offline — will sync automatically when reconnected.`, {
+            tone: 'info',
+          });
+          return;
+        }
         triggerRefresh();
         pushToast(
           completed
@@ -539,7 +619,8 @@ export default function App() {
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
       else if (e.key === '3') setActiveTab('tiers');
-      else if (e.key === '4') setActiveTab('add');
+      else if (e.key === '4') setActiveTab('insights');
+      else if (e.key === '5') setActiveTab('add');
       else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setFiltersOpen((v) => !v);
@@ -634,6 +715,31 @@ export default function App() {
         }}
       />
 
+      {/* Offline PWA & Pending Sync Banner */}
+      {(!isOnline || pendingOfflineCount > 0) && (
+        <div className="pt-nav-safe mx-auto max-w-6xl px-4 pb-1 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-500/12 px-4 py-2 text-xs text-amber-100">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <WifiOff className="h-3.5 w-3.5 text-amber-300" />
+              {!isOnline
+                ? `Offline mode — viewing cached library${pendingOfflineCount > 0 ? ` · ${pendingOfflineCount} change(s) queued` : ''}`
+                : `${pendingOfflineCount} offline change(s) waiting to sync`}
+            </span>
+            {isOnline && pendingOfflineCount > 0 && (
+              <button
+                type="button"
+                onClick={syncOfflineQueueNow}
+                disabled={syncingOffline}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-400/30"
+              >
+                <RefreshCw className={`h-3 w-3 ${syncingOffline ? 'animate-spin' : ''}`} />
+                {syncingOffline ? 'Syncing…' : 'Sync now'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Main Content Surface (edge-to-edge on Discover hero, padded max-w-6xl inside pages) */}
       <main>
         {activeTab === 'discover' && (
@@ -661,125 +767,144 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'watchlist' && (
-          <WatchlistPage
-            refreshKey={refreshKey}
-            activeGenre={genreFocus}
-            showLiveDownloads={showLiveDownloads}
-            onOpenFilters={() => setFiltersOpen(true)}
-            onOpenDetail={(a) => setDetailId(a.id)}
-            onOpenDrop={(a) => setDropTarget(a)}
-            onWatchNow={handleWatchNow}
-            onQuickIncrementEp={handleQuickIncrementEp}
-            onQuickMoveTier={handleQuickMoveTier}
-          />
-        )}
+        <Suspense fallback={<PageLoadingFallback />}>
+          {activeTab === 'watchlist' && (
+            <WatchlistPage
+              refreshKey={refreshKey}
+              activeGenre={genreFocus}
+              showLiveDownloads={showLiveDownloads}
+              onOpenFilters={() => setFiltersOpen(true)}
+              onOpenDetail={(a) => setDetailId(a.id)}
+              onOpenDrop={(a) => setDropTarget(a)}
+              onWatchNow={handleWatchNow}
+              onQuickIncrementEp={handleQuickIncrementEp}
+              onQuickMoveTier={handleQuickMoveTier}
+            />
+          )}
 
-        {activeTab === 'tiers' && (
-          <TierListPage
-            user={auth.user}
-            refreshKey={refreshKey}
-            exportPngTrigger={exportPngTrigger}
-            onOpenDetail={(a) => setDetailId(a.id)}
-            onOpenTasteExport={() => setTasteExportOpen(true)}
-            onTierChanged={handleTierChanged}
-          />
-        )}
+          {activeTab === 'tiers' && (
+            <TierListPage
+              user={auth.user}
+              refreshKey={refreshKey}
+              exportPngTrigger={exportPngTrigger}
+              onOpenDetail={(a) => setDetailId(a.id)}
+              onOpenTasteExport={() => setTasteExportOpen(true)}
+              onTierChanged={handleTierChanged}
+            />
+          )}
 
-        {activeTab === 'add' && (
-          <AddAnimePage
-            initialQuery={addInitialQuery}
-            onAdded={(a) => {
-              pushToast(`Added "${a.title}" to library`, { tone: 'success' });
-              triggerRefresh();
-            }}
-          />
-        )}
+          {activeTab === 'insights' && (
+            <InsightsPage
+              libraryItems={cachedWatchlist?.items || []}
+              onOpenAnime={(id) => setDetailId(id)}
+            />
+          )}
 
-        {activeTab === 'account' && (
-          <AccountCenterPage
-            user={auth.user}
-            onUserUpdated={(updatedUser) => {
-              setAuth((prev) => (prev ? { ...prev, user: updatedUser } : prev));
-            }}
-            onLogout={handleLogout}
-            onChanged={triggerRefresh}
-            onOpenTasteExport={() => setTasteExportOpen(true)}
-            onBack={() => setActiveTab(prevNonAccountTab)}
-          />
-        )}
+          {activeTab === 'add' && (
+            <AddAnimePage
+              initialQuery={addInitialQuery}
+              onAdded={(a) => {
+                pushToast(`Added "${a.title}" to library`, { tone: 'success' });
+                triggerRefresh();
+              }}
+            />
+          )}
+
+          {activeTab === 'account' && (
+            <AccountCenterPage
+              user={auth.user}
+              onUserUpdated={(updatedUser) => {
+                setAuth((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+              }}
+              onLogout={handleLogout}
+              onChanged={triggerRefresh}
+              onOpenTasteExport={() => setTasteExportOpen(true)}
+              onBack={() => setActiveTab(prevNonAccountTab)}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Spotlight Command Menu (Cmd+K / Ctrl+K / `/`) */}
-      <CommandMenu
-        open={commandOpen}
-        onClose={() => setCommandOpen(false)}
-        discover={discover}
-        libraryItems={cachedWatchlist?.items || []}
-        canUndo={Boolean(latestUndoToast)}
-        onUndo={() => {
-          if (latestUndoToast) handleTriggerUndo(latestUndoToast);
-        }}
-        onOpenAnime={(id) => setDetailId(id)}
-        onNavigate={setActiveTab}
-        onDiscoverSubView={(sv) => setDiscoverSubView(sv)}
-        onWatchPick={() => {
-          if (discover?.tonightsPick) handleWatchNow(discover.tonightsPick);
-        }}
-        onSkipPick={() => {
-          if (discover?.tonightsPick) handleSkip(discover.tonightsPick);
-        }}
-        onToggleDubOnly={handleToggleHideNoDub}
-        onChangeGenre={(g) => setGenreFocus(g)}
-        onChangeMood={(m) => setMoodFocus(m)}
-        onToggleFilters={() => setFiltersOpen((v) => !v)}
-        onOpenAccount={() => setActiveTab('account')}
-        onOpenTasteExport={() => setTasteExportOpen(true)}
-        onExportPng={() => {
-          setActiveTab('tiers');
-          setExportPngTrigger((n) => n + 1);
-        }}
-        onSyncPlex={handleSyncPlex}
-        onSyncJellyfin={handleSyncJellyfin}
-        onSearchAniList={(q) => {
-          setAddInitialQuery(q);
-          setActiveTab('add');
-        }}
-      />
+      <Suspense fallback={null}>
+        {commandOpen && (
+          <CommandMenu
+            open={commandOpen}
+            onClose={() => setCommandOpen(false)}
+            discover={discover}
+            libraryItems={cachedWatchlist?.items || []}
+            canUndo={Boolean(latestUndoToast)}
+            onUndo={() => {
+              if (latestUndoToast) handleTriggerUndo(latestUndoToast);
+            }}
+            onOpenAnime={(id) => setDetailId(id)}
+            onNavigate={setActiveTab}
+            onDiscoverSubView={(sv) => setDiscoverSubView(sv)}
+            onWatchPick={() => {
+              if (discover?.tonightsPick) handleWatchNow(discover.tonightsPick);
+            }}
+            onSkipPick={() => {
+              if (discover?.tonightsPick) handleSkip(discover.tonightsPick);
+            }}
+            onToggleDubOnly={handleToggleHideNoDub}
+            onChangeGenre={(g) => setGenreFocus(g)}
+            onChangeMood={(m) => setMoodFocus(m)}
+            onToggleFilters={() => setFiltersOpen((v) => !v)}
+            onOpenAccount={() => setActiveTab('account')}
+            onOpenTasteExport={() => setTasteExportOpen(true)}
+            onExportPng={() => {
+              setActiveTab('tiers');
+              setExportPngTrigger((n) => n + 1);
+            }}
+            onSyncPlex={handleSyncPlex}
+            onSyncJellyfin={handleSyncJellyfin}
+            onSearchAniList={(q) => {
+              setAddInitialQuery(q);
+              setActiveTab('add');
+            }}
+          />
+        )}
 
-      {/* Swipe-to-Dismiss Sheets & Modals (all portaled to document.body at z-[80]) */}
-      <DropModal
-        anime={dropTarget}
-        chips={discover?.dropReasonChips || []}
-        activeGenre={genreFocus}
-        onClose={() => setDropTarget(null)}
-        onDropped={handleDroppedWithUndo}
-      />
+        {/* Swipe-to-Dismiss Sheets & Modals (all portaled to document.body at z-[80]) */}
+        {dropTarget && (
+          <DropModal
+            anime={dropTarget}
+            chips={discover?.dropReasonChips || []}
+            activeGenre={genreFocus}
+            onClose={() => setDropTarget(null)}
+            onDropped={handleDroppedWithUndo}
+          />
+        )}
 
-      <AnimeDetailModal
-        animeId={detailId}
-        onClose={() => setDetailId(null)}
-        onUpdated={triggerRefresh}
-        onOpenDrop={(a) => setDropTarget(a)}
-        onDeleteWithUndo={handleDeleteWithUndo}
-        onTierMoved={(anime, prevTier, nextTier) => {
-          pushToast(
-            nextTier ? `Moved "${anime.title}" to ${nextTier} Tier` : `Unranked "${anime.title}"`,
-            {
-              tone: 'success',
-              onUndo: async () => {
-                await api.setAnimeTier(anime.id, { tier: prevTier });
-                triggerRefresh();
-                pushToast(
-                  prevTier ? `Restored "${anime.title}" to ${prevTier} Tier` : `Unranked "${anime.title}"`
-                );
-              },
-            }
-          );
-        }}
-      />
+        {detailId !== null && (
+          <AnimeDetailModal
+            animeId={detailId}
+            onClose={() => setDetailId(null)}
+            onUpdated={triggerRefresh}
+            onOpenDrop={(a) => setDropTarget(a)}
+            onDeleteWithUndo={handleDeleteWithUndo}
+            onTierMoved={(anime, prevTier, nextTier) => {
+              pushToast(
+                nextTier ? `Moved "${anime.title}" to ${nextTier} Tier` : `Unranked "${anime.title}"`,
+                {
+                  tone: 'success',
+                  onUndo: async () => {
+                    await api.setAnimeTier(anime.id, { tier: prevTier });
+                    triggerRefresh();
+                    pushToast(
+                      prevTier ? `Restored "${anime.title}" to ${prevTier} Tier` : `Unranked "${anime.title}"`
+                    );
+                  },
+                }
+              );
+            }}
+          />
+        )}
 
-      <TasteExportModal open={tasteExportOpen} onClose={() => setTasteExportOpen(false)} />
+        {tasteExportOpen && (
+          <TasteExportModal open={tasteExportOpen} onClose={() => setTasteExportOpen(false)} />
+        )}
+      </Suspense>
 
       {/* Actionable Undo Toast Stack */}
       <ToastHost

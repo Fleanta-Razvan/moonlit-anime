@@ -139,7 +139,7 @@ export const EXECUTION_TRAITS = [
     key: 'confession_only_stall',
     label: 'Will-they-won\'t-they / confession-only stalling',
     positivePatterns: [
-      /\b(revolves around (?:eventually )?confessing|without (?:meaningful )?relationship development|never confess|only confess(?:es)? at the end|will[- ]they[- ]won'?t[- ]they|endless teasing|stalled romance|status quo|dense mc|oblivious protagonist|dragged out romance|zero romantic progress)\b/i,
+      /\b(revolves around (?:eventually )?confessing|without (?:meaningful )?relationship development|never confess|only confess(?:es)? at the end|will[- ]they[- ]won'?t[- ]they|endless teasing|confession stalling|stalled romance|status quo|dense mc|oblivious protagonist|dragged out romance|zero romantic progress)\b/i,
     ],
     candidateSignals: [
       /\b(try to make the other confess|secret crush|too shy to confess|unrequited|misunderstandings keep them apart|will they ever confess|teasing master|dense|oblivious|status quo|episodic teasing|slow burn)\b/i,
@@ -159,7 +159,7 @@ export const EXECUTION_TRAITS = [
     key: 'miscommunication_drama',
     label: 'Contrived miscommunication / melodrama',
     positivePatterns: [
-      /\b(miscommunication|contrived drama|forced drama|love triangle drama|annoying misunderstandings|soap opera|melodrama)\b/i,
+      /\b(miscommunication|contrived drama|forced drama|love triangles?(?: drama)?|annoying misunderstandings|soap opera|melodrama)\b/i,
     ],
     candidateSignals: [
       /\b(love triangle|misunderstanding|melodrama|jealous rival|soap opera|love polygon)\b/i,
@@ -227,12 +227,13 @@ export const EXECUTION_TRAITS = [
   },
 ];
 
-function extractDislikedAndLikedNoteRecords(allAnime, sessionsByAnime) {
+function extractDislikedAndLikedNoteRecords(allAnime, sessionsByAnime = new Map()) {
+  const safeSessions = sessionsByAnime instanceof Map ? sessionsByAnime : new Map();
   const positiveNotes = [];
   const negativeNotes = [];
 
   for (const a of allAnime) {
-    const sessions = sessionsByAnime.get(a.id) || [];
+    const sessions = safeSessions.get(a.id) || [];
     const posText = buildPositiveNotesText(a, sessions);
     const negText = buildNegativeNotesText(a, sessions);
     const rewatchBoost = 1 + Math.min(0.8, Number(a.rewatch_count || 0) * 0.25);
@@ -277,9 +278,158 @@ function extractDislikedAndLikedNoteRecords(allAnime, sessionsByAnime) {
 }
 
 /**
- * Analyzes execution-level trait preferences from both explicit taste profile and all written notes.
+ * Detects sentence-level negation or conditional phrasing right before a regex match
+ * (e.g. "I don't like slow burn", "not a fan of love triangles", "only if the comedy is subtle").
  */
-export function buildNuancedNoteProfile(allAnime, sessionsByAnime, explicitProfile, feedbackRows = []) {
+export function analyzeMatchContext(text, regex) {
+  const m = regex.exec(String(text || ''));
+  if (!m) return { matched: false, negated: false, conditional: false };
+  const idx = m.index;
+  // Inspect up to 48 chars before the match within the same clause
+  const before = String(text || '').slice(Math.max(0, idx - 48), idx);
+  const clause = before.split(/[.!?;,\n]/).pop() || before;
+  const negated = /\b(not|no|never|without|don'?t|doesn'?t|didn'?t|hate|dislike|avoid|can'?t stand|sick of|tired of|less|minus|zero)\b/i.test(
+    clause
+  );
+  const conditional = /\b(unless|except|only if|sometimes|occasionally|depends|when done well|rarely)\b/i.test(
+    clause
+  );
+  return { matched: true, negated, conditional };
+}
+
+/**
+ * Classifies inferred trait strength based on evidence weight and source count.
+ */
+function classifyPreferenceTier(weight, isDislike, isDealbreaker = false) {
+  if (isDislike) {
+    if (isDealbreaker || weight >= 2.2) return 'dealbreaker';
+    if (weight >= 1.2) return 'strong_dislike';
+    return 'mild_dislike';
+  }
+  if (weight >= 2.0) return 'strong_prefer';
+  if (weight >= 1.1) return 'moderate_prefer';
+  return 'mild_prefer';
+}
+
+/**
+ * Loads user-edited & dismissed inferred preferences from DB.
+ */
+export async function getUserInferredPreferences(userId) {
+  const rows = await db.all(
+    'SELECT * FROM user_inferred_preferences WHERE user_id = ? ORDER BY dismissed ASC, confidence DESC, id ASC',
+    userId
+  );
+  return rows.map((r) => {
+    const polNum = Number(r.polarity || 1);
+    return {
+      ...r,
+      id: Number(r.id),
+      polarity_num: polNum,
+      polarity: polNum < 0 ? 'negative' : 'positive',
+      confidence: Number(r.confidence || 0.65),
+      source_count: Number(r.source_count || 1),
+      evidence_count: Number(r.source_count || 1),
+      edited_by_user: Boolean(r.edited_by_user),
+      user_edited: Boolean(r.edited_by_user),
+      dismissed: Boolean(r.dismissed),
+    };
+  });
+}
+
+export async function updateUserInferredPreference(userId, prefKey, patch = {}) {
+  const existing = await db.get(
+    'SELECT * FROM user_inferred_preferences WHERE user_id = ? AND pref_key = ?',
+    userId,
+    prefKey
+  );
+  if (!existing) return null;
+  const nextStrength = patch.strength || existing.strength;
+  let nextPolarity = Number(existing.polarity || 1);
+  if (patch.polarity !== undefined) {
+    if (patch.polarity === 'negative' || Number(patch.polarity) < 0) nextPolarity = -1;
+    else nextPolarity = 1;
+  }
+  const nextDismissed = patch.dismissed !== undefined ? (patch.dismissed ? 1 : 0) : existing.dismissed;
+  const nextLabel = patch.label !== undefined ? String(patch.label).slice(0, 120) : existing.label;
+  await db.run(
+    `UPDATE user_inferred_preferences
+     SET label = ?, strength = ?, polarity = ?, dismissed = ?, edited_by_user = 1, updated_at = datetime('now')
+     WHERE id = ? AND user_id = ?`,
+    nextLabel,
+    nextStrength,
+    nextPolarity,
+    nextDismissed,
+    existing.id,
+    userId
+  );
+  return db.get('SELECT * FROM user_inferred_preferences WHERE id = ?', existing.id);
+}
+
+export async function syncInferredPreferencesForUser(userId, noteProfile) {
+  const existingRows = await getUserInferredPreferences(userId);
+  const existingByKey = new Map(existingRows.map((r) => [r.pref_key, r]));
+  const combinedKeys = new Set([
+    ...noteProfile.desiredTraits.keys(),
+    ...noteProfile.dislikedTraits.keys(),
+  ]);
+
+  for (const key of combinedKeys) {
+    const prev = existingByKey.get(key);
+    if (prev?.edited_by_user || prev?.dismissed) continue; // Never overwrite user edits or re-enable dismissed traits
+
+    const pos = noteProfile.desiredTraits.get(key);
+    const neg = noteProfile.dislikedTraits.get(key);
+    const posW = pos?.weight || 0;
+    const negW = neg?.weight || 0;
+    const isDislike = negW > posW;
+    const dominant = isDislike ? neg : pos;
+    const sources = dominant?.sources || [];
+    const contradiction =
+      posW > 0.6 && negW > 0.6
+        ? `Mixed signals: liked in ${pos.sources.slice(0, 2).join(', ')} but disliked in ${neg.sources.slice(0, 2).join(', ')}`
+        : '';
+    const strength = classifyPreferenceTier(dominant.weight, isDislike);
+    const confidence = Number(
+      Math.min(0.98, Math.max(0.4, 0.48 + sources.length * 0.14 - (contradiction ? 0.18 : 0))).toFixed(2)
+    );
+
+    await db.run(
+      `INSERT INTO user_inferred_preferences (
+         user_id, pref_key, label, strength, polarity, confidence, source_count, contradiction_note, edited_by_user, dismissed, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, datetime('now'))
+       ON CONFLICT(user_id, pref_key) DO UPDATE SET
+         label = excluded.label,
+         strength = excluded.strength,
+         polarity = excluded.polarity,
+         confidence = excluded.confidence,
+         source_count = excluded.source_count,
+         contradiction_note = excluded.contradiction_note,
+         updated_at = datetime('now')
+       WHERE user_inferred_preferences.edited_by_user = 0 AND user_inferred_preferences.dismissed = 0`,
+      userId,
+      key,
+      dominant.label,
+      strength,
+      isDislike ? -1 : 1,
+      confidence,
+      Math.max(1, sources.length),
+      contradiction
+    );
+  }
+  return getUserInferredPreferences(userId);
+}
+
+/**
+ * Analyzes execution-level trait preferences from both explicit taste profile and all written notes,
+ * with sentence-level negation/conditional awareness, contradiction detection, and user overrides.
+ */
+export function buildNuancedNoteProfile(
+  allAnime,
+  sessionsByAnime = new Map(),
+  explicitProfile = null,
+  feedbackRows = [],
+  userInferredOverrides = []
+) {
   const { positiveNotes, negativeNotes } = extractDislikedAndLikedNoteRecords(allAnime, sessionsByAnime);
 
   // Add explicit freeform statement & axis notes to positive/negative pools
@@ -369,39 +519,97 @@ export function buildNuancedNoteProfile(allAnime, sessionsByAnime, explicitProfi
     desiredTraits.set('healthy_communication', { label: 'Mature / honest communication', weight: 1.2, sources: ['Explicit Preference'] });
   }
 
+  const NEGATIVE_INTRINSIC_TRAITS = new Set([
+    'confession_only_stall',
+    'miscommunication_drama',
+    'overpowered_generic_isekai',
+  ]);
+
   for (const note of positiveNotes) {
     for (const trait of EXECUTION_TRAITS) {
-      if (trait.positivePatterns.some((rx) => rx.test(note.text))) {
-        // Note: if user writes "dislike confession stalling" inside general text, check negation/context
-        const isNegativeTraitPattern = ['confession_only_stall', 'miscommunication_drama', 'overpowered_generic_isekai'].includes(trait.key);
-        const targetMap = isNegativeTraitPattern ? dislikedTraits : desiredTraits;
+      for (const rx of trait.positivePatterns) {
+        const ctx = analyzeMatchContext(note.text, rx);
+        if (!ctx.matched) continue;
+        // Conditional phrasing ("sometimes", "unless") halves permanent preference weight so one sentence never dominates
+        const factor = ctx.conditional ? 0.45 : 1.0;
+        const intrinsicallyNegative = NEGATIVE_INTRINSIC_TRAITS.has(trait.key);
+        // Negating a positive trait ("don't like slow burn") flips to disliked; negating a negative trait ("no love triangle") reinforces disliked
+        const goesToDisliked = intrinsicallyNegative || ctx.negated;
+        const targetMap = goesToDisliked ? dislikedTraits : desiredTraits;
         const curr = targetMap.get(trait.key) || { label: trait.label, weight: 0, sources: [] };
-        curr.weight += note.weight;
+        curr.weight += note.weight * factor;
         if (note.title && !curr.sources.includes(note.title)) curr.sources.push(note.title);
         targetMap.set(trait.key, curr);
+        break;
       }
     }
   }
 
   for (const note of negativeNotes) {
     for (const trait of EXECUTION_TRAITS) {
-      if (trait.positivePatterns.some((rx) => rx.test(note.text))) {
-        const curr = dislikedTraits.get(trait.key) || { label: trait.label, weight: 0, sources: [] };
-        curr.weight += note.weight * 1.15;
+      for (const rx of trait.positivePatterns) {
+        const ctx = analyzeMatchContext(note.text, rx);
+        if (!ctx.matched) continue;
+        const factor = ctx.conditional ? 0.5 : 1.0;
+        // "Wish it didn't lack closure" -> negated positive trait in negative notes means they WANT that trait!
+        const negatedPositiveWish = !NEGATIVE_INTRINSIC_TRAITS.has(trait.key) && ctx.negated;
+        const targetMap = negatedPositiveWish ? desiredTraits : dislikedTraits;
+        const curr = targetMap.get(trait.key) || { label: trait.label, weight: 0, sources: [] };
+        curr.weight += note.weight * 1.15 * factor;
         if (note.title && !curr.sources.includes(note.title)) curr.sources.push(note.title);
-        dislikedTraits.set(trait.key, curr);
-        // Special semantic inversion: disliking confession-only stalling implies preferring post-confession depth!
-        if (trait.key === 'confession_only_stall') {
+        targetMap.set(trait.key, curr);
+        // Semantic inversion: disliking confession-only stalling implies preferring post-confession depth
+        if (trait.key === 'confession_only_stall' && !ctx.negated) {
           const boost = desiredTraits.get('post_confession_depth') || {
             label: 'Post-confession / actual dating progression',
             weight: 0,
             sources: [],
           };
-          boost.weight += note.weight * 0.85;
+          boost.weight += note.weight * 0.85 * factor;
           if (note.title && !boost.sources.includes(note.title)) boost.sources.push(note.title);
           desiredTraits.set('post_confession_depth', boost);
         }
+        break;
       }
+    }
+  }
+
+  // Detect contradictions where both positive and negative evidence exist for the same trait
+  const contradictions = [];
+  for (const [key, pos] of desiredTraits.entries()) {
+    const neg = dislikedTraits.get(key);
+    if (neg && pos.weight >= 0.6 && neg.weight >= 0.6) {
+      contradictions.push({
+        traitKey: key,
+        label: pos.label,
+        positiveSources: pos.sources.slice(0, 3),
+        negativeSources: neg.sources.slice(0, 3),
+        message: `Mixed signals for "${pos.label}" (liked in ${pos.sources.slice(0, 2).join(', ')}; disliked in ${neg.sources.slice(0, 2).join(', ')})`,
+      });
+    }
+  }
+
+  // Apply user-edited or dismissed inferred preference overrides
+  for (const ov of userInferredOverrides || []) {
+    if (ov.dismissed) {
+      desiredTraits.delete(ov.pref_key);
+      dislikedTraits.delete(ov.pref_key);
+      continue;
+    }
+    if (ov.edited_by_user) {
+      const strengthW =
+        ov.strength === 'dealbreaker'
+          ? 2.4
+          : ov.strength === 'strong' || ov.strength === 'strong_prefer' || ov.strength === 'strong_dislike'
+          ? 1.9
+          : ov.strength === 'mild' || ov.strength === 'mild_prefer' || ov.strength === 'mild_dislike'
+          ? 0.7
+          : 1.3;
+      desiredTraits.delete(ov.pref_key);
+      dislikedTraits.delete(ov.pref_key);
+      const isNeg = ov.polarity === 'negative' || Number(ov.polarity_num ?? ov.polarity) < 0 || ov.strength === 'dislike' || ov.strength === 'dealbreaker';
+      const target = isNeg ? dislikedTraits : desiredTraits;
+      target.set(ov.pref_key, { label: ov.label, weight: strengthW, sources: ['User Edited'] });
     }
   }
 
@@ -433,6 +641,7 @@ export function buildNuancedNoteProfile(allAnime, sessionsByAnime, explicitProfi
     negativeCentroid: buildCentroid(negativeNotes),
     desiredTraits,
     dislikedTraits,
+    contradictions,
     explicitPreferences: exp,
   };
 }

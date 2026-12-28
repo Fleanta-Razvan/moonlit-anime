@@ -11,14 +11,19 @@ import {
   CheckCircle2,
   AlertTriangle,
   Sparkles,
+  ShieldCheck,
+  RotateCcw,
+  Lock,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../../api';
-import type { ImportPreviewResult } from '../../types';
+import type { BackupSnapshotItem, ImportBatchItem, ImportPreviewResult } from '../../types';
 import {
   SettingsPageHeader,
   SettingsSection,
   SettingsBanner,
   SELECT_CLS,
+  INPUT_CLS,
 } from './SettingsPrimitives';
 
 export function DataManagementPanel({
@@ -41,14 +46,29 @@ export function DataManagementPanel({
     providers: { provider: string; entries: number; failingEntries: number }[];
     rateLimits: { provider: string; remaining: number | null; inCooldown: boolean; consecutiveFailures: number }[];
   } | null>(null);
+  const [importBatches, setImportBatches] = useState<ImportBatchItem[]>([]);
+  const [backups, setBackups] = useState<BackupSnapshotItem[]>([]);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [restorePassphrase, setRestorePassphrase] = useState('');
+  const [integrityReport, setIntegrityReport] = useState<{
+    ok: boolean;
+    dialect: string;
+    integrity: string;
+    foreignKeyViolations: number;
+    dbSizeBytes: number;
+  } | null>(null);
 
   async function loadMeta() {
-    const [hist, health] = await Promise.all([
+    const [hist, health, batchRes, snapRes] = await Promise.all([
       api.getImportHistory().catch(() => ({ history: [] })),
       api.getMetadataHealth().catch(() => null),
+      api.getImportBatches().catch(() => ({ batches: [] })),
+      api.getBackups().catch(() => ({ snapshots: [] })),
     ]);
     setHistory(hist.history || []);
     setCacheHealth(health);
+    setImportBatches(batchRes.batches || []);
+    setBackups(snapRes.snapshots || []);
   }
 
   useEffect(() => {
@@ -149,6 +169,8 @@ export function DataManagementPanel({
               <option value="mal_xml">MyAnimeList XML (.xml / .xml.gz)</option>
               <option value="mal_csv">MyAnimeList CSV (.csv)</option>
               <option value="anilist_json">AniList Export (.json)</option>
+              <option value="kitsu_json">Kitsu Export (.json)</option>
+              <option value="simkl_json">Simkl Export (.json)</option>
               <option value="yamtrack_csv">Yamtrack CSV (.csv)</option>
               <option value="yamtrack_json">Yamtrack JSON (.json)</option>
               <option value="sequel_csv">Sequel Library CSV (.csv)</option>
@@ -363,6 +385,234 @@ export function DataManagementPanel({
                 <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">
                   +{h.anime_imported} / ~{h.anime_updated}
                 </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </SettingsSection>
+
+      {/* Non-Destructive Import Batch Rollback */}
+      {importBatches.length > 0 && (
+        <SettingsSection
+          title="Import Rollback Snapshots"
+          description="Safely undo a recent import: removes newly added titles and restores prior ratings, tiers, and notes."
+          icon={RotateCcw}
+        >
+          <div className="space-y-2">
+            {importBatches.slice(0, 6).map((b) => (
+              <div
+                key={b.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#060711] px-3.5 py-2.5 text-xs"
+              >
+                <div>
+                  <p className="font-semibold text-white">
+                    {b.filename || b.format}{' '}
+                    <span className="font-mono text-[10px] text-violet-300">({b.format})</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    +{b.added_count} added · ~{b.modified_count} modified · {new Date(b.created_at).toLocaleString()}
+                  </p>
+                </div>
+                {b.rolled_back ? (
+                  <span className="rounded-full bg-white/[0.06] px-2.5 py-1 text-[10px] font-bold text-slate-400">
+                    Rolled Back
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!window.confirm(`Rollback import "${b.filename}"?`)) return;
+                      setBusy(true);
+                      try {
+                        const r = await api.rollbackImportBatch(b.id);
+                        setBanner({
+                          ok: true,
+                          text: `Rolled back import: removed ${r.removedCount} added anime, restored ${r.restoredCount} modified anime.`,
+                        });
+                        await loadMeta();
+                        onChanged();
+                      } catch (e) {
+                        setBanner({ ok: false, text: e instanceof Error ? e.message : 'Rollback failed' });
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="ac-press inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Rollback
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </SettingsSection>
+      )}
+
+      {/* Verified & AES-256-GCM Encrypted Backups + DB Integrity */}
+      <SettingsSection
+        title="Verified & Encrypted Backup Snapshots (AES-256-GCM)"
+        description="Atomic server-side backup snapshots with SHA-256 integrity checks, optional passphrase encryption, and one-click restore."
+        icon={Lock}
+        headerRight={
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const res = await api.checkDatabaseIntegrity();
+                setIntegrityReport(res);
+                setBanner({
+                  ok: res.ok,
+                  text: res.ok
+                    ? `Database integrity OK (${res.dialect}, ${res.foreignKeyViolations} FK violations, ${(res.dbSizeBytes / 1024).toFixed(1)} KB).`
+                    : `Database integrity issue detected: ${res.integrity}`,
+                });
+              } catch (e) {
+                setBanner({ ok: false, text: e instanceof Error ? e.message : 'Integrity check requires admin access' });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-white/[0.06] px-3 text-[11px] font-bold text-slate-200 hover:bg-white/[0.12]"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> DB Integrity Check
+          </button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="password"
+            value={backupPassphrase}
+            onChange={(e) => setBackupPassphrase(e.target.value)}
+            placeholder="Optional passphrase (6+ chars for AES-256-GCM encryption)"
+            className={`${INPUT_CLS} min-w-[240px] flex-1`}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await api.createBackup({
+                  passphrase: backupPassphrase.trim() || undefined,
+                });
+                setBackupPassphrase('');
+                setBanner({
+                  ok: true,
+                  text: `Snapshot created: ${r.snapshot.filename} (${r.snapshot.encrypted ? 'AES-256-GCM encrypted' : 'plain JSON'}, SHA-256 verified).`,
+                });
+                await loadMeta();
+              } catch (e) {
+                setBanner({ ok: false, text: e instanceof Error ? e.message : 'Backup failed' });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-50"
+          >
+            <Lock className="h-3.5 w-3.5" /> Create Snapshot
+          </button>
+        </div>
+
+        {integrityReport && (
+          <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
+            Integrity: <strong>{integrityReport.integrity}</strong> · Foreign-key violations:{' '}
+            <strong>{integrityReport.foreignKeyViolations}</strong>
+          </div>
+        )}
+
+        {backups.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="password"
+                value={restorePassphrase}
+                onChange={(e) => setRestorePassphrase(e.target.value)}
+                placeholder="Passphrase for restoring encrypted snapshots…"
+                className={`${INPUT_CLS} max-w-xs`}
+              />
+            </div>
+            {backups.map((snap) => (
+              <div
+                key={snap.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#060711] px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-white">
+                    {snap.filename}{' '}
+                    {snap.encrypted && (
+                      <span className="ml-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-200">
+                        Encrypted
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    {snap.anime_count} anime · {(snap.size_bytes / 1024).toFixed(1)} KB · {snap.trigger_type} ·{' '}
+                    {new Date(snap.created_at).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      const v = await api.verifyBackup(snap.id);
+                      setBanner({
+                        ok: v.valid,
+                        text: v.valid ? `Checksum verified (${v.checksum?.slice(0, 12)}…)` : `Verification failed: ${v.reason}`,
+                      });
+                    }}
+                    className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.14]"
+                  >
+                    Verify
+                  </button>
+                  <a
+                    href={`/api/backups/${snap.id}/download`}
+                    className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.14]"
+                  >
+                    Download
+                  </a>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!window.confirm(`Restore snapshot "${snap.filename}" using safe merge?`)) return;
+                      setBusy(true);
+                      try {
+                        const r = await api.restoreBackup({
+                          snapshotId: snap.id,
+                          passphrase: restorePassphrase || undefined,
+                          conflictStrategy: 'merge_safe',
+                        });
+                        setBanner({
+                          ok: true,
+                          text: `Restored snapshot: +${r.added} added, ~${r.merged} merged${r.decrypted ? ' (decrypted AES-256-GCM)' : ''}.`,
+                        });
+                        onChanged();
+                      } catch (e) {
+                        setBanner({ ok: false, text: e instanceof Error ? e.message : 'Restore failed' });
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete snapshot"
+                    onClick={async () => {
+                      await api.deleteBackup(snap.id);
+                      loadMeta();
+                    }}
+                    className="rounded-full p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>

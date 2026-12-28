@@ -105,6 +105,9 @@ export function AccountCenterPage({
 
   const [currPw, setCurrPw] = useState('');
   const [newPw, setNewPw] = useState('');
+  const [deletePw, setDeletePw] = useState('');
+  const [deletingAcct, setDeletingAcct] = useState(false);
+  const [rotatingKeys, setRotatingKeys] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -460,6 +463,7 @@ export function AccountCenterPage({
                       <option value="obsidian">Obsidian OLED</option>
                       <option value="aurora">Aurora Indigo</option>
                       <option value="slate">Soft Slate</option>
+                      <option value="light">Daylight Crisp (Light)</option>
                     </select>
                   </SettingsField>
                   <SettingsField label="Accent Highlight">
@@ -498,6 +502,12 @@ export function AccountCenterPage({
               />
               <SettingsBanner status={banner} />
               <SettingsSection title="Data Isolation & Local AI" icon={Lock}>
+                <SettingsToggleRow
+                  title="Enable local AI & semantic recommendations"
+                  description="Turn OFF to disable local semantic embeddings and note-based taste scoring completely."
+                  checked={privacyPrefs.ai_enabled !== false}
+                  onChange={() => setPrivacyPrefs((p) => ({ ...p, ai_enabled: p.ai_enabled === false }))}
+                />
                 <SettingsToggleRow
                   title="Strict local-only AI processing"
                   description="Keep all embeddings, taste profile calculations, and personal notes 100% on your local server."
@@ -702,6 +712,72 @@ export function AccountCenterPage({
                   </div>
                 </SettingsSection>
               )}
+
+              {user.role === 'admin' && (
+                <SettingsSection
+                  title="At-Rest Credential Encryption (AES-256-GCM)"
+                  description="All saved Plex, Jellyfin, Emby, Sonarr, Radarr, Telegram, and webhook secrets are encrypted at rest."
+                  icon={KeyRound}
+                >
+                  <button
+                    type="button"
+                    disabled={rotatingKeys}
+                    onClick={async () => {
+                      setRotatingKeys(true);
+                      try {
+                        const r = await api.rotateEncryptionKeys();
+                        setBanner({
+                          ok: true,
+                          text: `Master encryption key rotated (${r.rotatedSettings} settings & ${r.rotatedInstances} server instances re-encrypted).`,
+                        });
+                      } catch (err) {
+                        setBanner({ ok: false, text: err instanceof Error ? err.message : 'Key rotation failed' });
+                      } finally {
+                        setRotatingKeys(false);
+                      }
+                    }}
+                    className="ac-press inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/15 px-4 text-xs font-bold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {rotatingKeys ? 'Rotating Encryption Key…' : 'Rotate Master Encryption Key'}
+                  </button>
+                </SettingsSection>
+              )}
+
+              <SettingsSection
+                title="Delete Account"
+                description="Permanently delete your account, watchlist, ratings, notes, journal entries, and backups. This cannot be undone."
+                icon={Trash2}
+              >
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="password"
+                    value={deletePw}
+                    onChange={(e) => setDeletePw(e.target.value)}
+                    placeholder="Enter current password to confirm…"
+                    className={`${INPUT_CLS} max-w-xs`}
+                  />
+                  <button
+                    type="button"
+                    disabled={deletingAcct || !deletePw}
+                    onClick={async () => {
+                      if (!window.confirm('Permanently delete your Moonlit Anime account and all personal data?')) return;
+                      setDeletingAcct(true);
+                      try {
+                        await api.deleteAccount(deletePw);
+                        onLogout();
+                      } catch (err) {
+                        setBanner({ ok: false, text: err instanceof Error ? err.message : 'Could not delete account' });
+                        setDeletingAcct(false);
+                      }
+                    }}
+                    className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-rose-600/80 px-4 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingAcct ? 'Deleting…' : 'Permanently Delete Account'}
+                  </button>
+                </div>
+              </SettingsSection>
 
               <button
                 type="button"

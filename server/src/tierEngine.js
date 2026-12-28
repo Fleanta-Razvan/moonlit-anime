@@ -243,8 +243,8 @@ export function buildTierAnchorModel(allAnime, signalContextInput = null) {
 
   return {
     anchored,
-    topAnchors,
-    negativeAnchors,
+    topAnchors: topAnchors.slice(0, 40),
+    negativeAnchors: negativeAnchors.slice(0, 30),
     idealDimsByGenre,
     getIdealForGenre,
     profileCache,
@@ -611,7 +611,10 @@ export async function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride
   ]);
 
   const model = buildTierAnchorModel(allAnime, signalContext);
-  const scoredAll = allAnime.map((a) => scoreCandidateWithTierAnchors(a, model, dealbreakers, mood, hybridCtx));
+  const scoredAll = allAnime.map((a) => {
+    const isActiveQueue = a.watch_status !== 'completed' && a.watch_status !== 'dropped' && a.tier !== 'DROPPED';
+    return scoreCandidateWithTierAnchors(a, model, dealbreakers, mood, isActiveQueue ? hybridCtx : null);
+  });
 
   const queueAll = scoredAll.filter(
     (a) => a.watch_status !== 'completed' && a.watch_status !== 'dropped' && a.tier !== 'DROPPED'

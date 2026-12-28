@@ -35,11 +35,12 @@ import { EpisodeRatingPanel } from './EpisodeRatingPanel';
 import { SubRatingPanel } from './detail/SubRatingPanel';
 import { RewatchSessionsPanel } from './detail/RewatchSessionsPanel';
 import { ArrAcquisitionPanel } from './detail/ArrAcquisitionPanel';
+import { RelationsAndHistoryPanel } from './detail/RelationsAndHistoryPanel';
 import { IconCrossfade } from '../motion/primitives';
 
 const ALL_TIERS: TierKey[] = ['S', 'A+', 'A', 'B', 'C', 'DROPPED'];
 
-type DetailTab = 'overview' | 'subratings' | 'rewatches' | 'acquisition';
+type DetailTab = 'overview' | 'subratings' | 'rewatches' | 'acquisition' | 'relations';
 
 const FEEDBACK_OPTIONS: { type: RecommendationFeedbackType; label: string }[] = [
   { type: 'excellent', label: 'Excellent' },
@@ -368,6 +369,7 @@ export function AnimeDetailModal({
                   { id: 'subratings' as const, label: 'Sub-Ratings', icon: Sliders },
                   { id: 'rewatches' as const, label: 'Episodes & Rewatches', icon: Repeat },
                   { id: 'acquisition' as const, label: 'Acquisition & Mapping', icon: HardDrive },
+                  { id: 'relations' as const, label: 'Franchise & History', icon: Sparkles },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -447,6 +449,16 @@ export function AnimeDetailModal({
               <ArrAcquisitionPanel
                 animeId={anime.id}
                 format={anime.format}
+                onUpdated={() => {
+                  loadDetails(anime.id);
+                  onUpdated();
+                }}
+              />
+            )}
+
+            {activeTab === 'relations' && (
+              <RelationsAndHistoryPanel
+                animeId={anime.id}
                 onUpdated={() => {
                   loadDetails(anime.id);
                   onUpdated();

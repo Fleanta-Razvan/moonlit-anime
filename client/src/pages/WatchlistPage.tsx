@@ -1,8 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { m } from 'motion/react';
-import { Search, SlidersHorizontal, EyeOff, RotateCcw, X } from 'lucide-react';
+import {
+  Search,
+  SlidersHorizontal,
+  EyeOff,
+  RotateCcw,
+  X,
+  Plus,
+  CheckSquare,
+  Square,
+  ListFilter,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { api } from '../api';
-import type { ScoredAnime, TierKey, WatchlistResponse } from '../types';
+import type { CustomListItem, ScoredAnime, TierKey, WatchlistResponse } from '../types';
 import { useSwrCache } from '../hooks/useSwrCache';
 import { SPRING_PILL } from '../motion/primitives';
 import { PosterCard } from '../components/PosterCard';
@@ -10,7 +22,9 @@ import { PosterWallSkeleton } from '../components/Skeletons';
 import { LiveDownloadsBar, useArrDownloadQueue } from '../components/LiveDownloadsBar';
 
 type SortKey = 'match' | 'rating' | 'shortest' | 'plex' | 'alpha';
-type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'hidden';
+type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'on_hold' | 'completed' | 'hidden';
+
+const PAGE_CHUNK_SIZE = 60;
 
 interface Props {
   refreshKey: number;
@@ -39,6 +53,25 @@ export function WatchlistPage({
   const [tierFilter, setTierFilter] = useState('all');
   const [sortBy, setSortBy] = useState<SortKey>('match');
   const [search, setSearch] = useState('');
+  const [visibleCount, setVisibleCount] = useState(PAGE_CHUNK_SIZE);
+
+  // Custom & Smart Lists state
+  const [lists, setLists] = useState<CustomListItem[]>([]);
+  const [activeListId, setActiveListId] = useState<number | null>(null);
+  const [showListForm, setShowListForm] = useState(false);
+  const [listName, setListName] = useState('');
+  const [listIsSmart, setListIsSmart] = useState(false);
+  const [smartMaxEps, setSmartMaxEps] = useState('');
+  const [smartMinRating, setSmartMinRating] = useState('');
+  const [smartDubOnly, setSmartDubOnly] = useState(false);
+  const [smartLocalOnly, setSmartLocalOnly] = useState(false);
+  const [savingList, setSavingList] = useState(false);
+
+  // Bulk Selection state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
 
   const swrKey = `watchlist:${filter}:${tierFilter}:${activeGenre}`;
   const { data, isLoading, isValidating, error, revalidate } = useSwrCache<WatchlistResponse>(
@@ -48,10 +81,35 @@ export function WatchlistPage({
   );
   const downloads = useArrDownloadQueue(showLiveDownloads);
 
-  // Instant local search + sort on top of SWR-cached list (zero network debounce lag!)
+  const loadLists = useCallback(async () => {
+    try {
+      const res = await api.getLists();
+      setLists(res.lists || []);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLists();
+  }, [loadLists, refreshKey]);
+
+  // Reset windowed slice whenever filter/search/list changes
+  useEffect(() => {
+    setVisibleCount(PAGE_CHUNK_SIZE);
+  }, [filter, tierFilter, activeGenre, search, sortBy, activeListId]);
+
+  const activeList = useMemo(
+    () => (activeListId !== null ? lists.find((l) => l.id === activeListId) || null : null),
+    [lists, activeListId]
+  );
+
+  // Instant local search + list filter + sort on top of SWR-cached list
   const displayedItems = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const listIdSet = activeList ? new Set(activeList.item_ids || []) : null;
     const list = [...(data?.items || [])].filter((a) => {
+      if (listIdSet && !listIdSet.has(a.id)) return false;
       if (!q) return true;
       return (
         a.title.toLowerCase().includes(q) ||
@@ -66,26 +124,98 @@ export function WatchlistPage({
     } else if (sortBy === 'plex') {
       list.sort(
         (a, b) =>
-          Number(Boolean(b.plex_available || b.jellyfin_available)) -
-            Number(Boolean(a.plex_available || a.jellyfin_available)) || b.match_score - a.match_score
+          Number(Boolean(b.plex_available || b.jellyfin_available || b.emby_available)) -
+            Number(Boolean(a.plex_available || a.jellyfin_available || a.emby_available)) ||
+          b.match_score - a.match_score
       );
     } else if (sortBy === 'alpha') {
       list.sort((a, b) => a.title.localeCompare(b.title));
     }
     return list;
-  }, [data?.items, search, sortBy]);
+  }, [data?.items, search, sortBy, activeList]);
 
-  const hasLocalFilters = filter !== 'all' || tierFilter !== 'all' || search.trim() !== '' || sortBy !== 'match';
+  const windowedItems = useMemo(
+    () => displayedItems.slice(0, visibleCount),
+    [displayedItems, visibleCount]
+  );
+
+  const hasLocalFilters =
+    filter !== 'all' || tierFilter !== 'all' || search.trim() !== '' || sortBy !== 'match' || activeListId !== null;
 
   function resetLocal() {
     setFilter('all');
     setTierFilter('all');
     setSearch('');
     setSortBy('match');
+    setActiveListId(null);
   }
 
+  const toggleSelectId = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const runBulkAction = async (
+    action: 'set_status' | 'set_tier' | 'add_to_list' | 'delete',
+    value?: unknown
+  ) => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    if (action === 'delete' && !window.confirm(`Delete ${ids.length} selected anime from your library?`)) {
+      return;
+    }
+    setBulkBusy(true);
+    setBulkStatusMsg(null);
+    try {
+      const res = await api.executeBulkAnimeAction({ animeIds: ids, action, value });
+      setBulkStatusMsg(`Updated ${res.affected} anime.`);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      revalidate(true);
+      loadLists();
+    } catch (err) {
+      setBulkStatusMsg(err instanceof Error ? err.message : 'Bulk action failed');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleCreateList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!listName.trim()) return;
+    setSavingList(true);
+    try {
+      const created = await api.createList({
+        name: listName.trim(),
+        is_smart: listIsSmart,
+        smart_rules: listIsSmart
+          ? {
+              maxEpisodes: smartMaxEps ? Number(smartMaxEps) : null,
+              minRating: smartMinRating ? Number(smartMinRating) : null,
+              dubOnly: smartDubOnly,
+              availableLocally: smartLocalOnly,
+            }
+          : undefined,
+      });
+      setListName('');
+      setSmartMaxEps('');
+      setSmartMinRating('');
+      setSmartDubOnly(false);
+      setSmartLocalOnly(false);
+      setShowListForm(false);
+      await loadLists();
+      if (created.list?.id) setActiveListId(created.list.id);
+    } finally {
+      setSavingList(false);
+    }
+  };
+
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 px-4 pb-16 sm:px-6">
       {/* Minimal Streaming Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -99,7 +229,7 @@ export function WatchlistPage({
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            Ranked by your taste engine. Open a poster for details and actions.
+            Ranked by your taste engine. Filter with Custom/Smart Lists or multi-select for bulk edits.
           </p>
         </div>
 
@@ -158,15 +288,17 @@ export function WatchlistPage({
         </div>
       </div>
 
-      {/* Segment Switcher with layoutId shared pill */}
+      {/* Segment Switcher + Bulk Select Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:gap-1">
           {(
             [
-              { id: 'all' as const, label: `All`, count: data?.counts.eligibleQueue },
-              { id: 'watching' as const, label: `Watching`, count: data?.counts.watching },
-              { id: 'wishlist' as const, label: `Unwatched` },
-              { id: 'hidden' as const, label: `Hidden`, count: data?.hiddenNoDubCount },
+              { id: 'all' as const, label: 'All', count: data?.counts.eligibleQueue },
+              { id: 'watching' as const, label: 'Watching', count: data?.counts.watching },
+              { id: 'wishlist' as const, label: 'Unwatched' },
+              { id: 'on_hold' as const, label: 'Paused' },
+              { id: 'completed' as const, label: 'Completed' },
+              { id: 'hidden' as const, label: 'Hidden', count: data?.hiddenNoDubCount },
             ] as const
           ).map((seg) => {
             const active = filter === seg.id;
@@ -201,7 +333,23 @@ export function WatchlistPage({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds(new Set());
+              setBulkStatusMsg(null);
+            }}
+            className={`ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold ring-1 ring-inset ${
+              selectMode
+                ? 'bg-violet-500/25 text-violet-100 ring-violet-400/40'
+                : 'bg-white/[0.05] text-slate-300 ring-white/[0.08] hover:bg-white/[0.10] hover:text-white'
+            }`}
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+            {selectMode ? `Selecting (${selectedIds.size})` : 'Bulk Select'}
+          </button>
           {hasLocalFilters && (
             <button
               type="button"
@@ -221,6 +369,220 @@ export function WatchlistPage({
           </button>
         </div>
       </div>
+
+      {/* Custom & Smart Lists Pill Row */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <ListFilter className="h-3.5 w-3.5" /> Lists:
+        </span>
+        <button
+          type="button"
+          onClick={() => setActiveListId(null)}
+          className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+            activeListId === null
+              ? 'bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/40'
+              : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+          }`}
+        >
+          All Library
+        </button>
+        {lists.map((l) => (
+          <div key={l.id} className="inline-flex items-center">
+            <button
+              type="button"
+              onClick={() => setActiveListId(l.id === activeListId ? null : l.id)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                activeListId === l.id
+                  ? 'bg-violet-500 text-white'
+                  : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.09]'
+              }`}
+            >
+              {l.is_smart && <Sparkles className="h-3 w-3 text-amber-300" />}
+              {l.name}
+              <span className="opacity-70 tabular-nums">({l.item_count})</span>
+            </button>
+            {activeListId === l.id && (
+              <button
+                type="button"
+                aria-label={`Delete list ${l.name}`}
+                onClick={async () => {
+                  await api.deleteList(l.id);
+                  setActiveListId(null);
+                  loadLists();
+                }}
+                className="ml-1 rounded-full p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => setShowListForm((v) => !v)}
+          className="inline-flex items-center gap-1 rounded-full border border-dashed border-white/20 px-3 py-1 text-xs font-semibold text-slate-300 hover:border-violet-400/50 hover:text-white"
+        >
+          <Plus className="h-3 w-3" /> New List
+        </button>
+      </div>
+
+      {/* Inline Custom / Smart List Creator */}
+      {showListForm && (
+        <form
+          onSubmit={handleCreateList}
+          className="space-y-3 rounded-2xl border border-white/[0.1] bg-white/[0.03] p-4"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              value={listName}
+              onChange={(e) => setListName(e.target.value)}
+              placeholder="List name (e.g., Weekend Short Binges)"
+              className="min-w-[200px] flex-1 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <input
+                type="checkbox"
+                checked={listIsSmart}
+                onChange={(e) => setListIsSmart(e.target.checked)}
+                className="rounded accent-violet-500"
+              />
+              Smart List (auto-filtered rules)
+            </label>
+          </div>
+          {listIsSmart && (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <input
+                type="number"
+                min={1}
+                value={smartMaxEps}
+                onChange={(e) => setSmartMaxEps(e.target.value)}
+                placeholder="Max episodes (e.g. 13)"
+                className="w-44 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-white"
+              />
+              <input
+                type="number"
+                step="0.5"
+                min={0}
+                max={10}
+                value={smartMinRating}
+                onChange={(e) => setSmartMinRating(e.target.value)}
+                placeholder="Min rating (0-10)"
+                className="w-36 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-white"
+              />
+              <label className="inline-flex items-center gap-1.5 text-slate-300">
+                <input type="checkbox" checked={smartDubOnly} onChange={(e) => setSmartDubOnly(e.target.checked)} />
+                EN Dub Only
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-slate-300">
+                <input type="checkbox" checked={smartLocalOnly} onChange={(e) => setSmartLocalOnly(e.target.checked)} />
+                On Local Server (Plex/JF/Emby)
+              </label>
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowListForm(false)}
+              className="rounded-full px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingList || !listName.trim()}
+              className="rounded-full bg-violet-500 px-4 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {savingList ? 'Creating…' : 'Create List'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Bulk Operations Bar */}
+      {selectMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-400/30 bg-violet-500/12 px-4 py-3 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-white">
+            <span>{selectedIds.size} selected</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set(windowedItems.map((i) => i.id)))}
+              className="rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] hover:bg-white/[0.15]"
+            >
+              Select visible
+            </button>
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="rounded-full bg-white/[0.08] px-2.5 py-1 text-[11px] hover:bg-white/[0.15]"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={bulkBusy || selectedIds.size === 0}
+              onClick={() => runBulkAction('set_status', 'watching')}
+              className="rounded-full bg-white/[0.1] px-3 py-1 font-semibold text-white hover:bg-white/[0.2] disabled:opacity-40"
+            >
+              Mark Watching
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedIds.size === 0}
+              onClick={() => runBulkAction('set_status', 'on_hold')}
+              className="rounded-full bg-white/[0.1] px-3 py-1 font-semibold text-white hover:bg-white/[0.2] disabled:opacity-40"
+            >
+              Mark Paused
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedIds.size === 0}
+              onClick={() => runBulkAction('set_status', 'completed')}
+              className="rounded-full bg-emerald-500/25 px-3 py-1 font-semibold text-emerald-100 hover:bg-emerald-500/35 disabled:opacity-40"
+            >
+              Mark Completed
+            </button>
+            {lists.filter((l) => !l.is_smart).length > 0 && (
+              <select
+                defaultValue=""
+                disabled={bulkBusy || selectedIds.size === 0}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    runBulkAction('add_to_list', Number(e.target.value));
+                    e.target.value = '';
+                  }
+                }}
+                className="ac-select rounded-full border border-white/15 bg-[#0C0E1D] px-3 py-1 text-xs font-semibold text-white"
+              >
+                <option value="">Add to List…</option>
+                {lists
+                  .filter((l) => !l.is_smart)
+                  .map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+            <button
+              type="button"
+              disabled={bulkBusy || selectedIds.size === 0}
+              onClick={() => runBulkAction('delete')}
+              className="rounded-full bg-rose-500/25 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-40"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      {bulkStatusMsg && (
+        <p className="text-xs font-medium text-emerald-300">{bulkStatusMsg}</p>
+      )}
 
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
@@ -248,7 +610,7 @@ export function WatchlistPage({
         />
       )}
 
-      {/* PURE 2:3 POSTER WALL (Desktop, Tablet & Mobile) */}
+      {/* PURE 2:3 POSTER WALL with Windowed Rendering (scales to 10,000+ titles cleanly) */}
       {isLoading ? (
         <PosterWallSkeleton count={10} />
       ) : displayedItems.length === 0 ? (
@@ -261,7 +623,7 @@ export function WatchlistPage({
             <div className="space-y-3">
               <p className="text-sm font-semibold text-white">No posters match your current filters.</p>
               <p className="text-xs text-slate-400">
-                Try clearing your search or widening your Genre &amp; Dub filters.
+                Try clearing your search or widening your Genre, List, &amp; Dub filters.
               </p>
               {hasLocalFilters && (
                 <button
@@ -276,21 +638,59 @@ export function WatchlistPage({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-5">
-          {displayedItems.map((anime, idx) => (
-            <PosterCard
-              key={anime.id}
-              anime={anime}
-              index={idx}
-              activeDownload={showLiveDownloads ? downloads.byAnimeId.get(anime.id) || null : null}
-              onOpenDetail={onOpenDetail}
-              onWatchNow={onWatchNow}
-              onQuickIncrementEp={onQuickIncrementEp}
-              onQuickMoveTier={onQuickMoveTier}
-              onOpenDrop={onOpenDrop}
-            />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-5">
+            {windowedItems.map((anime, idx) => {
+              const checked = selectedIds.has(anime.id);
+              return (
+                <div key={anime.id} className="relative">
+                  {selectMode && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectId(anime.id)}
+                      aria-label={`Select ${anime.title}`}
+                      className={`absolute inset-0 z-20 flex items-start justify-end rounded-2xl border-2 p-2 transition-colors ${
+                        checked
+                          ? 'border-violet-400 bg-violet-500/20'
+                          : 'border-transparent bg-black/25 hover:border-white/30'
+                      }`}
+                    >
+                      <span className="rounded-lg bg-[#060711]/90 p-1 text-white shadow">
+                        {checked ? (
+                          <CheckSquare className="h-4 w-4 text-violet-300" />
+                        ) : (
+                          <Square className="h-4 w-4 text-slate-400" />
+                        )}
+                      </span>
+                    </button>
+                  )}
+                  <PosterCard
+                    anime={anime}
+                    index={idx}
+                    activeDownload={showLiveDownloads ? downloads.byAnimeId.get(anime.id) || null : null}
+                    onOpenDetail={onOpenDetail}
+                    onWatchNow={onWatchNow}
+                    onQuickIncrementEp={onQuickIncrementEp}
+                    onQuickMoveTier={onQuickMoveTier}
+                    onOpenDrop={onOpenDrop}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          {visibleCount < displayedItems.length && (
+            <div className="flex justify-center pt-4">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((n) => n + PAGE_CHUNK_SIZE)}
+                className="ac-press rounded-full border border-white/[0.12] bg-white/[0.05] px-6 py-2.5 text-xs font-bold text-white hover:bg-white/[0.12]"
+              >
+                Load more ({displayedItems.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

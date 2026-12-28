@@ -232,21 +232,23 @@ export async function failOrRetryJob(job, err) {
     return { status: 'queued', nextRun };
   }
 
+  const finalStatus = job.attempts >= job.max_attempts ? 'dead_letter' : 'failed';
   await db.run(
     `UPDATE background_jobs
-     SET status = 'failed',
+     SET status = ?,
          locked_by = NULL,
          locked_at = NULL,
          last_error = ?,
          finished_at = ?,
          updated_at = ?
      WHERE id = ?`,
+    finalStatus,
     message,
     nowIso,
     nowIso,
     job.id
   );
-  return { status: 'failed' };
+  return { status: finalStatus };
 }
 
 export async function listJobs({ userId = null, isAdmin = false, limit = 30, jobType = null } = {}) {
@@ -272,6 +274,53 @@ export async function listJobs({ userId = null, isAdmin = false, limit = 30, job
 export async function getJobById(jobId) {
   const row = await db.get('SELECT * FROM background_jobs WHERE id = ?', jobId);
   return hydrateJob(row);
+}
+
+export async function retryJobById(jobId, { userId = null, isAdmin = false } = {}) {
+  const job = await getJobById(jobId);
+  if (!job) return null;
+  if (!isAdmin && job.user_id !== userId) return null;
+  if (job.status === 'running') {
+    throw new Error('Job is currently running and cannot be retried.');
+  }
+  const nowIso = new Date().toISOString();
+  await db.run(
+    `UPDATE background_jobs
+     SET status = 'queued',
+         attempts = 0,
+         run_after = ?,
+         locked_by = NULL,
+         locked_at = NULL,
+         finished_at = NULL,
+         progress_pct = 0,
+         progress_msg = 'Manually queued for retry',
+         last_error = NULL,
+         updated_at = ?
+     WHERE id = ?`,
+    nowIso,
+    nowIso,
+    job.id
+  );
+  return getJobById(job.id);
+}
+
+export async function cancelJobById(jobId, { userId = null, isAdmin = false } = {}) {
+  const job = await getJobById(jobId);
+  if (!job) return null;
+  if (!isAdmin && job.user_id !== userId) return null;
+  if (job.status !== 'queued') {
+    throw new Error(`Cannot cancel job in "${job.status}" state.`);
+  }
+  const nowIso = new Date().toISOString();
+  await db.run(
+    `UPDATE background_jobs
+     SET status = 'cancelled', finished_at = ?, progress_msg = 'Cancelled by user', updated_at = ?
+     WHERE id = ? AND status = 'queued'`,
+    nowIso,
+    nowIso,
+    job.id
+  );
+  return getJobById(job.id);
 }
 
 export async function pruneOldJobs(daysToKeep = 14) {

@@ -67,14 +67,33 @@ export function detectImportFormat(rawText, filename = '') {
       if (parsed && (parsed.format === 'moonlit-anime-lossless' || (parsed.schemaVersion && Array.isArray(parsed.anime)))) {
         return 'moonlit_json';
       }
+      if (
+        (Array.isArray(parsed?.data) && parsed.data.some((d) => d?.type === 'libraryEntries' || d?.attributes?.progress !== undefined)) ||
+        (ext.includes('kitsu') && (Array.isArray(parsed) || Array.isArray(parsed?.data)))
+      ) {
+        return 'kitsu_json';
+      }
+      if (
+        (Array.isArray(parsed?.anime) && parsed.anime.some((a) => a?.show?.ids?.simkl !== undefined || a?.show?.ids?.mal !== undefined)) ||
+        (Array.isArray(parsed) && parsed.some((a) => a?.show?.ids?.simkl !== undefined)) ||
+        ext.includes('simkl')
+      ) {
+        return 'simkl_json';
+      }
       if (parsed?.data?.MediaListCollection?.lists || parsed?.MediaListCollection?.lists || parsed?.lists) {
         return 'anilist_json';
       }
       const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.media) ? parsed.media : Array.isArray(parsed?.entries) ? parsed.entries : null;
       if (arr && arr.length > 0) {
         const sample = arr[0] || {};
-        if ('mediaId' in sample || sample.media?.id || 'progress' in sample && 'repeat' in sample) {
+        if ('mediaId' in sample || sample.media?.id || ('progress' in sample && 'repeat' in sample)) {
           return 'anilist_json';
+        }
+        if (sample?.type === 'libraryEntries' || sample?.attributes?.ratingTwenty !== undefined) {
+          return 'kitsu_json';
+        }
+        if (sample?.show?.ids?.simkl !== undefined) {
+          return 'simkl_json';
         }
         if ('media_type' in sample || 'source_id' in sample || 'yamtrack' in ext) {
           return 'yamtrack_json';
@@ -104,7 +123,118 @@ export function detectImportFormat(rawText, filename = '') {
     return ext.includes('yamtrack') ? 'yamtrack_csv' : 'mal_csv';
   }
 
-  throw new Error('Could not automatically detect import format. Supported: MAL XML, MAL CSV, AniList JSON, Yamtrack CSV/JSON, Sequel CSV, and Moonlit Lossless JSON.');
+  throw new Error('Could not automatically detect import format. Supported: MAL XML, MAL CSV, AniList JSON, Kitsu JSON, Simkl JSON, Yamtrack CSV/JSON, Sequel CSV, and Moonlit Lossless JSON.');
+}
+
+function parseKitsuJson(rawText) {
+  const parsed = JSON.parse(rawText);
+  const includedMap = new Map();
+  for (const inc of parsed?.included || []) {
+    if (inc?.type && inc?.id) includedMap.set(`${inc.type}:${inc.id}`, inc);
+  }
+  const entries = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
+  return entries
+    .map((entry) => {
+      const attrs = entry?.attributes || entry || {};
+      const animeRelId = entry?.relationships?.anime?.data?.id || entry?.relationships?.media?.data?.id;
+      const animeObj =
+        (animeRelId && (includedMap.get(`anime:${animeRelId}`) || includedMap.get(`media:${animeRelId}`))) ||
+        entry?.anime ||
+        entry?.media ||
+        null;
+      const animeAttrs = animeObj?.attributes || animeObj || {};
+      const title =
+        animeAttrs.canonicalTitle ||
+        animeAttrs.titles?.en ||
+        animeAttrs.titles?.en_jp ||
+        attrs.title ||
+        entry?.title ||
+        '';
+      if (!String(title).trim()) return null;
+
+      let score = null;
+      if (attrs.ratingTwenty !== undefined && attrs.ratingTwenty !== null && Number(attrs.ratingTwenty) > 0) {
+        score = Number((Number(attrs.ratingTwenty) / 2).toFixed(2));
+      } else if (attrs.rating !== undefined && attrs.rating !== null && Number(attrs.rating) > 0) {
+        const rawR = Number(attrs.rating);
+        score = rawR > 10 ? Number((rawR / 10).toFixed(2)) : rawR;
+      }
+
+      const rawStatus = String(attrs.status || entry?.status || '').toLowerCase();
+      const status =
+        rawStatus === 'current'
+          ? 'watching'
+          : rawStatus === 'planned'
+          ? 'wishlist'
+          : rawStatus === 'on_hold'
+          ? 'on_hold'
+          : mapStatus(rawStatus);
+
+      return {
+        title: String(title).trim(),
+        alt_titles: Object.values(animeAttrs.titles || {}).filter(Boolean),
+        format: mapFormat(animeAttrs.subtype || animeAttrs.showType || 'TV'),
+        episodes_total: Number(animeAttrs.episodeCount) > 0 ? Number(animeAttrs.episodeCount) : null,
+        episodes_watched: Math.max(0, Number(attrs.progress ?? entry?.progress ?? 0) || 0),
+        watch_status: status,
+        personal_rating: score,
+        personal_notes: String(attrs.notes || entry?.notes || '').trim(),
+        rewatch_count: Math.max(0, Number(attrs.reconsumeCount ?? entry?.reconsumeCount ?? 0) || 0),
+        date_added: normalizeDate(attrs.startedAt || attrs.createdAt),
+        date_completed: normalizeDate(attrs.finishedAt),
+        poster_url: animeAttrs.posterImage?.large || animeAttrs.posterImage?.original || null,
+        mal_id: Number(animeAttrs.malId || entry?.mal_id) || null,
+        anilist_id: Number(animeAttrs.anilistId || entry?.anilist_id) || null,
+      };
+    })
+    .filter(Boolean);
+}
+
+function parseSimklJson(rawText) {
+  const parsed = JSON.parse(rawText);
+  const entries = Array.isArray(parsed?.anime)
+    ? parsed.anime
+    : Array.isArray(parsed?.shows)
+    ? parsed.shows
+    : Array.isArray(parsed)
+    ? parsed
+    : [];
+  return entries
+    .map((entry) => {
+      const show = entry?.show || entry || {};
+      const ids = show?.ids || entry?.ids || {};
+      const title = show.title || entry.title || '';
+      if (!String(title).trim()) return null;
+
+      const rawStatus = String(entry.status || '').toLowerCase();
+      const status =
+        rawStatus === 'plantowatch'
+          ? 'wishlist'
+          : rawStatus === 'hold'
+          ? 'on_hold'
+          : mapStatus(rawStatus);
+
+      const score = Number(entry.user_rating ?? entry.rating);
+      return {
+        title: String(title).trim(),
+        format: mapFormat(show.anime_type || show.type || 'TV'),
+        release_year: Number(show.year) || null,
+        episodes_total: Number(entry.total_episodes_count || show.total_episodes) || null,
+        episodes_watched: Math.max(0, Number(entry.watched_episodes_count ?? entry.episodes_watched ?? 0) || 0),
+        watch_status: status,
+        personal_rating: Number.isFinite(score) && score > 0 ? (score > 10 ? Number((score / 10).toFixed(2)) : score) : null,
+        personal_notes: String(entry.memo || entry.notes || '').trim(),
+        mal_id: Number(ids.mal) || null,
+        anilist_id: Number(ids.anilist) || null,
+        anidb_id: Number(ids.anidb) || null,
+        tvdb_id: Number(ids.tvdb) || null,
+        tmdb_id: Number(ids.tmdb) || null,
+        imdb_id: ids.imdb ? String(ids.imdb) : null,
+        date_added: normalizeDate(entry.added_to_watchlist_at || entry.last_watched_at),
+        date_completed: status === 'completed' ? normalizeDate(entry.last_watched_at) : null,
+      };
+    })
+    .filter(Boolean);
 }
 
 function parseMalXml(rawText) {
@@ -360,6 +490,8 @@ export function parseImportPayload({ contentBuffer, filename = '', formatOverrid
   if (format === 'mal_xml') return { format, items: parseMalXml(rawText), losslessBundle: null };
   if (format === 'mal_csv') return { format, items: parseMalCsv(rawText), losslessBundle: null };
   if (format === 'anilist_json') return { format, items: parseAniListJson(rawText), losslessBundle: null };
+  if (format === 'kitsu_json') return { format, items: parseKitsuJson(rawText), losslessBundle: null };
+  if (format === 'simkl_json') return { format, items: parseSimklJson(rawText), losslessBundle: null };
   if (format === 'yamtrack_csv' || format === 'yamtrack_json') {
     return { format, items: parseYamtrack(rawText, format), losslessBundle: null };
   }
@@ -486,6 +618,9 @@ export async function executeImport({
   let subRatingsRestored = 0;
   let templatesRestored = 0;
   const errors = [];
+  const addedIds = [];
+  const previousSnapshots = [];
+  let batchId = null;
 
   // Map exported original anime IDs (or titles/external IDs) -> local DB anime IDs for lossless restoration
   const exportedIdToLocalId = new Map();
@@ -583,6 +718,8 @@ export async function executeImport({
         if (conflictStrategy === 'skip_existing') {
           skipped += 1;
         } else if (conflictStrategy === 'overwrite_imported') {
+          const prevRow = await tx.get('SELECT * FROM anime WHERE id = ? AND user_id = ?', localAnimeId, userId);
+          if (prevRow) previousSnapshots.push(prevRow);
           await tx.run(
             `UPDATE anime SET
                watch_status = COALESCE(@watch_status, watch_status),
@@ -638,6 +775,8 @@ export async function executeImport({
           updated += 1;
         } else {
           // merge_safe: NEVER overwrite existing user notes, ratings, or tiers!
+          const prevRow = await tx.get('SELECT * FROM anime WHERE id = ? AND user_id = ?', localAnimeId, userId);
+          if (prevRow) previousSnapshots.push(prevRow);
           await tx.run(
             `UPDATE anime SET
                tier = COALESCE(anime.tier, @tier),
@@ -770,6 +909,7 @@ export async function executeImport({
           }
         );
         added += 1;
+        addedIds.push(Number(localAnimeId));
         existingList.push({ ...item, id: localAnimeId });
       }
 
@@ -916,6 +1056,17 @@ export async function executeImport({
       errors,
     };
 
+    batchId = await tx.insertReturningId(
+      `INSERT INTO import_batches (
+         user_id, format, filename, added_ids_json, previous_snapshots_json
+       ) VALUES (?, ?, ?, ?, ?)`,
+      userId,
+      format,
+      filename,
+      JSON.stringify(addedIds),
+      JSON.stringify(previousSnapshots)
+    );
+
     await tx.run(
       `INSERT INTO import_history (
          user_id, filename, imported_at, total_rows, anime_imported,
@@ -929,7 +1080,7 @@ export async function executeImport({
       updated + merged,
       skipped,
       sessionsRestored,
-      JSON.stringify(summaryObj)
+      JSON.stringify({ ...summaryObj, batchId })
     );
   });
 
@@ -952,6 +1103,7 @@ export async function executeImport({
 
   return {
     ok: true,
+    batchId,
     format,
     conflictStrategy,
     totalRows: items.length,
@@ -966,4 +1118,128 @@ export async function executeImport({
     templatesRestored,
     errors,
   };
+}
+
+export async function listImportBatches(userId, limit = 20) {
+  const rows = await db.all(
+    `SELECT id, format, filename, added_ids_json, previous_snapshots_json, rolled_back, created_at, rolled_back_at
+     FROM import_batches
+     WHERE user_id = ?
+     ORDER BY id DESC
+     LIMIT ?`,
+    userId,
+    Math.min(50, Math.max(1, Number(limit) || 20))
+  );
+  return rows.map((r) => {
+    let addedCount = 0;
+    let modifiedCount = 0;
+    try {
+      addedCount = JSON.parse(r.added_ids_json || '[]').length;
+      modifiedCount = JSON.parse(r.previous_snapshots_json || '[]').length;
+    } catch {
+      // ignore parse issues
+    }
+    return {
+      id: Number(r.id),
+      format: r.format,
+      filename: r.filename,
+      added_count: addedCount,
+      modified_count: modifiedCount,
+      rolled_back: Boolean(r.rolled_back),
+      created_at: r.created_at,
+      rolled_back_at: r.rolled_back_at,
+    };
+  });
+}
+
+/**
+ * Non-destructively rolls back an import batch: deletes rows added by that batch
+ * and restores prior snapshots of rows that were modified during that batch.
+ */
+export async function rollbackImportBatch(userId, batchId) {
+  const batch = await db.get(
+    `SELECT * FROM import_batches WHERE id = ? AND user_id = ?`,
+    Number(batchId),
+    userId
+  );
+  if (!batch) throw new Error('Import batch not found.');
+  if (Number(batch.rolled_back) === 1) {
+    throw new Error('This import batch has already been rolled back.');
+  }
+
+  const addedIds = JSON.parse(batch.added_ids_json || '[]');
+  const prevSnapshots = JSON.parse(batch.previous_snapshots_json || '[]');
+  let removedCount = 0;
+  let restoredCount = 0;
+
+  await db.transaction(async (tx) => {
+    for (const aid of addedIds) {
+      const res = await tx.run('DELETE FROM anime WHERE id = ? AND user_id = ?', Number(aid), userId);
+      if (res.changes > 0) removedCount += 1;
+    }
+
+    for (const prev of prevSnapshots) {
+      if (!prev?.id) continue;
+      const res = await tx.run(
+        `UPDATE anime SET
+           watch_status = @watch_status,
+           tier = @tier,
+           tier_position = @tier_position,
+           episodes_watched = @episodes_watched,
+           episodes_total = @episodes_total,
+           personal_rating = @personal_rating,
+           personal_notes = @personal_notes,
+           liked_summary = @liked_summary,
+           disliked_summary = @disliked_summary,
+           wish_different = @wish_different,
+           favorite_characters = @favorite_characters,
+           favorite_moments = @favorite_moments,
+           relationship_notes = @relationship_notes,
+           story_notes = @story_notes,
+           anilist_id = @anilist_id,
+           mal_id = @mal_id,
+           anidb_id = @anidb_id,
+           tvdb_id = @tvdb_id,
+           tmdb_id = @tmdb_id,
+           imdb_id = @imdb_id,
+           rewatch_count = @rewatch_count,
+           updated_at = datetime('now')
+         WHERE id = @id AND user_id = @user_id`,
+        {
+          id: Number(prev.id),
+          user_id: userId,
+          watch_status: prev.watch_status || 'wishlist',
+          tier: prev.tier ?? null,
+          tier_position: prev.tier_position ?? null,
+          episodes_watched: Number(prev.episodes_watched || 0),
+          episodes_total: prev.episodes_total ?? null,
+          personal_rating: prev.personal_rating ?? null,
+          personal_notes: prev.personal_notes || '',
+          liked_summary: prev.liked_summary || '',
+          disliked_summary: prev.disliked_summary || '',
+          wish_different: prev.wish_different || '',
+          favorite_characters: prev.favorite_characters || '',
+          favorite_moments: prev.favorite_moments || '',
+          relationship_notes: prev.relationship_notes || '',
+          story_notes: prev.story_notes || '',
+          anilist_id: prev.anilist_id ?? null,
+          mal_id: prev.mal_id ?? null,
+          anidb_id: prev.anidb_id ?? null,
+          tvdb_id: prev.tvdb_id ?? null,
+          tmdb_id: prev.tmdb_id ?? null,
+          imdb_id: prev.imdb_id ?? null,
+          rewatch_count: Number(prev.rewatch_count || 0),
+        }
+      );
+      if (res.changes > 0) restoredCount += 1;
+    }
+
+    await tx.run(
+      `UPDATE import_batches SET rolled_back = 1, rolled_back_at = datetime('now') WHERE id = ? AND user_id = ?`,
+      Number(batchId),
+      userId
+    );
+  });
+
+  return { ok: true, batchId: Number(batchId), removedCount, restoredCount };
 }

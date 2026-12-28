@@ -171,6 +171,12 @@ export interface ScoredAnime {
   jellyfin_watched_count?: number;
   jellyfin_total_episodes?: number | null;
   jellyfin_audio_languages?: string[];
+  emby_available?: boolean;
+  emby_watched_count?: number;
+  emby_total_episodes?: number | null;
+  emby_audio_languages?: string[];
+  studio?: string;
+  manual_status_lock?: boolean;
   dub_override?: 'DUB' | 'SUB' | null;
   dub_confidence?: 'CONFIRMED' | 'LIKELY' | 'UNKNOWN';
   dub_sources?: string[];
@@ -693,4 +699,266 @@ export interface ImportPreviewResult {
     rating?: number | null;
     tier?: string | null;
   }[];
+}
+
+// =========================================================================
+// V6 EVOLUTION TYPES (Emby, Multi-Instance, Relations, NL Discovery, Lists, Goals, Backups, Analytics, Journal, Compare)
+// =========================================================================
+
+export interface IntegrationInstanceItem {
+  id: number;
+  service_type: 'plex' | 'jellyfin' | 'emby' | 'sonarr' | 'radarr';
+  name: string;
+  url: string;
+  credentials_configured: boolean;
+  credentials_hint: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  is_default: boolean;
+  last_status: string;
+  last_error: string | null;
+  last_checked_at: string | null;
+}
+
+export interface UncertainMatchItem {
+  id: number;
+  provider: string;
+  external_item_id: string;
+  external_title: string;
+  external_year: number | null;
+  candidate_anime_id: number | null;
+  candidate_title: string | null;
+  confidence: number;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export interface MappingHistoryEntry {
+  id: number;
+  canonical_anime_id: number;
+  action: string;
+  previous: Record<string, unknown>;
+  next: Record<string, unknown>;
+  reason: string;
+  created_at: string;
+}
+
+export interface AnimeRelationNode {
+  anilist_id: number;
+  title: string;
+  relation_type: string;
+  relation_label: string;
+  format: string;
+  year: number | null;
+  episodes: number | null;
+  poster_url: string | null;
+  status: string;
+  in_library: boolean;
+  local_anime_id: number | null;
+  local_watch_status: WatchStatus | null;
+  local_tier: TierKey | null;
+}
+
+export interface AnimeRelationsGraph {
+  anilistId: number | null;
+  studio: string | null;
+  relations: AnimeRelationNode[];
+  watchOrder: AnimeRelationNode[];
+  counts: Record<string, number>;
+}
+
+export interface RatingHistoryItem {
+  id: number;
+  old_rating: number | null;
+  new_rating: number | null;
+  old_tier: TierKey | null;
+  new_tier: TierKey | null;
+  source: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface DiscoveryIntentChip {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface NaturalDiscoveryResponse {
+  query: string;
+  parsed: {
+    activeChips: string[];
+    positiveKeywords: string[];
+    negativeKeywords: string[];
+    maxEpisodes: number | null;
+    minEpisodes: number | null;
+  };
+  results: (ScoredAnime & {
+    nl_score: number;
+    nl_reasons: string[];
+    nl_warnings: string[];
+  })[];
+  availableChips: DiscoveryIntentChip[];
+}
+
+export interface InferredPreferenceItem {
+  id: number;
+  pref_key: string;
+  label: string;
+  polarity: 'positive' | 'negative';
+  strength: 'strong' | 'mild' | 'dislike' | 'dealbreaker';
+  confidence: number;
+  evidence_count: number;
+  evidence: { animeId: number; title: string; snippet: string }[];
+  user_edited: boolean;
+  dismissed: boolean;
+}
+
+export interface CustomListItem {
+  id: number;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  is_smart: boolean;
+  smart_rules: {
+    statuses?: string[];
+    tiers?: string[];
+    genres?: string[];
+    minRating?: number | null;
+    maxEpisodes?: number | null;
+    dubOnly?: boolean;
+    availableLocally?: boolean;
+    rewatchedOnly?: boolean;
+  };
+  item_ids: number[];
+  item_count: number;
+}
+
+export interface UserGoalItem {
+  id: number;
+  title: string;
+  goal_type: 'anime_completed' | 'episodes_watched' | 'rewatches';
+  target_value: number;
+  current_value: number;
+  progress_pct: number;
+  achieved: boolean;
+  year: number | null;
+  season: string | null;
+  deadline: string | null;
+}
+
+export interface ImportBatchItem {
+  id: number;
+  format: string;
+  filename: string;
+  added_count: number;
+  modified_count: number;
+  rolled_back: boolean;
+  created_at: string;
+  rolled_back_at: string | null;
+}
+
+export interface BackupSnapshotItem {
+  id: number;
+  filename: string;
+  encrypted: boolean;
+  size_bytes: number;
+  checksum_sha256: string;
+  anime_count: number;
+  verified: boolean;
+  trigger_type: string;
+  created_at: string;
+  exists_on_disk: boolean;
+}
+
+export interface AnalyticsResponse {
+  filters: { from: string | null; to: string | null; year: number | null };
+  overview: {
+    totalAnime: number;
+    completedCount: number;
+    watchingCount: number;
+    wishlistCount: number;
+    onHoldCount: number;
+    droppedCount: number;
+    totalEpisodesWatched: number;
+    estimatedHours: number;
+    estimatedDays: number;
+    averageRating: number | null;
+    completionRatePct: number;
+    dropRatePct: number;
+    totalRewatches: number;
+    rewatchedSeriesCount: number;
+    ratingChangesCount: number;
+  };
+  streaks: {
+    currentStreakDays: number;
+    longestStreakDays: number;
+    activeDaysTotal: number;
+  };
+  personalRecords: {
+    longestAnime: { id: number; title: string; episodes: number } | null;
+    mostRewatched: { id: number; title: string; rewatches: number } | null;
+    highestRated: { id: number; title: string; rating: number } | null;
+    mostRecentCompleted: { id: number; title: string; date: string } | null;
+  };
+  distributions: {
+    genres: { name: string; count: number; avgRating: number | null; episodes: number }[];
+    studios: { name: string; count: number; avgRating: number | null }[];
+    ratings: { bucket: string; count: number }[];
+    tiers: { tier: string; count: number }[];
+    dropReasons: { reason: string; count: number }[];
+  };
+  trends: {
+    monthly: { month: string; completed: number; episodes: number; avgRating: number | null }[];
+    yearly: { year: number; completed: number; avgRating: number | null }[];
+    seasonal: { season: string; count: number; avgRating: number | null }[];
+  };
+  recommendationPerformance: {
+    totalFeedback: number;
+    excellent: number;
+    rejected: number;
+    hitRatePct: number | null;
+  };
+}
+
+export interface JournalEntryItem {
+  id: number;
+  anime_id: number | null;
+  anime_title: string | null;
+  anime_poster: string | null;
+  episode_number: number | null;
+  title: string;
+  body: string;
+  mood_tag: string;
+  has_spoiler: boolean;
+  favorite_scene: string;
+  favorite_character: string;
+  entry_type: string;
+  watched_date: string | null;
+  created_at: string;
+}
+
+export interface YearlyRetrospectiveResponse {
+  year: number;
+  completedCount: number;
+  episodesWatched: number;
+  estimatedHours: number;
+  topGenre: string | null;
+  topAnime: { id: number; title: string; poster_url: string | null; personal_rating: number | null; tier: TierKey | null }[];
+  journalCount: number;
+  highlights: { id: number; anime_title: string | null; title: string; favorite_scene: string; favorite_character: string; mood_tag: string; has_spoiler: boolean }[];
+}
+
+export interface CompareAnimeResponse {
+  animeA: Record<string, unknown> & { id: number; title: string; poster_url: string | null; genres: string[]; personal_rating: number | null; tier: TierKey | null; episodes_total: number | null; release_year: number | null; format: string; studio?: string; liked_summary?: string; disliked_summary?: string };
+  animeB: Record<string, unknown> & { id: number; title: string; poster_url: string | null; genres: string[]; personal_rating: number | null; tier: TierKey | null; episodes_total: number | null; release_year: number | null; format: string; studio?: string; liked_summary?: string; disliked_summary?: string };
+  compatibilityPct: number;
+  sharedGenres: string[];
+  uniqueToA: string[];
+  uniqueToB: string[];
+  subRatingComparison: { criterion: string; scoreA: number | null; scoreB: number | null; delta: number | null }[];
+  differences: string[];
+  verdict: string;
 }

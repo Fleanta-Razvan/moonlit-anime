@@ -236,14 +236,14 @@ function matchJellyfinItemToAnime(jfItem, animeList) {
   return null;
 }
 
-export async function syncJellyfinForUser(userId, { triggerType = 'manual' } = {}) {
-  if (activeJellyfinSyncs.has(userId)) {
+export async function syncJellyfinForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
+  if (!dryRun && activeJellyfinSyncs.has(userId)) {
     return activeJellyfinSyncs.get(userId);
   }
-  const run = runJellyfinSyncForUser(userId, { triggerType }).finally(() => {
-    activeJellyfinSyncs.delete(userId);
+  const run = runJellyfinSyncForUser(userId, { triggerType, dryRun }).finally(() => {
+    if (!dryRun) activeJellyfinSyncs.delete(userId);
   });
-  activeJellyfinSyncs.set(userId, run);
+  if (!dryRun) activeJellyfinSyncs.set(userId, run);
   return run;
 }
 
@@ -254,7 +254,7 @@ async function resolveJellyfinUserIdForMoonlitUser(userId, settings) {
   return { jfUserId: '', link };
 }
 
-async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
+async function runJellyfinSyncForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
   const settings = await getIntegrationSettings();
   const url = normalizeBaseUrl(settings.jellyfin_url);
   const apiKey = settings.jellyfin_api_key;
@@ -270,7 +270,7 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
   }
 
   let serverId = settings.jellyfin_server_id || '';
-  const runId = await createSyncRun({ userId, provider: 'jellyfin', serverId, triggerType });
+  const runId = dryRun ? null : await createSyncRun({ userId, provider: 'jellyfin', serverId, triggerType });
   const stats = {
     imported_count: 0,
     updated_count: 0,
@@ -278,6 +278,7 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
     duplicates_prevented: 0,
     failed_count: 0,
     errors: [],
+    previews: [],
   };
 
   try {
@@ -326,10 +327,12 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
               durationSec: item.durationSec,
               watchedAt: item.lastPlayedAt,
               playCount: item.playCount,
+              dryRun,
             });
-            if (ev.action === 'imported') stats.imported_count += 1;
-            else if (ev.action === 'updated') stats.updated_count += 1;
+            if (ev.action === 'imported' || ev.action === 'would_import') stats.imported_count += 1;
+            else if (ev.action === 'updated' || ev.action === 'would_update') stats.updated_count += 1;
             else stats.duplicates_prevented += 1;
+            if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
           }
         } else {
           const episodes = await fetchJellyfinSeriesEpisodes({
@@ -364,14 +367,17 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
               durationSec: ep.durationSec,
               watchedAt: ep.lastPlayedAt,
               playCount: ep.playCount,
+              dryRun,
             });
-            if (ev.action === 'imported') stats.imported_count += 1;
-            else if (ev.action === 'updated') stats.updated_count += 1;
+            if (ev.action === 'imported' || ev.action === 'would_import') stats.imported_count += 1;
+            else if (ev.action === 'updated' || ev.action === 'would_update') stats.updated_count += 1;
             else stats.duplicates_prevented += 1;
+            if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
           }
         }
 
         if (audio.hasEnglish === true) enAudioVerified += 1;
+        if (dryRun) continue;
         await reconcileAnimeProgressFromHistory(userId, anime.id);
 
         const existingSources = Array.isArray(anime.dub_sources) ? anime.dub_sources : [];
@@ -439,31 +445,36 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
     }
 
     // Safely handle deleted/removed media without deleting watch history
-    for (const a of animeList) {
-      if (a.jellyfin_available && !matchedIds.has(a.id)) {
-        await db.run(
-          `UPDATE anime SET jellyfin_available = 0, updated_at = datetime('now') WHERE id = ?`,
-          a.id
-        );
+    if (!dryRun) {
+      for (const a of animeList) {
+        if (a.jellyfin_available && !matchedIds.has(a.id)) {
+          await db.run(
+            `UPDATE anime SET jellyfin_available = 0, updated_at = datetime('now') WHERE id = ?`,
+            a.id
+          );
+        }
       }
     }
 
-    const summary = `Matched ${matchedCount}/${jfItems.length} Jellyfin items · ${stats.imported_count} imported · ${stats.updated_count} updated · ${stats.duplicates_prevented} duplicates prevented · ${enAudioVerified} EN audio verified`;
+    const summary = `${dryRun ? '[Dry Run] ' : ''}Matched ${matchedCount}/${jfItems.length} Jellyfin items · ${stats.imported_count} imported · ${stats.updated_count} updated · ${stats.duplicates_prevented} duplicates prevented · ${enAudioVerified} EN audio verified`;
     const finalStatus = stats.failed_count > 0 ? 'partial' : 'ok';
 
-    await finishSyncRun(runId, { ...stats, status: finalStatus, summary });
-    await upsertUserMediaServerLink(userId, 'jellyfin', {
-      server_id: serverId,
-      external_user_id: jfUserId,
-      last_synced_at: new Date().toISOString(),
-      last_status: finalStatus,
-      last_stats: { ...stats, matchedCount, totalItems: jfItems.length, enAudioVerified, newlyAvailable },
-      last_error: stats.errors[0]?.error || null,
-    });
-    await addSyncLog('jellyfin', finalStatus === 'ok' ? 'ok' : 'error', summary);
+    if (!dryRun) {
+      await finishSyncRun(runId, { ...stats, status: finalStatus, summary });
+      await upsertUserMediaServerLink(userId, 'jellyfin', {
+        server_id: serverId,
+        external_user_id: jfUserId,
+        last_synced_at: new Date().toISOString(),
+        last_status: finalStatus,
+        last_stats: { ...stats, matchedCount, totalItems: jfItems.length, enAudioVerified, newlyAvailable },
+        last_error: stats.errors[0]?.error || null,
+      });
+      await addSyncLog('jellyfin', finalStatus === 'ok' ? 'ok' : 'error', summary);
+    }
 
     return {
       ok: true,
+      dryRun,
       runId,
       totalJellyfinItems: jfItems.length,
       matchedCount,
@@ -474,18 +485,20 @@ async function runJellyfinSyncForUser(userId, { triggerType = 'manual' } = {}) {
       summary,
     };
   } catch (err) {
-    await finishSyncRun(runId, {
-      ...stats,
-      status: 'error',
-      failed_count: stats.failed_count + 1,
-      errors: [...stats.errors, { error: err.message }],
-      summary: err.message,
-    });
-    await upsertUserMediaServerLink(userId, 'jellyfin', {
-      last_status: 'error',
-      last_error: err.message,
-    }).catch(() => {});
-    await addSyncLog('jellyfin', 'error', err.message);
+    if (!dryRun && runId) {
+      await finishSyncRun(runId, {
+        ...stats,
+        status: 'error',
+        failed_count: stats.failed_count + 1,
+        errors: [...stats.errors, { error: err.message }],
+        summary: err.message,
+      });
+      await upsertUserMediaServerLink(userId, 'jellyfin', {
+        last_status: 'error',
+        last_error: err.message,
+      }).catch(() => {});
+      await addSyncLog('jellyfin', 'error', err.message);
+    }
     throw err;
   }
 }

@@ -21,6 +21,7 @@ import {
   CornerDownLeft,
   X,
   Image as ImageIcon,
+  BarChart3,
 } from 'lucide-react';
 import type { DiscoverResponse, ScoredAnime } from '../types';
 import type { NavTab } from './FloatingNav';
@@ -317,11 +318,23 @@ export function CommandMenu({
         },
       },
       {
+        id: 'nav-insights',
+        section: 'Navigate',
+        label: 'Insights, Journal & Compare',
+        subtitle: 'Viewing analytics, goals, spoiler-aware journal & side-by-side compare',
+        shortcut: '4',
+        icon: BarChart3,
+        run: () => {
+          onClose();
+          onNavigate('insights');
+        },
+      },
+      {
         id: 'nav-add',
         section: 'Navigate',
         label: 'Add & Pre-Screen Anime',
         subtitle: 'Search AniList with instant dub & taste prediction',
-        shortcut: '4',
+        shortcut: '5',
         icon: Plus,
         run: () => {
           onClose();

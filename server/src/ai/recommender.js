@@ -9,6 +9,7 @@ import {
   EXECUTION_TRAITS,
   buildNuancedNoteProfile,
   getUserTasteProfile,
+  getUserInferredPreferences,
 } from './tasteProfile.js';
 import { getAllSubRatingsForUser } from '../ratings/templates.js';
 import { getAllWatchSessionsForUser } from '../rewatches/sessions.js';
@@ -105,16 +106,31 @@ export async function getRecommendationFeedbackForUser(userId) {
  * Loads all user-level semantic context once (zero N+1 queries!) for scoring any candidate set.
  */
 export async function buildHybridRecommendationContext(userId, allAnime) {
-  const [tasteProfile, subRatingsData, allSessions, feedbackRows, storedMetaEmb, storedPosEmb, storedNegEmb] =
-    await Promise.all([
-      getUserTasteProfile(userId),
-      getAllSubRatingsForUser(userId),
-      getAllWatchSessionsForUser(userId),
-      getRecommendationFeedbackForUser(userId),
-      getStoredEmbeddingsMap('anime_meta', 0),
-      getStoredEmbeddingsMap('user_pos_notes', userId),
-      getStoredEmbeddingsMap('user_neg_notes', userId),
-    ]);
+  // Respect global or per-user AI disable preference cleanly
+  if (process.env.DISABLE_AI === 'true') return null;
+  const userRow = await db.get('SELECT privacy_prefs FROM users WHERE id = ?', userId).catch(() => null);
+  const priv = safeJsonParse(userRow?.privacy_prefs, {});
+  if (priv?.ai_enabled === false) return null;
+
+  const [
+    tasteProfile,
+    subRatingsData,
+    allSessions,
+    feedbackRows,
+    inferredOverrides,
+    storedMetaEmb,
+    storedPosEmb,
+    storedNegEmb,
+  ] = await Promise.all([
+    getUserTasteProfile(userId),
+    getAllSubRatingsForUser(userId),
+    getAllWatchSessionsForUser(userId),
+    getRecommendationFeedbackForUser(userId),
+    getUserInferredPreferences(userId).catch(() => []),
+    getStoredEmbeddingsMap('anime_meta', 0),
+    getStoredEmbeddingsMap('user_pos_notes', userId),
+    getStoredEmbeddingsMap('user_neg_notes', userId),
+  ]);
 
   const sessionsByAnime = new Map();
   for (const s of allSessions) {
@@ -122,7 +138,13 @@ export async function buildHybridRecommendationContext(userId, allAnime) {
     sessionsByAnime.get(s.anime_id).push(s);
   }
 
-  const noteProfile = buildNuancedNoteProfile(allAnime, sessionsByAnime, tasteProfile, feedbackRows);
+  const noteProfile = buildNuancedNoteProfile(
+    allAnime,
+    sessionsByAnime,
+    tasteProfile,
+    feedbackRows,
+    inferredOverrides
+  );
 
   // Resolve embedding vectors for every anime in library (using stored ONNX vector if available, else fast deterministic semantic vector)
   const metaVecByKey = new Map();
@@ -160,7 +182,7 @@ export async function buildHybridRecommendationContext(userId, allAnime) {
       a.watch_status === 'dropped' ||
       (effRating !== null && effRating <= 5.2);
 
-    const vec = getMetaVec(a);
+    if (!isLoved && !isDisliked) continue;
     const posNoteStored = storedPosEmb.get(`anime:${a.id}`);
     const negNoteStored = storedNegEmb.get(`anime:${a.id}`);
 
@@ -171,7 +193,7 @@ export async function buildHybridRecommendationContext(userId, allAnime) {
         (effRating ? 0.7 + (effRating / 10) * 0.5 : 1);
       lovedAnchors.push({
         anime: a,
-        vector: vec,
+        vector: null,
         posNoteVector: posNoteStored?.vector || null,
         weight,
         rewatchCount,
@@ -184,13 +206,22 @@ export async function buildHybridRecommendationContext(userId, allAnime) {
         (effRating ? 1.3 - effRating / 10 : 1);
       dislikedAnchors.push({
         anime: a,
-        vector: vec,
+        vector: null,
         negNoteVector: negNoteStored?.vector || null,
         weight,
         effRating,
       });
     }
   }
+
+  // Keep the strongest anchors so scoring remains O(Q) even on 10,000+ anime libraries
+  lovedAnchors.sort((a, b) => b.weight - a.weight);
+  const cappedLoved = lovedAnchors.slice(0, 48);
+  for (const item of cappedLoved) item.vector = getMetaVec(item.anime);
+
+  dislikedAnchors.sort((a, b) => b.weight - a.weight);
+  const cappedDisliked = dislikedAnchors.slice(0, 32);
+  for (const item of cappedDisliked) item.vector = getMetaVec(item.anime);
 
   // Index feedback by anime_id & anilist_id for direct adjustment
   const feedbackByAnimeId = new Map();
@@ -209,8 +240,8 @@ export async function buildHybridRecommendationContext(userId, allAnime) {
     feedbackRows,
     feedbackByAnimeId,
     feedbackByAniListId,
-    lovedAnchors,
-    dislikedAnchors,
+    lovedAnchors: cappedLoved,
+    dislikedAnchors: cappedDisliked,
     getMetaVec,
   };
 }

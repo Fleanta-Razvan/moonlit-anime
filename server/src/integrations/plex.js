@@ -266,18 +266,18 @@ function matchPlexItemToAnime(plexItem, animeList) {
   return null;
 }
 
-export async function syncPlexForUser(userId, { triggerType = 'manual' } = {}) {
-  if (activePlexSyncs.has(userId)) {
+export async function syncPlexForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
+  if (!dryRun && activePlexSyncs.has(userId)) {
     return activePlexSyncs.get(userId);
   }
-  const run = runPlexSyncForUser(userId, { triggerType }).finally(() => {
-    activePlexSyncs.delete(userId);
+  const run = runPlexSyncForUser(userId, { triggerType, dryRun }).finally(() => {
+    if (!dryRun) activePlexSyncs.delete(userId);
   });
-  activePlexSyncs.set(userId, run);
+  if (!dryRun) activePlexSyncs.set(userId, run);
   return run;
 }
 
-async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
+async function runPlexSyncForUser(userId, { triggerType = 'manual', dryRun = false } = {}) {
   const settings = await getIntegrationSettings();
   const url = normalizeBaseUrl(settings.plex_url);
   const token = cleanPlexToken(settings.plex_token);
@@ -292,7 +292,7 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
   }
 
   let machineId = settings.plex_machine_id || '';
-  const runId = await createSyncRun({ userId, provider: 'plex', serverId: machineId, triggerType });
+  const runId = dryRun ? null : await createSyncRun({ userId, provider: 'plex', serverId: machineId, triggerType });
 
   const stats = {
     imported_count: 0,
@@ -301,6 +301,7 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
     duplicates_prevented: 0,
     failed_count: 0,
     errors: [],
+    previews: [],
   };
 
   try {
@@ -354,16 +355,18 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
               durationSec: Math.round(item.duration / 1000),
               watchedAt: item.lastViewedAt,
               playCount: item.viewCount,
+              dryRun,
             });
-            if (ev.action === 'imported') {
+            if (ev.action === 'imported' || ev.action === 'would_import') {
               stats.imported_count += 1;
               progressUpdated += 1;
-            } else if (ev.action === 'updated') {
+            } else if (ev.action === 'updated' || ev.action === 'would_update') {
               stats.updated_count += 1;
               progressUpdated += 1;
             } else {
               stats.duplicates_prevented += 1;
             }
+            if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
           }
         } else {
           const episodes = await fetchPlexShowEpisodes({ url, token, ratingKey: item.ratingKey });
@@ -385,16 +388,18 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
                 durationSec: Math.round(ep.durationMs / 1000),
                 watchedAt: ep.lastViewedAt,
                 playCount: ep.viewCount,
+                dryRun,
               });
-              if (ev.action === 'imported') {
+              if (ev.action === 'imported' || ev.action === 'would_import') {
                 stats.imported_count += 1;
                 progressUpdated += 1;
-              } else if (ev.action === 'updated') {
+              } else if (ev.action === 'updated' || ev.action === 'would_update') {
                 stats.updated_count += 1;
                 progressUpdated += 1;
               } else {
                 stats.duplicates_prevented += 1;
               }
+              if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
             }
           } else if (item.viewedLeafCount > 0) {
             // Fallback when Plex leaf listing is empty/unavailable: synthesize 1..viewedLeafCount idempotently
@@ -411,19 +416,23 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
                 completed: true,
                 watchedAt: item.lastViewedAt || anime.plex_last_synced_at || anime.updated_at,
                 playCount: 1,
+                dryRun,
               });
-              if (ev.action === 'imported') {
+              if (ev.action === 'imported' || ev.action === 'would_import') {
                 stats.imported_count += 1;
                 progressUpdated += 1;
-              } else if (ev.action === 'updated') {
+              } else if (ev.action === 'updated' || ev.action === 'would_update') {
                 stats.updated_count += 1;
                 progressUpdated += 1;
               } else {
                 stats.duplicates_prevented += 1;
               }
+              if (dryRun && stats.previews.length < 40) stats.previews.push(ev);
             }
           }
         }
+
+        if (dryRun) continue;
 
         const reconciled = await reconcileAnimeProgressFromHistory(userId, anime.id);
         const nextWatched = reconciled?.episodes_watched ?? anime.episodes_watched;
@@ -498,30 +507,35 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
     }
 
     // Safely handle deleted/removed media on Plex without deleting watch history
-    for (const a of animeList) {
-      if (a.plex_available && !matchedIds.has(a.id)) {
-        await db.run(
-          `UPDATE anime SET plex_available = 0, updated_at = datetime('now') WHERE id = ?`,
-          a.id
-        );
+    if (!dryRun) {
+      for (const a of animeList) {
+        if (a.plex_available && !matchedIds.has(a.id)) {
+          await db.run(
+            `UPDATE anime SET plex_available = 0, updated_at = datetime('now') WHERE id = ?`,
+            a.id
+          );
+        }
       }
     }
 
-    const summary = `Matched ${matchedCount}/${plexItems.length} Plex items · ${stats.imported_count} imported · ${stats.updated_count} updated · ${stats.duplicates_prevented} duplicates prevented · ${enAudioVerified} EN audio verified${newlyAvailable ? ` · ${newlyAvailable} newly available` : ''}`;
+    const summary = `${dryRun ? '[Dry Run] ' : ''}Matched ${matchedCount}/${plexItems.length} Plex items · ${stats.imported_count} imported · ${stats.updated_count} updated · ${stats.duplicates_prevented} duplicates prevented · ${enAudioVerified} EN audio verified${newlyAvailable ? ` · ${newlyAvailable} newly available` : ''}`;
     const finalStatus = stats.failed_count > 0 ? 'partial' : 'ok';
 
-    await finishSyncRun(runId, { ...stats, status: finalStatus, summary });
-    await upsertUserMediaServerLink(userId, 'plex', {
-      server_id: machineId,
-      last_synced_at: new Date().toISOString(),
-      last_status: finalStatus,
-      last_stats: { ...stats, matchedCount, totalItems: plexItems.length, enAudioVerified, newlyAvailable },
-      last_error: stats.errors[0]?.error || null,
-    });
-    await addSyncLog('plex', finalStatus === 'ok' ? 'ok' : 'error', summary);
+    if (!dryRun) {
+      await finishSyncRun(runId, { ...stats, status: finalStatus, summary });
+      await upsertUserMediaServerLink(userId, 'plex', {
+        server_id: machineId,
+        last_synced_at: new Date().toISOString(),
+        last_status: finalStatus,
+        last_stats: { ...stats, matchedCount, totalItems: plexItems.length, enAudioVerified, newlyAvailable },
+        last_error: stats.errors[0]?.error || null,
+      });
+      await addSyncLog('plex', finalStatus === 'ok' ? 'ok' : 'error', summary);
+    }
 
     return {
       ok: true,
+      dryRun,
       runId,
       totalPlexItems: plexItems.length,
       matchedCount,
@@ -533,18 +547,20 @@ async function runPlexSyncForUser(userId, { triggerType = 'manual' } = {}) {
       summary,
     };
   } catch (err) {
-    await finishSyncRun(runId, {
-      ...stats,
-      status: 'error',
-      failed_count: stats.failed_count + 1,
-      errors: [...stats.errors, { error: err.message }],
-      summary: err.message,
-    });
-    await upsertUserMediaServerLink(userId, 'plex', {
-      last_status: 'error',
-      last_error: err.message,
-    }).catch(() => {});
-    await addSyncLog('plex', 'error', err.message);
+    if (!dryRun && runId) {
+      await finishSyncRun(runId, {
+        ...stats,
+        status: 'error',
+        failed_count: stats.failed_count + 1,
+        errors: [...stats.errors, { error: err.message }],
+        summary: err.message,
+      });
+      await upsertUserMediaServerLink(userId, 'plex', {
+        last_status: 'error',
+        last_error: err.message,
+      }).catch(() => {});
+      await addSyncLog('plex', 'error', err.message);
+    }
     throw err;
   }
 }

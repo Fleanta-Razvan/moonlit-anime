@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { loadOfflineSnapshot, saveOfflineSnapshot, clearOfflineSnapshots } from '../utils/offlineQueue';
 
 interface CacheEntry<T> {
   data: T;
@@ -15,17 +16,25 @@ function notifyKey(key: string) {
 }
 
 export function getCachedValue<T>(key: string): T | undefined {
-  return swrStore.get(key)?.data as T | undefined;
+  const inMem = swrStore.get(key)?.data as T | undefined;
+  if (inMem !== undefined) return inMem;
+  const persisted = loadOfflineSnapshot<T>(key);
+  if (persisted !== undefined) {
+    swrStore.set(key, { data: persisted, updatedAt: 0 });
+  }
+  return persisted;
 }
 
 export function setCachedValue<T>(key: string, data: T) {
   swrStore.set(key, { data, updatedAt: Date.now() });
+  saveOfflineSnapshot(key, data);
   notifyKey(key);
 }
 
 export function invalidateCache(prefix?: string) {
   if (!prefix) {
     swrStore.clear();
+    clearOfflineSnapshots();
     for (const key of listeners.keys()) notifyKey(key);
     return;
   }

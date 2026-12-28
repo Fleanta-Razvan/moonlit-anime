@@ -699,6 +699,344 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 5,
+    name: 'v6_platform_evolution_security_emby_lists_analytics_journal',
+    async up(d) {
+      const idCol = pk(d.dialect);
+      const now = nowDefault(d.dialect);
+      const dbl = realType(d.dialect);
+
+      // Additive Emby, studio, and manual lock columns on anime
+      const extraAnimeCols = [
+        ['emby_item_id', 'TEXT DEFAULT NULL'],
+        ['emby_server_id', 'TEXT DEFAULT NULL'],
+        ['emby_available', 'INTEGER NOT NULL DEFAULT 0'],
+        ['emby_watched_count', 'INTEGER NOT NULL DEFAULT 0'],
+        ['emby_total_episodes', 'INTEGER DEFAULT NULL'],
+        ['emby_has_en_audio', 'INTEGER DEFAULT NULL'],
+        ['emby_audio_languages', "TEXT DEFAULT '[]'"],
+        ['emby_last_synced_at', 'TEXT DEFAULT NULL'],
+        ['studio', "TEXT DEFAULT ''"],
+        ['manual_status_lock', 'INTEGER NOT NULL DEFAULT 0'],
+      ];
+      for (const [col, def] of extraAnimeCols) {
+        await ensureColumn('anime', col, def);
+      }
+
+      await d.exec(`
+        -- Performance indexes for 10,000+ anime libraries
+        CREATE INDEX IF NOT EXISTS idx_anime_user_updated ON anime(user_id, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_anime_user_title ON anime(user_id, title);
+        CREATE INDEX IF NOT EXISTS idx_anime_user_rating ON anime(user_id, personal_rating);
+        CREATE INDEX IF NOT EXISTS idx_anime_emby_id ON anime(emby_item_id);
+        CREATE INDEX IF NOT EXISTS idx_watch_history_user_date ON watch_history(user_id, last_watched_at);
+
+        -- Rating & Tier change audit history
+        CREATE TABLE IF NOT EXISTS rating_history (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          old_rating ${dbl} DEFAULT NULL,
+          new_rating ${dbl} DEFAULT NULL,
+          old_tier TEXT DEFAULT NULL,
+          new_tier TEXT DEFAULT NULL,
+          source TEXT NOT NULL DEFAULT 'manual',
+          reason TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_rating_history_user_anime ON rating_history(user_id, anime_id, created_at);
+
+        -- Custom & Smart Lists
+        CREATE TABLE IF NOT EXISTS custom_lists (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          description TEXT DEFAULT '',
+          icon TEXT DEFAULT 'bookmark',
+          color TEXT DEFAULT 'violet',
+          is_smart INTEGER NOT NULL DEFAULT 0,
+          smart_rules_json TEXT DEFAULT '{}',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_custom_lists_user ON custom_lists(user_id, sort_order);
+
+        CREATE TABLE IF NOT EXISTS custom_list_items (
+          id ${idCol},
+          list_id INTEGER NOT NULL REFERENCES custom_lists(id) ON DELETE CASCADE,
+          anime_id INTEGER NOT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL DEFAULT 0,
+          note TEXT DEFAULT '',
+          added_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(list_id, anime_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_custom_list_items_list ON custom_list_items(list_id, position);
+
+        -- Completion Goals & Watch Reminders
+        CREATE TABLE IF NOT EXISTS user_goals (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          goal_type TEXT NOT NULL DEFAULT 'anime_completed',
+          target_value INTEGER NOT NULL DEFAULT 12,
+          year INTEGER DEFAULT NULL,
+          season TEXT DEFAULT NULL,
+          deadline TEXT DEFAULT NULL,
+          completed_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_goals_user ON user_goals(user_id);
+
+        -- Anime Relationship Graph (Sequels, Prequels, Spin-offs, Adaptations, Watch Order)
+        CREATE TABLE IF NOT EXISTS anime_relations (
+          id ${idCol},
+          source_anilist_id INTEGER NOT NULL,
+          target_anilist_id INTEGER NOT NULL,
+          relation_type TEXT NOT NULL,
+          target_title TEXT NOT NULL DEFAULT '',
+          target_format TEXT DEFAULT 'TV',
+          target_year INTEGER DEFAULT NULL,
+          target_episodes INTEGER DEFAULT NULL,
+          target_poster_url TEXT DEFAULT NULL,
+          target_status TEXT DEFAULT 'UNKNOWN',
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(source_anilist_id, target_anilist_id, relation_type)
+        );
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_source ON anime_relations(source_anilist_id);
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_target ON anime_relations(target_anilist_id);
+
+        -- Canonical Mapping History & Rollback Ledger
+        CREATE TABLE IF NOT EXISTS canonical_mapping_history (
+          id ${idCol},
+          canonical_anime_id INTEGER NOT NULL REFERENCES canonical_anime(id) ON DELETE CASCADE,
+          user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+          action TEXT NOT NULL DEFAULT 'update',
+          previous_json TEXT NOT NULL DEFAULT '{}',
+          next_json TEXT NOT NULL DEFAULT '{}',
+          reason TEXT DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_mapping_history_canonical ON canonical_mapping_history(canonical_anime_id, id);
+
+        -- Uncertain / Low-Confidence Match Review Queue (never silently merge)
+        CREATE TABLE IF NOT EXISTS uncertain_matches (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          external_item_id TEXT NOT NULL,
+          external_title TEXT NOT NULL,
+          external_year INTEGER DEFAULT NULL,
+          candidate_anime_id INTEGER DEFAULT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          confidence ${dbl} NOT NULL DEFAULT 0,
+          reason TEXT DEFAULT '',
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at TEXT NOT NULL DEFAULT ${now},
+          resolved_at TEXT DEFAULT NULL,
+          UNIQUE(user_id, provider, external_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_uncertain_matches_user ON uncertain_matches(user_id, status);
+
+        -- Multi-Instance Integration Registry (Plex, Jellyfin, Emby, Sonarr, Radarr)
+        CREATE TABLE IF NOT EXISTS integration_instances (
+          id ${idCol},
+          service_type TEXT NOT NULL,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          credentials_enc TEXT NOT NULL DEFAULT '',
+          config_json TEXT NOT NULL DEFAULT '{}',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          is_default INTEGER NOT NULL DEFAULT 0,
+          last_status TEXT DEFAULT 'untested',
+          last_error TEXT DEFAULT NULL,
+          last_checked_at TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_integration_instances_type ON integration_instances(service_type, enabled);
+
+        -- Webhook Replay Protection Ledger
+        CREATE TABLE IF NOT EXISTS webhook_events (
+          fingerprint TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          received_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_events_exp ON webhook_events(expires_at);
+
+        -- Notification Deduplication & Delivery Log
+        CREATE TABLE IF NOT EXISTS notification_log (
+          id ${idCol},
+          dedupe_key TEXT NOT NULL UNIQUE,
+          channel TEXT NOT NULL DEFAULT 'all',
+          event_type TEXT NOT NULL DEFAULT 'general',
+          title TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'sent',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_log_created ON notification_log(created_at);
+
+        -- Non-Destructive Import Batch Rollback Snapshots
+        CREATE TABLE IF NOT EXISTS import_batches (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          format TEXT NOT NULL,
+          filename TEXT NOT NULL DEFAULT '',
+          added_ids_json TEXT NOT NULL DEFAULT '[]',
+          previous_snapshots_json TEXT NOT NULL DEFAULT '[]',
+          rolled_back INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          rolled_back_at TEXT DEFAULT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_batches_user ON import_batches(user_id, id);
+
+        -- Verified & Encrypted Backup Snapshots
+        CREATE TABLE IF NOT EXISTS backup_snapshots (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          filename TEXT NOT NULL,
+          encrypted INTEGER NOT NULL DEFAULT 0,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          checksum_sha256 TEXT NOT NULL,
+          anime_count INTEGER NOT NULL DEFAULT 0,
+          verified INTEGER NOT NULL DEFAULT 1,
+          trigger_type TEXT NOT NULL DEFAULT 'manual',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_backup_snapshots_user ON backup_snapshots(user_id, id);
+
+        -- Personal Anime Journal (Spoiler-Aware, Episode-Linked, Searchable)
+        CREATE TABLE IF NOT EXISTS journal_entries (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INTEGER DEFAULT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          episode_number INTEGER DEFAULT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          body TEXT NOT NULL DEFAULT '',
+          mood_tag TEXT DEFAULT '',
+          has_spoiler INTEGER NOT NULL DEFAULT 0,
+          favorite_scene TEXT DEFAULT '',
+          favorite_character TEXT DEFAULT '',
+          entry_type TEXT NOT NULL DEFAULT 'reflection',
+          watched_date TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT ${now},
+          updated_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_journal_user_anime ON journal_entries(user_id, anime_id, created_at);
+
+        -- Editable / Removable Inferred AI Preferences & Contradiction Tracking
+        CREATE TABLE IF NOT EXISTS user_inferred_preferences (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          pref_key TEXT NOT NULL,
+          label TEXT NOT NULL,
+          strength TEXT NOT NULL DEFAULT 'moderate',
+          polarity INTEGER NOT NULL DEFAULT 1,
+          confidence ${dbl} NOT NULL DEFAULT 0.65,
+          source_count INTEGER NOT NULL DEFAULT 1,
+          contradiction_note TEXT DEFAULT '',
+          edited_by_user INTEGER NOT NULL DEFAULT 0,
+          dismissed INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(user_id, pref_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_inferred_prefs_user ON user_inferred_preferences(user_id, dismissed);
+      `);
+    },
+  },
+  {
+    version: 6,
+    name: 'v7_unified_media_availability_cursors_activity_extras',
+    async up(d) {
+      const idCol = pk(d.dialect);
+      const now = nowDefault(d.dialect);
+
+      // Additive telemetry & TLS config columns on integration_instances
+      const extraInstCols = [
+        ['server_version', "TEXT DEFAULT ''"],
+        ['last_latency_ms', 'INTEGER DEFAULT NULL'],
+        ['allow_insecure_tls', 'INTEGER NOT NULL DEFAULT 0'],
+      ];
+      for (const [col, def] of extraInstCols) {
+        await ensureColumn('integration_instances', col, def);
+      }
+
+      await d.exec(`
+        -- Episode/Movie/OVA-level indexed availability across all Plex, Jellyfin & Emby instances
+        CREATE TABLE IF NOT EXISTS media_availability (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          anime_id INTEGER DEFAULT NULL REFERENCES anime(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          instance_id INTEGER NOT NULL DEFAULT 0,
+          server_id TEXT NOT NULL DEFAULT '',
+          library_id TEXT NOT NULL DEFAULT '',
+          external_item_id TEXT NOT NULL,
+          parent_external_id TEXT DEFAULT NULL,
+          media_type TEXT NOT NULL DEFAULT 'episode',
+          season_number INTEGER NOT NULL DEFAULT 1,
+          episode_number INTEGER NOT NULL DEFAULT 1,
+          title TEXT NOT NULL DEFAULT '',
+          file_path TEXT DEFAULT '',
+          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          resolution TEXT DEFAULT '',
+          video_codec TEXT DEFAULT '',
+          audio_codecs_json TEXT NOT NULL DEFAULT '[]',
+          audio_languages_json TEXT NOT NULL DEFAULT '[]',
+          subtitle_languages_json TEXT NOT NULL DEFAULT '[]',
+          hdr_format TEXT DEFAULT '',
+          accessible INTEGER NOT NULL DEFAULT 1,
+          copy_count INTEGER NOT NULL DEFAULT 1,
+          last_seen_at TEXT NOT NULL DEFAULT ${now},
+          removed_at TEXT DEFAULT NULL,
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(user_id, provider, server_id, external_item_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_avail_user_anime ON media_availability(user_id, anime_id, season_number, episode_number);
+        CREATE INDEX IF NOT EXISTS idx_media_avail_provider_removed ON media_availability(user_id, provider, removed_at);
+        CREATE INDEX IF NOT EXISTS idx_media_avail_unmatched ON media_availability(user_id, anime_id, provider);
+
+        -- Incremental & full reconciliation sync cursors per provider/instance/library
+        CREATE TABLE IF NOT EXISTS sync_cursors (
+          id ${idCol},
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          instance_id INTEGER NOT NULL DEFAULT 0,
+          library_id TEXT NOT NULL DEFAULT '',
+          cursor_value TEXT DEFAULT '',
+          last_incremental_at TEXT DEFAULT NULL,
+          last_full_reconcile_at TEXT DEFAULT NULL,
+          items_seen INTEGER NOT NULL DEFAULT 0,
+          items_added INTEGER NOT NULL DEFAULT 0,
+          items_removed INTEGER NOT NULL DEFAULT 0,
+          last_latency_ms INTEGER DEFAULT NULL,
+          updated_at TEXT NOT NULL DEFAULT ${now},
+          UNIQUE(user_id, provider, instance_id, library_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_sync_cursors_user ON sync_cursors(user_id, provider);
+
+        -- Unified Media Center Activity & Diagnostics Timeline
+        CREATE TABLE IF NOT EXISTS media_activity_log (
+          id ${idCol},
+          user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE CASCADE,
+          event_type TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'system',
+          instance_id INTEGER NOT NULL DEFAULT 0,
+          anime_id INTEGER DEFAULT NULL REFERENCES anime(id) ON DELETE SET NULL,
+          title TEXT NOT NULL DEFAULT '',
+          detail TEXT NOT NULL DEFAULT '',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          severity TEXT NOT NULL DEFAULT 'info',
+          created_at TEXT NOT NULL DEFAULT ${now}
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_activity_user_created ON media_activity_log(user_id, id);
+        CREATE INDEX IF NOT EXISTS idx_media_activity_type ON media_activity_log(event_type, created_at);
+      `);
+    },
+  },
 ];
 
 export async function runMigrations() {

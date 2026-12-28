@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { BrainCircuit, Sparkles, RefreshCw, Cpu, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { BrainCircuit, Sparkles, RefreshCw, Cpu, ThumbsUp, ThumbsDown, X } from 'lucide-react';
 import { api } from '../../api';
+import type { InferredPreferenceItem } from '../../types';
 import {
   SettingsPageHeader,
   SettingsSection,
@@ -25,15 +26,17 @@ export function AiTastePanel({ onChanged }: { onChanged: () => void }) {
   const [feedbackList, setFeedbackList] = useState<
     { id: number; title: string; feedback_type: string; reason_note: string; updated_at: string }[]
   >([]);
+  const [inferredPrefs, setInferredPrefs] = useState<InferredPreferenceItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [busyJob, setBusyJob] = useState(false);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function load() {
-    const [tp, status, fb] = await Promise.all([
+    const [tp, status, fb, inf] = await Promise.all([
       api.getTasteProfile(),
       api.getAiStatus().catch(() => null),
       api.getRecommendationFeedback().catch(() => ({ feedback: [] })),
+      api.getInferredPreferences().catch(() => ({ preferences: [] })),
     ]);
     const prefs: Record<string, any> = tp.explicit_preferences || {};
     const axes: Record<string, any> = prefs.axes || {};
@@ -48,6 +51,7 @@ export function AiTastePanel({ onChanged }: { onChanged: () => void }) {
     });
     setAiStatus(status);
     setFeedbackList(fb.feedback || []);
+    setInferredPrefs(inf.preferences || []);
   }
 
   function updateCommaListAxis(axisKey: string, field: string, rawText: string) {
@@ -324,6 +328,73 @@ export function AiTastePanel({ onChanged }: { onChanged: () => void }) {
           <SettingsSaveButton saving={saving} label="Save Taste Profile" onClick={handleSave} />
         </div>
       </SettingsSection>
+
+      {/* Editable Inferred Preferences from Personal Notes */}
+      {inferredPrefs.length > 0 && (
+        <SettingsSection
+          title={`Inferred Note Preferences (${inferredPrefs.filter((p) => !p.dismissed).length} active)`}
+          description="Automatically extracted from your personal notes with negation & conditional detection. Adjust strength or dismiss any incorrect inference."
+          icon={Sparkles}
+        >
+          <div className="space-y-2">
+            {inferredPrefs.map((pref) => (
+              <div
+                key={pref.pref_key}
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  pref.dismissed
+                    ? 'border-white/[0.05] bg-white/[0.01] opacity-55'
+                    : pref.polarity === 'negative'
+                    ? 'border-rose-500/20 bg-rose-500/[0.05]'
+                    : 'border-emerald-500/20 bg-emerald-500/[0.05]'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-white">{pref.label}</span>
+                    <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300 tabular-nums">
+                      {Math.round((pref.confidence || 0) * 100)}% conf · {pref.evidence_count} notes
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={pref.strength}
+                    onChange={async (e) => {
+                      const nextStrength = e.target.value as InferredPreferenceItem['strength'];
+                      const nextPolarity =
+                        nextStrength === 'dislike' || nextStrength === 'dealbreaker' ? 'negative' : 'positive';
+                      await api.updateInferredPreference(pref.pref_key, {
+                        strength: nextStrength,
+                        polarity: nextPolarity,
+                        dismissed: false,
+                      });
+                      await load();
+                      onChanged();
+                    }}
+                    className="ac-select rounded-lg border border-white/10 bg-[#060711] px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    <option value="strong">Strong Preference</option>
+                    <option value="mild">Mild Preference</option>
+                    <option value="dislike">Dislike</option>
+                    <option value="dealbreaker">Dealbreaker</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.updateInferredPreference(pref.pref_key, { dismissed: !pref.dismissed });
+                      await load();
+                      onChanged();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-white/[0.14] hover:text-white"
+                  >
+                    <X className="h-3 w-3" /> {pref.dismissed ? 'Restore' : 'Dismiss'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SettingsSection>
+      )}
 
       {/* Feedback History */}
       {feedbackList.length > 0 && (

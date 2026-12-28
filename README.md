@@ -18,7 +18,7 @@
 
 ![Tonight's Pick on the Discover screen](docs/screenshots/discover.png)
 
-Moonlit Anime v5.0 runs out of the box with zero external API keys required: SQLite by default (with optional PostgreSQL), local ONNX sentence-transformer embeddings (`Xenova/all-MiniLM-L6-v2`) that understand your written likes and dislikes, idempotent Plex & Jellyfin watch-history synchronization, Sonarr & Radarr season monitoring with interactive release search and live download progress, canonical split-cour/OVA episode mapping, customizable weighted sub-rating templates, independent rewatch session tracking, multi-format importers, and lossless backups.
+Moonlit Anime runs out of the box with zero external API keys required: SQLite by default (with optional PostgreSQL), local ONNX sentence-transformer embeddings (`Xenova/all-MiniLM-L6-v2`) with negation/contradiction awareness and natural-language mood discovery, idempotent **Plex, Jellyfin & Emby** watch-history sync (with dry-run mode and multi-instance registry), **Sonarr & Radarr** season monitoring with preference-scored release search and live download progress, canonical split-cour/OVA episode mapping with franchise watch-order graphs and rollback, custom & smart lists, bulk actions, completion goals, advanced viewing analytics, a spoiler-aware personal anime journal, side-by-side comparison, 7+ import formats with rollback, and AES-256-GCM encrypted backups.
 
 <sub>Anime metadata and artwork in screenshots come from AniList/Jikan and belong to their respective owners.</sub>
 
@@ -74,38 +74,42 @@ Designed for installed iOS & Android standalone webapps with safe-area awareness
 ### Local AI & Note-Aware Semantic Recommendations
 - **100% Local Embeddings:** Runs `Xenova/all-MiniLM-L6-v2` (384-dim) locally via `@huggingface/transformers` (ONNX Runtime) cached in `DATA_DIR/models`, with content-hash DB caching, automatic deterministic local semantic fallback, and optional Ollama override. Personal notes never leave your server by default.
 - **Structured 18-Axis Taste Profile:** Captures nuanced preferences across genres, themes, atmosphere, character dynamics, relationship development, pacing, emotional impact, story structure, worldbuilding, animation, soundtrack, ending satisfaction, rewatchability, and personal dealbreakers.
-- **Written Notes Directly Shape Rankings:** Separate positive and negative note fields (*What I Liked*, *What I Disliked*, *What I Wish Was Different*, *Relationship Dynamics*, *Favorite Characters/Moments*, *Story Notes*, and *General Notes*) distinguish execution nuances (for example, enjoying romance with real post-confession development while penalizing shows that stall until a final-episode confession).
+- **Written Notes Directly Shape Rankings:** Separate positive and negative note fields (*What I Liked*, *What I Disliked*, *What I Wish Was Different*, *Relationship Dynamics*, *Favorite Characters/Moments*, *Story Notes*, and *General Notes*) with sentence-level negation & conditional detection, contradiction tracking, and user-editable/dismissible inferred preferences distinguish execution nuances (for example, enjoying romance with real post-confession development while penalizing shows that stall until a final-episode confession).
+- **Natural-Language Mood Discovery & Local-First Controls:** Describe what you want to watch in plain English (e.g. *"short emotional romance without love triangles"*) or combine 14 discovery mood chips — excludes already-watched anime by default unless rewatches are requested, and respects a per-user `ai_enabled` toggle (`DISABLE_AI=true` supported globally).
 - **Explainable Hybrid Scoring & Feedback Loop:** Combines tier anchors, overall ratings, custom sub-ratings, positive/negative note embeddings, metadata embeddings, explicit preferences, rewatches, and MMR diversity. Every recommendation explains why it was chosen, which notes influenced it, and potential conflicts — and lets you submit persistent feedback (*Excellent*, *Not Interested*, *Already Watched*, *Not My Taste*, *Wrong Reasons*) that directly updates future scores.
 - **Complete AI Preference Export:** Markdown exports for external AI assistants include every written note (positive, negative, detailed, and rewatch session notes), custom sub-ratings, tier anchors, and dealbreakers.
 
-### Plex & Jellyfin Integration (Strictly Idempotent)
-- **Shared Idempotent Watch-History Engine:** Keyed at the database level on `(user_id, media_id, season_number, episode_number, session_number, provider, server_id)` with transactional upserts so repeated syncs, overlapping runs, and duplicate webhooks never create duplicate history rows or overwrite historical watch dates.
-- **Full Jellyfin & Upgraded Plex Support:** Server configuration, API key / token management, connection testing, user & library discovery, per-user media-server mapping (strict multi-user isolation), episode-level playback progress & completion tracking, English audio stream verification, direct playback links, and secret-authenticated webhooks (`/api/webhooks/plex` and `/api/webhooks/jellyfin`).
-- **Synchronization Telemetry Dashboard:** Inspect last sync status, imported/updated/skipped counts, duplicates prevented, failed operations, and detailed errors in **Account Center → Integrations**.
+### Plex, Jellyfin & Emby Integration (Strictly Idempotent)
+- **Shared Idempotent Watch-History Engine:** Keyed at the database level on `(user_id, media_id, season_number, episode_number, session_number, provider, server_id)` with transactional upserts, `manual_status_lock` protection for paused/dropped shows, and non-mutating **Dry-Run Sync** previews.
+- **Plex, Jellyfin & Emby + Multi-Instance Registry:** Server configuration, AES-256-GCM at-rest secret encryption, SSRF-guarded URL validation, connection testing, user & library discovery, per-user media-server mapping, English audio stream verification, direct playback links, uncertain match review queue (never blindly merging low-confidence titles), multi-instance server registry, and replay-protected webhooks (`/api/webhooks/plex`, `/api/webhooks/jellyfin`, `/api/webhooks/emby`).
+- **Synchronization Telemetry & Job Controls:** Inspect last sync status, imported/updated/skipped counts, duplicates prevented, failed operations, and retry/cancel background jobs in **Account Center → Integrations**.
 
-### Sonarr & Radarr Acquisition + Seasonal Charts
-- **Series, Season & Episode Monitoring:** One-click monitoring with duplicate-add prevention and multi-cour awareness.
-- **Interactive Release Search:** Inspect release titles, quality, languages, file size, indexer, protocol/seeders, and rejection notes in a read-only search view, then explicitly click **Send to Sonarr/Radarr** to grab a chosen release.
-- **Live Download Progress in Watchlist:** Displays queued, downloading, paused, completed, and failed items with live percentage bars, downloaded/total size, speed, and ETA directly inside the Watchlist (both in a top strip and inline on matching poster cards) using visibility-aware polling with zero page reloads.
-- **Seasonal Charts & Airing Calendar:** Browse seasonal charts and your airing schedule (with `.ics` calendar subscription and ntfy/Discord alerts) enriched with six acquisition states: *Not Monitored*, *Monitored*, *Missing*, *Downloading*, *Available Locally*, and *Fully Acquired*.
+### Sonarr & Radarr Acquisition + Seasonal Charts + Multi-Channel Alerts
+- **Series, Season & Episode Monitoring:** One-click monitoring with duplicate-add prevention, multi-cour awareness, and post-acquisition Plex/Jellyfin/Emby library refresh.
+- **Preference-Scored Interactive Release Search:** Inspect release titles, quality, codec, HDR, languages, file size, indexer, release group, and rejection notes scored against your resolution/codec/HDR/language/group preferences, then explicitly click **Send to Sonarr/Radarr**.
+- **Live Download Progress & Cancellation:** Displays queued, downloading, paused, completed, and failed items with live percentage bars, speed, ETA, and one-click cancellation directly inside the Watchlist using visibility-aware polling with zero page reloads.
+- **Seasonal Charts, Airing Calendar & Deduplicated Alerts:** Browse seasonal charts and your airing schedule (with `.ics` calendar subscription and deduplicated **ntfy, Discord, Telegram, and Email Relay** alerts) enriched with six acquisition states: *Not Monitored*, *Monitored*, *Missing*, *Downloading*, *Available Locally*, and *Fully Acquired*.
 
-### Canonical Anime Identity & Episode Mapping
-- Tracks AniList, MyAnimeList, AniDB, TVDB, TMDB, IMDB, Sonarr, Plex, and Jellyfin IDs alongside canonical internal anime and episode records.
+### Canonical Anime Identity, Franchise Graph & Episode Mapping
+- Tracks AniList, MyAnimeList, AniDB, TVDB, TMDB, IMDB, Sonarr, Plex, Jellyfin, and Emby IDs alongside canonical internal anime and episode records.
 - Handles split cours (e.g., *Attack on Titan Season 3 Part 2* → TVDB Season 3 with +12 episode offset), multi-season entries, OVAs, ONAs, specials (Season 0), movies, recaps, and absolute numbering.
-- Uses locally cached community datasets (Fribb `anime-lists` + `anime-list-full` offsets), Sonarr episode reconciliation, and persistent manual identity/episode overrides inside **Anime Details → Acquisition & Mapping**.
+- Includes **Franchise Relationship Graphs & Recommended Watch Order** (sequels, prequels, spin-offs, adaptations), **Rating & Tier Change History**, and **Canonical Mapping Audit History with one-click Rollback** inside **Anime Details → Franchise & History**.
 
-### Weighted Sub-Rating Templates & Rewatch Tracking
-- **Custom Sub-Rating Templates:** Create multiple rating templates with custom criteria, weights, and scales (0–5, 0–10, 0–100). Missing/unrated (`null`) criteria are excluded from weight normalization and never treated as zero. Displays per-criterion point contributions, MAL/AniList community score deltas, and an optional suggested tier (never auto-overwriting your tier).
-- **Independent Rewatch Sessions:** Preserves your original first watch and every subsequent rewatch as separate sessions with start/completion dates, independent session ratings, episode counts, and session notes — protected from Plex/Jellyfin overwrites and factored into recommendations.
+### Custom & Smart Lists, Bulk Actions, Insights, Journal & Comparison
+- **Custom & Smart Lists + Bulk Watchlist Actions:** Create manual lists or dynamic rule-based Smart Lists (max episodes, min rating, EN dub only, local server availability), filter by Paused/Completed/Watching/Unwatched, and multi-select anime for bulk status, tier, list, tag, or delete operations.
+- **Insights Hub (`#insights`):**
+  - **Advanced Analytics & Completion Goals:** Real-data watch hours/days, streaks, personal records, genre/studio/rating/tier/drop charts, monthly/yearly/seasonal trends, recommendation hit rate, year filters, and progress-tracked completion goals.
+  - **Personal Anime Journal & Yearly Retrospectives:** Episode-linked reflections with spoiler blur/hide controls, favorite scenes & characters, full-text search across both journal entries and anime notes, and yearly retrospectives.
+  - **Side-by-Side Anime Comparison:** Compare any two anime across ratings, sub-rating deltas, shared vs unique genres, thematic similarity %, notes, and an explainable verdict.
 
-### Multi-Format Importers & Lossless Backups
-- **One-Click Importers with Dry-Run Preview:** Automatically detects and validates **MyAnimeList XML**, **MyAnimeList CSV**, **AniList JSON**, **Yamtrack CSV/JSON**, **Sequel CSV**, and **Moonlit Lossless JSON v5.0**. Shows exactly what will be added, updated, merged, or skipped with conflict resolution strategies before writing to the database.
-- **Lossless JSON & Multi-Table CSV ZIP Exports:** Versioned JSON (`schemaVersion: "5.0"`) preserves all IDs, watch sessions, rewatches, sub-ratings, templates, all written notes, tier positions, feedback, taste profiles, and settings for lossless round-trip restoration. Also provides documented multi-table CSV ZIP archives (`/api/export/csv-zip`) and flat CSV exports.
+### Multi-Format Importers, Rollback & Encrypted Backups
+- **One-Click Importers with Dry-Run Preview & Rollback:** Auto-detects **MyAnimeList XML/CSV**, **AniList JSON**, **Kitsu JSON**, **Simkl JSON**, **Yamtrack CSV/JSON**, **Sequel CSV**, and **Moonlit Lossless JSON**. Every import saves a non-destructive batch snapshot so any import can be rolled back atomically.
+- **Verified & AES-256-GCM Encrypted Backups:** Create atomic, SHA-256 verified server backup snapshots (plain or passphrase-encrypted via `scrypt` + AES-256-GCM) with configurable retention, scheduled backup support, one-click restore, multi-table CSV ZIP exports, and on-demand SQLite `PRAGMA integrity_check` + `foreign_key_check`.
 
-### Standardized Account Center & Security
-- Full-page `#account` center with a unified sidebar across **11 categories**: *General, Profile, Appearance, Privacy, Anime Preferences, Ratings, Notifications, Integrations, AI & Recommendations, Data Management, and Account Security*.
-- Custom profile pictures with upload, preview, replacement, removal, strict magic-byte validation (PNG/JPEG/WebP/GIF, max 2 MB), and persistent storage in `DATA_DIR/avatars`.
-- Strict multi-user isolation, active session management & revocation, admin-only secret storage, and configurable `allow_non_admin_arr` download permissions.
+### Account Center, Light & Dark Themes, Offline PWA & Security
+- Full-page `#account` center across **11 standardized categories** with **5 themes** (*Midnight*, *Obsidian*, *Aurora*, *Slate*, and *Daylight Crisp Light*), custom avatars (magic-byte validated), self-service account deletion (with last-admin protection), active session revocation, and admin AES-256-GCM key rotation.
+- **Offline-Capable PWA:** Caches built shell assets and library snapshots locally, queues offline episode/status updates, and automatically replays them on reconnect with progress-conflict protection.
+- **Defense in Depth:** AES-256-GCM at-rest secret encryption, SSRF outbound URL validation, CSP & `Permissions-Policy` headers, same-origin CSRF guard, and webhook replay protection. See [docs/API.md](docs/API.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for technical documentation.
 
 ---
 
@@ -169,6 +173,8 @@ Copy `.env.example` to `.env` to customize deployment settings:
 | `COOKIE_SECURE` | `false` | Set to `true` when serving over HTTPS (reverse proxy / Tailscale) |
 | `REGISTRATION_OPEN` | `true` | Allow new user sign-ups (can also be toggled inside Account Center → Security) |
 | `LOCAL_EMBEDDINGS_MODEL` | `Xenova/all-MiniLM-L6-v2` | Local HuggingFace ONNX sentence-transformer model cached in `DATA_DIR/models` |
+| `MOONLIT_ENCRYPTION_KEY` | *(auto-generated in `DATA_DIR/.secret.key`)* | Optional 64-hex-char (32-byte) master key for AES-256-GCM at-rest secret encryption |
+| `DISABLE_AI` | `false` | Set `true` to disable local semantic AI recommendations globally |
 | `DISABLE_ONNX_EMBEDDINGS` | `false` | Set `true` on ultra-low-RAM hosts to use the built-in 384-dim deterministic semantic encoder |
 | `METADATA_CACHE_TTL_MS` | `86400000` (24h) | Fresh TTL for locally cached AniList/Jikan metadata |
 | `CORS_ORIGINS` | *(empty)* | Comma-separated extra allowed origins |
@@ -178,7 +184,7 @@ Copy `.env.example` to `.env` to customize deployment settings:
 
 ## Database Migrations
 
-Moonlit Anime automatically runs versioned transactional migrations tracked in the `schema_migrations` table on startup (currently schema v1–v4). Existing v4.x `anime_compass.sqlite` installations upgrade automatically without losing anime entries, tier lists, ratings, or notes.
+Moonlit Anime automatically runs versioned transactional migrations tracked in the `schema_migrations` table on startup (currently schema v1–v5). Existing `anime_compass.sqlite` installations upgrade automatically without losing anime entries, tier lists, ratings, or notes.
 
 ---
 
@@ -188,6 +194,7 @@ Configure integrations inside **Account Center → Integrations** (admin-only fo
 
 - **Plex Webhook URL:** `POST http://<moonlit-host>:3001/api/webhooks/plex?secret=<your_plex_webhook_secret>`
 - **Jellyfin Webhook URL:** `POST http://<moonlit-host>:3001/api/webhooks/jellyfin?secret=<your_jellyfin_webhook_secret>`
+- **Emby Webhook URL:** `POST http://<moonlit-host>:3001/api/webhooks/emby?secret=<your_emby_webhook_secret>`
 - **Multi-User Jellyfin Mapping:** Non-admin users map their own Jellyfin User ID inside **Account Center → Integrations** so scheduled and webhook syncs update only their own watch history.
 - **Sonarr / Radarr Permissions:** Admins can enable or disable non-admin download/monitoring controls under **Account Center → Account Security**.
 
@@ -216,7 +223,7 @@ cd client && npm ci && npm run build && cd ..
 cd server && npm ci && PORT=3001 npm start
 ```
 
-Run the full automated verification suite (engine unit tests, 16-point v5 platform/integration suite with local HTTP mocks, and server smoke test):
+Run the full automated verification suite (11 engine unit suites, 16-point v5 platform suite, 16-point v6 security/evolution/10k-scalability suite with local HTTP mocks, and server smoke test):
 
 ```bash
 cd server

@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { m } from 'motion/react';
-import { Sparkles, Bookmark, Trophy, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Sparkles, Bookmark, Trophy, Plus, Search, SlidersHorizontal, BarChart3 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { SPRING_PILL } from '../motion/primitives';
 import { UserAvatar } from './settings/SettingsPrimitives';
 
-export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'add' | 'account';
+export type NavTab = 'discover' | 'watchlist' | 'tiers' | 'insights' | 'add' | 'account';
 
 const TABS: { id: NavTab; label: string; shortcut: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'discover', label: 'Discover', shortcut: '1', icon: Sparkles },
   { id: 'watchlist', label: 'Watchlist', shortcut: '2', icon: Bookmark },
   { id: 'tiers', label: 'Tier List', shortcut: '3', icon: Trophy },
-  { id: 'add', label: 'Add', shortcut: '4', icon: Plus },
+  { id: 'insights', label: 'Insights', shortcut: '4', icon: BarChart3 },
+  { id: 'add', label: 'Add', shortcut: '5', icon: Plus },
 ];
 
 interface Props {
@@ -157,7 +158,7 @@ export function FloatingNav({
         aria-label="Mobile Navigation"
         className="pb-safe pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pt-2 sm:hidden"
       >
-        <div className="ac-glass pointer-events-auto mx-auto grid max-w-sm grid-cols-4 gap-1 rounded-full border border-white/[0.11] p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.7)]">
+        <div className="ac-glass pointer-events-auto mx-auto grid max-w-md grid-cols-5 gap-1 rounded-full border border-white/[0.11] p-1.5 shadow-[0_18px_45px_rgba(0,0,0,0.7)]">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = activeTab === t.id;

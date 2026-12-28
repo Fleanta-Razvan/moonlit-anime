@@ -1,4 +1,5 @@
-import db, { getIntegrationSettings, getAllAnimeForUser, addSyncLog } from '../db.js';
+import db, { getIntegrationSettings, getAllAnimeForUser, addSyncLog, safeJsonParse } from '../db.js';
+import { validateOutboundUrl } from '../security.js';
 import {
   resolveOrCreateCanonicalIdentity,
   generateEpisodeMappings,
@@ -56,7 +57,7 @@ async function arrFetch(baseUrl, apiKey, endpoint, options = {}, timeoutMs = 150
 }
 
 export async function testArrConnection({ type, url, apiKey }) {
-  const cleanUrl = normalizeBaseUrl(url);
+  const cleanUrl = validateOutboundUrl(url, `${type}_url`);
   if (!cleanUrl || !apiKey) throw new Error(`${type} URL and API key are required.`);
 
   const status = await arrFetch(cleanUrl, apiKey, '/api/v3/system/status');
@@ -527,9 +528,11 @@ export async function searchArrReleases(anime, { seasonNumber = null, episodeId 
     }
     if (!movieId) throw new Error('Add this movie to Radarr first before searching releases.');
     const releases = (await arrFetch(url, apiKey, `/api/v3/release?movieId=${movieId}`, {}, 25000)) || [];
+    const prefs = safeJsonParse(settings.arr_release_prefs, {});
     return {
       service: 'radarr',
-      releases: releases.map(normalizeArrRelease),
+      releasePreferences: prefs,
+      releases: scoreReleasesWithPreferences(releases.map(normalizeArrRelease), prefs),
     };
   }
 
@@ -555,12 +558,167 @@ export async function searchArrReleases(anime, { seasonNumber = null, episodeId 
   }
 
   const releases = (await arrFetch(url, apiKey, `/api/v3/release?${qs.toString()}`, {}, 25000)) || [];
+  const prefs = safeJsonParse(settings.arr_release_prefs, {});
   return {
     service: 'sonarr',
     seriesId,
     seasonNumber: targetSeason,
-    releases: releases.map(normalizeArrRelease),
+    releasePreferences: prefs,
+    releases: scoreReleasesWithPreferences(releases.map(normalizeArrRelease), prefs),
   };
+}
+
+/**
+ * Parses codec, HDR, subtitle, language, and release group traits from release titles
+ * and ranks releases according to user-configured acquisition preferences.
+ */
+export function scoreReleasesWithPreferences(releases, prefs = {}) {
+  const prefRes = String(prefs.resolution || '').toLowerCase();
+  const prefCodec = String(prefs.codec || '').toLowerCase();
+  const prefHdr = Boolean(prefs.preferHdr);
+  const prefLang = String(prefs.language || '').toLowerCase();
+  const prefSub = String(prefs.subtitles || '').toLowerCase();
+  const preferredGroups = Array.isArray(prefs.preferredGroups)
+    ? prefs.preferredGroups.map((g) => String(g).toLowerCase()).filter(Boolean)
+    : [];
+  const blockedGroups = Array.isArray(prefs.blockedGroups)
+    ? prefs.blockedGroups.map((g) => String(g).toLowerCase()).filter(Boolean)
+    : [];
+
+  return releases
+    .map((rel) => {
+      const t = String(rel.title || '').toLowerCase();
+      const codec = /\b(av1)\b/i.test(t)
+        ? 'AV1'
+        : /\b(hevc|x265|h\.?265)\b/i.test(t)
+        ? 'HEVC/x265'
+        : /\b(x264|h\.?264|avc)\b/i.test(t)
+        ? 'x264'
+        : null;
+      const hdr = /\b(dv|dovi|dolby\.?vision|hdr10\+?|hdr)\b/i.test(t) ? 'HDR' : /\b10[- ]?bit\b/i.test(t) ? '10-bit' : null;
+      const dualAudio = /\b(dual[- .]?audio|multi[- .]?audio|eng\+jpn)\b/i.test(t);
+      const groupMatch = rel.title.match(/^\[([^\]]+)\]/) || rel.title.match(/-([a-zA-Z0-9._]+)$/);
+      const releaseGroup = groupMatch ? groupMatch[1] : null;
+
+      let prefScore = Number(rel.customFormatScore || 0);
+      const matchedPrefs = [];
+      const warnings = [];
+
+      if (prefRes && (t.includes(prefRes) || String(rel.resolution || '') === prefRes.replace('p', ''))) {
+        prefScore += 25;
+        matchedPrefs.push(prefRes);
+      }
+      if (prefCodec && codec && codec.toLowerCase().includes(prefCodec)) {
+        prefScore += 20;
+        matchedPrefs.push(codec);
+      }
+      if (prefHdr && hdr) {
+        prefScore += 15;
+        matchedPrefs.push(hdr);
+      }
+      if (prefLang) {
+        const langJoined = [...(rel.languages || []), dualAudio ? 'dual audio english' : ''].join(' ').toLowerCase();
+        if (langJoined.includes(prefLang) || t.includes(prefLang)) {
+          prefScore += 25;
+          matchedPrefs.push(prefs.language);
+        }
+      }
+      if (prefSub && t.includes(prefSub)) {
+        prefScore += 15;
+        matchedPrefs.push(prefs.subtitles);
+      }
+      if (releaseGroup) {
+        const lg = releaseGroup.toLowerCase();
+        if (preferredGroups.some((g) => lg.includes(g))) {
+          prefScore += 30;
+          matchedPrefs.push(`Group: ${releaseGroup}`);
+        }
+        if (blockedGroups.some((g) => lg.includes(g))) {
+          prefScore -= 60;
+          warnings.push(`Blocked release group: ${releaseGroup}`);
+        }
+      }
+      if (rel.rejected) prefScore -= 40;
+      if (rel.seeders && rel.seeders >= 10) prefScore += 8;
+
+      return {
+        ...rel,
+        codec,
+        hdr,
+        dualAudio,
+        releaseGroup,
+        preferenceScore: Math.round(prefScore),
+        matchedPrefs,
+        preferenceWarnings: warnings,
+      };
+    })
+    .sort((a, b) => b.preferenceScore - a.preferenceScore || (b.seeders || 0) - (a.seeders || 0));
+}
+
+/**
+ * Cancels / removes an item from the Sonarr or Radarr download queue.
+ */
+export async function cancelArrDownload(service, queueItemId, { removeFromClient = true, blocklist = false } = {}) {
+  const svc = service === 'radarr' ? 'radarr' : 'sonarr';
+  const settings = await getIntegrationSettings();
+  const url = normalizeBaseUrl(svc === 'radarr' ? settings.radarr_url : settings.sonarr_url);
+  const apiKey = svc === 'radarr' ? settings.radarr_api_key : settings.sonarr_api_key;
+  if (!url || !apiKey) throw new Error(`${svc} is not configured.`);
+
+  const idNum = Number(String(queueItemId).replace(/^(sonarr|radarr):/, ''));
+  if (!Number.isFinite(idNum) || idNum <= 0) throw new Error('Invalid queue item ID.');
+
+  const qs = new URLSearchParams({
+    removeFromClient: removeFromClient ? 'true' : 'false',
+    blocklist: blocklist ? 'true' : 'false',
+  });
+  await arrFetch(url, apiKey, `/api/v3/queue/${idNum}?${qs.toString()}`, { method: 'DELETE' });
+  queueCache.ts = 0;
+  speedTracker.delete(`${svc}:${idNum}`);
+  await addSyncLog(svc, 'ok', `Cancelled queue item #${idNum}${blocklist ? ' (blocklisted)' : ''}`);
+  return { ok: true, service: svc, id: idNum };
+}
+
+/**
+ * Notifies configured media servers (Plex, Jellyfin, Emby) to refresh library metadata after acquisition.
+ */
+export async function triggerMediaServerRefresh() {
+  const settings = await getIntegrationSettings();
+  const triggered = [];
+
+  if (settings.plex_url && settings.plex_token && settings.plex_section_id) {
+    try {
+      const base = validateOutboundUrl(settings.plex_url, 'plex_url');
+      await fetch(
+        `${base}/library/sections/${encodeURIComponent(settings.plex_section_id)}/refresh?X-Plex-Token=${encodeURIComponent(settings.plex_token)}`,
+        { method: 'GET', signal: AbortSignal.timeout(5000) }
+      );
+      triggered.push('plex');
+    } catch {}
+  }
+  if (settings.jellyfin_url && settings.jellyfin_api_key) {
+    try {
+      const base = validateOutboundUrl(settings.jellyfin_url, 'jellyfin_url');
+      await fetch(`${base}/Library/Refresh`, {
+        method: 'POST',
+        headers: { 'X-Emby-Token': settings.jellyfin_api_key },
+        signal: AbortSignal.timeout(5000),
+      });
+      triggered.push('jellyfin');
+    } catch {}
+  }
+  if (settings.emby_url && settings.emby_api_key) {
+    try {
+      const base = validateOutboundUrl(settings.emby_url, 'emby_url');
+      await fetch(`${base}/emby/Library/Refresh`, {
+        method: 'POST',
+        headers: { 'X-Emby-Token': settings.emby_api_key },
+        signal: AbortSignal.timeout(5000),
+      });
+      triggered.push('emby');
+    } catch {}
+  }
+  return { triggered };
 }
 
 function normalizeArrRelease(r) {
@@ -753,6 +911,7 @@ export async function getArrDownloadQueue(userId, { bypassCache = false } = {}) 
 
     items.push({
       queueId: `${service}:${rec.id}`,
+      rawQueueId: Number(rec.id),
       service,
       animeId: matchedAnime?.id || null,
       animeTitle: matchedAnime?.title || rec.series?.title || rec.movie?.title || rec.title || 'Unknown',
@@ -779,6 +938,12 @@ export async function getArrDownloadQueue(userId, { bypassCache = false } = {}) 
       downloadClient: rec.downloadClient || '',
       errorMessage: rec.errorMessage || statusMessages[0] || null,
     });
+  }
+
+  // Prune stale entries from speedTracker so long-running processes never leak memory
+  const activeKeys = new Set(items.map((i) => i.queueId));
+  for (const key of speedTracker.keys()) {
+    if (!activeKeys.has(key)) speedTracker.delete(key);
   }
 
   return {

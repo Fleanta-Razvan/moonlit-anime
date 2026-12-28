@@ -3,6 +3,7 @@ import { enqueueJob } from './jobs/queue.js';
 import { registerJobHandler, startJobWorker, stopJobWorker, triggerWorkerNow } from './jobs/worker.js';
 import { syncPlexForUser } from './integrations/plex.js';
 import { syncJellyfinForUser } from './integrations/jellyfin.js';
+import { syncEmbyForUser } from './integrations/emby.js';
 import { syncArrStatusForUser } from './integrations/arr.js';
 import { refreshWeeklyDiscovery } from './discovery.js';
 import { refreshAiringSchedule } from './airing.js';
@@ -10,14 +11,17 @@ import { runMetadataRefreshJob } from './anilist.js';
 import { syncCommunityMappingDataset } from './mapping/canonical.js';
 import { rebuildUserEmbeddings } from './ai/tasteProfile.js';
 import { getAllWatchSessionsForUser } from './rewatches/sessions.js';
+import { createBackupSnapshot } from './backups.js';
 
 let plexTimer = null;
 let jellyfinTimer = null;
+let embyTimer = null;
 let arrTimer = null;
 let airingInitTimer = null;
 let airingTimer = null;
 let discoveryTimer = null;
 let mappingTimer = null;
+let backupTimer = null;
 
 async function getAllUsers() {
   return db.all(`SELECT id, role FROM users ORDER BY id ASC`);
@@ -60,6 +64,25 @@ export function registerAllBackgroundHandlers() {
     const res = await syncJellyfinForUser(job.user_id, { triggerType: job.payload?.triggerType || 'scheduled' });
     await reportProgress(100, res.summary || 'Jellyfin sync completed');
     return res;
+  });
+
+  registerJobHandler('emby_sync', async (job, { reportProgress }) => {
+    await reportProgress(15, 'Connecting to Emby Server');
+    const res = await syncEmbyForUser(job.user_id, { triggerType: job.payload?.triggerType || 'scheduled' });
+    await reportProgress(100, res.summary || 'Emby sync completed');
+    return res;
+  });
+
+  registerJobHandler('scheduled_backup', async (job, { reportProgress }) => {
+    await reportProgress(25, 'Creating verified backup snapshot');
+    const settings = await getIntegrationSettings();
+    const keepCount = Math.max(1, Math.min(50, Number(settings.backup_retention_count || 10)));
+    const snap = await createBackupSnapshot(job.user_id, {
+      createdBy: 'scheduled',
+      keepCount,
+    });
+    await reportProgress(100, `Backup saved (${snap.filename})`);
+    return snap;
   });
 
   registerJobHandler('arr_sync', async (job, { reportProgress }) => {
@@ -118,9 +141,17 @@ export async function restartMediaPolling() {
     clearInterval(jellyfinTimer);
     jellyfinTimer = null;
   }
+  if (embyTimer) {
+    clearInterval(embyTimer);
+    embyTimer = null;
+  }
   if (arrTimer) {
     clearInterval(arrTimer);
     arrTimer = null;
+  }
+  if (backupTimer) {
+    clearInterval(backupTimer);
+    backupTimer = null;
   }
   if (process.env.DISABLE_SCHEDULER === 'true') return;
 
@@ -160,6 +191,40 @@ export async function restartMediaPolling() {
       }
       triggerWorkerNow();
     }, clamped * 60 * 1000);
+  }
+
+  const embyMins = Number(settings.emby_poll_interval_min ?? 20);
+  if (settings.emby_url && settings.emby_api_key && embyMins > 0) {
+    const clamped = Math.max(5, Math.min(180, embyMins));
+    embyTimer = setInterval(async () => {
+      const userIds = await getAutoSyncUsersForProvider('emby');
+      for (const uid of userIds) {
+        await enqueueJob({
+          jobType: 'emby_sync',
+          userId: uid,
+          dedupeKey: `emby_sync:${uid}`,
+          payload: { triggerType: 'scheduled' },
+          priority: 15,
+        }).catch(() => {});
+      }
+      triggerWorkerNow();
+    }, clamped * 60 * 1000);
+  }
+
+  if (settings.backup_schedule_enabled === 'true') {
+    const intervalHours = Math.max(6, Math.min(168, Number(settings.backup_interval_hours || 24)));
+    backupTimer = setInterval(async () => {
+      const users = await getAllUsers();
+      for (const u of users) {
+        await enqueueJob({
+          jobType: 'scheduled_backup',
+          userId: Number(u.id),
+          dedupeKey: `scheduled_backup:${u.id}`,
+          priority: 60,
+        }).catch(() => {});
+      }
+      triggerWorkerNow();
+    }, intervalHours * 60 * 60 * 1000);
   }
 
   if (settings.sonarr_url && settings.sonarr_api_key) {
@@ -238,9 +303,11 @@ export function stopBackgroundScheduler() {
   stopJobWorker();
   if (plexTimer) { clearInterval(plexTimer); plexTimer = null; }
   if (jellyfinTimer) { clearInterval(jellyfinTimer); jellyfinTimer = null; }
+  if (embyTimer) { clearInterval(embyTimer); embyTimer = null; }
   if (arrTimer) { clearInterval(arrTimer); arrTimer = null; }
   if (airingInitTimer) { clearTimeout(airingInitTimer); airingInitTimer = null; }
   if (airingTimer) { clearInterval(airingTimer); airingTimer = null; }
   if (discoveryTimer) { clearInterval(discoveryTimer); discoveryTimer = null; }
   if (mappingTimer) { clearInterval(mappingTimer); mappingTimer = null; }
+  if (backupTimer) { clearInterval(backupTimer); backupTimer = null; }
 }
