@@ -125,12 +125,11 @@ export async function recoverStaleJobs(leaseMs = LEASE_TIMEOUT_MS) {
              lease_expires_at = NULL,
              updated_at = ?
          WHERE id = ? AND status = 'running'
-           AND (lease_token IS ? OR lease_token = ?)`,
+           AND COALESCE(lease_token, '') = ?`,
         nowIso,
         row.last_error || 'Worker lease expired after max attempts',
         nowIso,
         row.id,
-        row.lease_token || null,
         row.lease_token || ''
       );
       if (res.changes > 0) deadLettered += 1;
@@ -147,11 +146,10 @@ export async function recoverStaleJobs(leaseMs = LEASE_TIMEOUT_MS) {
              last_error = COALESCE(last_error, 'Recovered after worker lease expiration'),
              updated_at = ?
          WHERE id = ? AND status = 'running'
-           AND (lease_token IS ? OR lease_token = ?)`,
+           AND COALESCE(lease_token, '') = ?`,
         nextRunAfter,
         nowIso,
         row.id,
-        row.lease_token || null,
         row.lease_token || ''
       );
       if (res.changes > 0) recovered += 1;

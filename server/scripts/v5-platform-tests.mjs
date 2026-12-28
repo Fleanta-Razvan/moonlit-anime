@@ -1221,7 +1221,7 @@ async function main() {
       [{ source: 'plex', status: 'ok' }]
     );
     assert.ok(pgCheck.sql.includes('ON CONFLICT DO NOTHING'), 'PG translator handles INSERT OR IGNORE');
-    assert.ok(pgCheck.sql.includes('CURRENT_TIMESTAMP'), 'PG translator converts datetime(now)');
+    assert.ok(pgCheck.sql.includes("to_char(timezone('UTC', now())"), 'PG translator converts datetime(now)');
     assert.ok(pgCheck.sql.includes('$1') && pgCheck.sql.includes('$2'), 'PG translator converts named params');
 
     await dbMod.close();

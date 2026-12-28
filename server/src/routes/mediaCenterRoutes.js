@@ -1,13 +1,13 @@
 import db, {
   getAllAnimeForUser,
   getAnimeByIdForUser,
-  getAppConfig,
   getIntegrationSettings,
   getSyncRunsForUser,
   getAllUserMediaServerLinks,
   safeJsonParse,
 } from '../db.js';
 import { requireAuth, requireAdmin } from '../auth.js';
+import { canUseArrDownloads, sanitizeServiceForUser, scopeQueueForUser } from '../visibility.js';
 import { listJobs, retryJobById } from '../jobs/queue.js';
 import { triggerWorkerNow } from '../jobs/worker.js';
 import { listUncertainMatches } from '../mapping/relations.js';
@@ -57,13 +57,6 @@ import {
   getQbittorrentOverview,
   controlQbittorrentTorrent,
 } from '../integrations/extras.js';
-
-async function canUseArrDownloads(user) {
-  if (!user) return false;
-  if (user.role === 'admin') return true;
-  const allow = await getAppConfig('allow_non_admin_arr', 'false');
-  return allow === 'true';
-}
 
 async function collectAllServiceHealth({ includeLiveProbe = true } = {}) {
   const [plexInsts, jfInsts, sonarrInsts, radarrInsts] = await Promise.all([
@@ -203,7 +196,9 @@ export function registerMediaCenterRoutes(app) {
            WHERE user_id = ? AND removed_at IS NULL`,
           userId
         ),
-        getArrDownloadQueue(userId).catch(() => ({ configured: false, items: [], errors: [] })),
+        getArrDownloadQueue(userId)
+          .catch(() => ({ configured: false, items: [], errors: [] }))
+          .then((q) => scopeQueueForUser(q, req.user)),
         getSyncRunsForUser(userId, 10),
         listJobs({ userId, limit: 30 }),
         liveProbe ? getProwlarrOverview().catch(() => ({ configured: false, instances: [] })) : Promise.resolve({ configured: false, instances: [] }),
@@ -236,10 +231,16 @@ export function registerMediaCenterRoutes(app) {
       const failedJobs = jobs.filter((j) => ['failed', 'dead_letter'].includes(j.status)).length;
       const deadLetterJobs = jobs.filter((j) => j.status === 'dead_letter').length;
 
-      // Strip URLs for non-admin users to protect internal homelab topology
+      // Non-admins never receive internal topology or other users' activity
       const isAdmin = req.user.role === 'admin';
-      const sanitizeList = (list) =>
-        list.map((item) => (isAdmin ? item : { ...item, url: undefined }));
+      const sanitizeList = (list) => list.map((item) => sanitizeServiceForUser(item, req.user));
+      const sharesDownloads = await canUseArrDownloads(req.user);
+      // Torrent activity totals follow the same rule as the torrent list itself
+      const qbitInstances = sanitizeList(qbittorrent.instances || []).map((q) =>
+        sharesDownloads
+          ? q
+          : { instanceId: q.instanceId, name: q.name, ok: q.ok, version: q.version, latencyMs: q.latencyMs, error: q.error }
+      );
 
       res.json({
         services: {
@@ -252,9 +253,13 @@ export function registerMediaCenterRoutes(app) {
           prowlarr: { ...prowlarr, instances: sanitizeList(prowlarr.instances || []) },
           bazarr: { ...bazarr, instances: sanitizeList(bazarr.instances || []) },
           seerr: { ...seerr, instances: sanitizeList(seerr.instances || []) },
-          qbittorrent: { ...qbittorrent, instances: sanitizeList(qbittorrent.instances || []) },
+          qbittorrent: {
+            ...qbittorrent,
+            instances: qbitInstances,
+            torrents: sharesDownloads ? qbittorrent.torrents || [] : [],
+          },
         },
-        activeSessions,
+        activeSessions: isAdmin ? activeSessions : [],
         stats: {
           totalAnime: userAnime.length,
           totalMovies: movies.length,
@@ -334,8 +339,7 @@ export function registerMediaCenterRoutes(app) {
       const inaccessible = hydrated.filter((r) => !r.accessible);
       const duplicates = hydrated.filter((r) => r.copy_count > 1);
 
-      const isAdmin = req.user.role === 'admin';
-      const cleanDiag = (d) => (isAdmin ? d : { ...d, url: undefined });
+      const cleanDiag = (d) => sanitizeServiceForUser(d, req.user);
 
       res.json({
         servers: [...plexDiags.map(cleanDiag), ...jfDiags.map(cleanDiag)],
@@ -448,7 +452,9 @@ export function registerMediaCenterRoutes(app) {
       const includeArr = req.query.includeArr !== 'false';
       const [arrDetails, queue, episodesProgress] = await Promise.all([
         includeArr ? getArrDetailsForAnime(anime).catch(() => null) : Promise.resolve(null),
-        getArrDownloadQueue(req.user.id).catch(() => ({ items: [] })),
+        getArrDownloadQueue(req.user.id)
+          .catch(() => ({ items: [] }))
+          .then((q) => scopeQueueForUser(q, req.user)),
         db.all('SELECT * FROM episodes_progress WHERE anime_id = ?', anime.id),
       ]);
 
@@ -513,7 +519,9 @@ export function registerMediaCenterRoutes(app) {
       const userId = req.user.id;
       const [userAnime, queue, unindexedImports, upgrades, indexedRows] = await Promise.all([
         getAllAnimeForUser(userId),
-        getArrDownloadQueue(userId).catch(() => ({ items: [] })),
+        getArrDownloadQueue(userId)
+          .catch(() => ({ items: [] }))
+          .then((q) => scopeQueueForUser(q, req.user)),
         detectUnindexedImports(userId).catch(() => []),
         detectQualityUpgrades(userId).catch(() => []),
         db.all(
@@ -621,13 +629,22 @@ export function registerMediaCenterRoutes(app) {
   app.get('/api/media-center/downloads', requireAuth, async (req, res, next) => {
     try {
       const bypassCache = req.query.fresh === 'true';
+      const shared = await canUseArrDownloads(req.user);
+      // Restricted users never trigger the global history/torrent fetches at all
       const [queue, history, qbit] = await Promise.all([
-        getArrDownloadQueue(req.user.id, { bypassCache }).catch(() => ({ configured: false, items: [], errors: [] })),
-        getArrDownloadHistory({ pageSize: Number(req.query.historyLimit || 40) }).catch(() => ({ records: [], errors: [] })),
-        getQbittorrentOverview().catch(() => ({ configured: false, instances: [], torrents: [] })),
+        getArrDownloadQueue(req.user.id, { bypassCache })
+          .catch(() => ({ configured: false, items: [], errors: [] }))
+          .then((q) => scopeQueueForUser(q, req.user)),
+        shared
+          ? getArrDownloadHistory({ pageSize: Number(req.query.historyLimit || 40) }).catch(() => ({ records: [], errors: [] }))
+          : { records: [], errors: [] },
+        shared
+          ? getQbittorrentOverview().catch(() => ({ configured: false, instances: [], torrents: [] }))
+          : { configured: false, instances: [], torrents: [] },
       ]);
 
       res.json({
+        restricted: !shared,
         queue,
         history: history.records,
         historyErrors: history.errors,
@@ -762,7 +779,6 @@ export function registerMediaCenterRoutes(app) {
   app.get('/api/media-center/diagnostics', requireAuth, async (req, res, next) => {
     try {
       const userId = req.user.id;
-      const isAdmin = req.user.role === 'admin';
       const [services, userAnime, unindexedImports, uncertainMatches, cursors, recentErrors, settings] =
         await Promise.all([
           collectAllServiceHealth({ includeLiveProbe: true }),
@@ -786,7 +802,7 @@ export function registerMediaCenterRoutes(app) {
         embyConfigured: Boolean(settings.emby_webhook_secret),
       };
 
-      const sanitize = (list) => list.map((i) => (isAdmin ? i : { ...i, url: undefined }));
+      const sanitize = (list) => list.map((i) => sanitizeServiceForUser(i, req.user));
 
       res.json({
         generatedAt: new Date().toISOString(),

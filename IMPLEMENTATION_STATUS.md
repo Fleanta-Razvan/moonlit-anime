@@ -9,6 +9,16 @@ Status Legend:
 
 ---
 
+## Audit of 2026-12-29 (outbound requests, visibility, PostgreSQL, CI)
+
+This section supersedes the SEC-04 row below, whose validation did not pin the connection.
+
+- **Verified locally** (Node 22 and 24): full `npm test`, `tsc --noEmit`, `vite build`, and `npm audit --omit=dev` for the server (0 findings).
+- **Verified on PostgreSQL 16:** engine-unit, visibility, media-integration and smoke suites; all 453 static SQL statements pass `PREPARE`. Before this change the server could not start on PostgreSQL.
+- **Not verified:** the GitHub Actions workflow has not run; no Docker image was built; no live homelab services were used; 6 dynamically built SQL statements and the SQLite-specific suites (v6 evolution, repair and hardening) have no PostgreSQL coverage.
+
+---
+
 ## 1. Critical Backend & Data-Integrity Repairs
 
 | ID | Description | Severity | Root Cause | Affected Files | Implemented Fix | Regression Test | Status |

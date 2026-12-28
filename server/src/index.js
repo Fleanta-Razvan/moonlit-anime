@@ -239,6 +239,9 @@ app.post('/api/auth/register', authRateLimiter, async (req, res, next) => {
     const passwordHash = hashPassword(password);
 
     const txResult = await db.transaction(async (tx) => {
+      // SQLite serializes transactions; PostgreSQL does not, so concurrent first
+      // sign-ups could each see an empty table and all become administrator.
+      if (tx.dialect === 'postgres') await tx.run('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
       const countRow = await tx.get('SELECT COUNT(*) as c FROM users');
       const isFirstUser = Number(countRow?.c || 0) === 0;
 
@@ -650,7 +653,7 @@ app.put('/api/tiers/reorder', requireAuth, async (req, res, next) => {
              tier_position = @pos,
              watch_status = CASE
                WHEN @tier = 'DROPPED' THEN 'dropped'
-               WHEN @tier IS NOT NULL AND watch_status IN ('wishlist', 'dropped') THEN 'completed'
+               WHEN CAST(@tier AS TEXT) IS NOT NULL AND watch_status IN ('wishlist', 'dropped') THEN 'completed'
                ELSE watch_status
              END,
              updated_at = datetime('now')
@@ -716,7 +719,7 @@ app.put('/api/tiers/move', requireAuth, async (req, res, next) => {
                tier_position = @pos,
                watch_status = CASE
                  WHEN @tier = 'DROPPED' THEN 'dropped'
-                 WHEN @tier IS NOT NULL AND watch_status IN ('wishlist', 'dropped') THEN 'completed'
+                 WHEN CAST(@tier AS TEXT) IS NOT NULL AND watch_status IN ('wishlist', 'dropped') THEN 'completed'
                  ELSE watch_status
                END,
                updated_at = datetime('now')
@@ -1210,7 +1213,7 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
          current_season = @current_season,
          personal_rating = @personal_rating,
          personal_rating_manual = @personal_rating_manual,
-         rated_on = CASE WHEN @personal_rating IS NOT NULL AND (@personal_rating != personal_rating OR rated_on IS NULL) THEN datetime('now') ELSE rated_on END,
+         rated_on = CASE WHEN CAST(@personal_rating AS DOUBLE PRECISION) IS NOT NULL AND (@personal_rating != personal_rating OR rated_on IS NULL) THEN datetime('now') ELSE rated_on END,
          date_completed = CASE WHEN @watch_status = 'completed' THEN COALESCE(date_completed, datetime('now')) ELSE date_completed END,
          personal_notes = @personal_notes,
          liked_summary = @liked_summary,
@@ -1938,7 +1941,7 @@ app.put('/api/anime/:id/dub-override', requireAuth, async (req, res, next) => {
     await db.run(
       `UPDATE anime SET
          dub_override = ?,
-         dub_confidence = CASE WHEN ? IS NOT NULL THEN 'CONFIRMED' ELSE dub_confidence END,
+         dub_confidence = CASE WHEN CAST(? AS TEXT) IS NOT NULL THEN 'CONFIRMED' ELSE dub_confidence END,
          updated_at = datetime('now')
        WHERE id = ? AND user_id = ?`,
       raw,
@@ -1978,7 +1981,7 @@ app.post('/api/anime/:id/ep-feedback', requireAuth, async (req, res, next) => {
     await db.run(
       `UPDATE anime SET
          ep_feedback = ?,
-         ep_feedback_at = CASE WHEN ? IS NOT NULL THEN datetime('now') ELSE NULL END,
+         ep_feedback_at = CASE WHEN CAST(? AS TEXT) IS NOT NULL THEN datetime('now') ELSE NULL END,
          updated_at = datetime('now')
        WHERE id = ? AND user_id = ?`,
       val,

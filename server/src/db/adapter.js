@@ -25,6 +25,13 @@ export const DB_DIALECT =
 const txStorage = new AsyncLocalStorage();
 
 /**
+ * Timestamps live in TEXT columns. This yields the same UTC `YYYY-MM-DD HH:MM:SS`
+ * text on PostgreSQL that datetime('now') yields on SQLite; CURRENT_TIMESTAMP would
+ * be a timestamptz, which cannot be mixed with or compared to those columns.
+ */
+export const PG_NOW_TEXT = `to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')`;
+
+/**
  * Normalizes named (@param) or positional (?) SQL and parameter arrays
  * so queries run cleanly against both SQLite and PostgreSQL.
  */
@@ -50,7 +57,7 @@ function prepareParamsForSqlite(sql, args) {
  */
 export function translateSqlForPg(rawSql, args) {
   let sql = rawSql
-    .replace(/datetime\(\s*'now'\s*\)/gi, 'CURRENT_TIMESTAMP')
+    .replace(/datetime\(\s*'now'\s*\)/gi, PG_NOW_TEXT)
     .replace(/\bCOLLATE\s+NOCASE\b/gi, '');
 
   // Handle simple INSERT OR IGNORE INTO -> INSERT INTO ... ON CONFLICT DO NOTHING
@@ -278,6 +285,10 @@ function createSqliteAdapter() {
 async function createPostgresAdapter() {
   const pgMod = await import('pg');
   const Pool = pgMod.default?.Pool || pgMod.Pool;
+  // node-postgres returns int8 (ids, COUNT) and numeric (SUM) as strings; SQLite returns numbers.
+  const types = pgMod.default?.types || pgMod.types;
+  types.setTypeParser(20, Number);
+  types.setTypeParser(1700, Number);
   const pool = new Pool({
     connectionString: DATABASE_URL,
     max: Number(process.env.PG_POOL_MAX || 15),
@@ -294,7 +305,7 @@ async function createPostgresAdapter() {
 
   async function exec(sql) {
     const translated = sql
-      .replace(/datetime\(\s*'now'\s*\)/gi, 'CURRENT_TIMESTAMP')
+      .replace(/datetime\(\s*'now'\s*\)/gi, PG_NOW_TEXT)
       .replace(/\bCOLLATE\s+NOCASE\b/gi, '');
     await activeClient().query(translated);
   }

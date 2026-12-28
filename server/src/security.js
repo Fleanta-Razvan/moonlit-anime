@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import dns from 'dns/promises';
 import net from 'net';
 import fs from 'fs';
 import path from 'path';
@@ -330,14 +329,38 @@ const BLOCKED_METADATA_HOSTS = new Set([
   '::',
 ]);
 
-function normalizeIpForCheck(ip) {
-  const clean = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  // Unwrap IPv4-mapped IPv6 addresses (e.g. ::ffff:169.254.169.254 or ::ffff:127.0.0.1)
-  if (clean.startsWith('::ffff:')) {
-    const mapped = clean.slice(7);
-    if (net.isIPv4(mapped)) return mapped;
+/** Expands a valid IPv6 literal into its eight 16-bit groups. */
+function ipv6Groups(ip) {
+  let text = ip;
+  const dotted = text.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
   }
-  return clean;
+  const [head, tail] = text.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const fill = tail === undefined ? [] : Array(8 - left.length - right.length).fill('0');
+  return [...left, ...fill, ...right].map((g) => parseInt(g, 16));
+}
+
+/**
+ * Canonicalizes an address. Every spelling of an IPv6 address that carries an IPv4
+ * destination (mapped, compatible, NAT64, 6to4) is reduced to that IPv4 address, so
+ * the IPv4 rules apply however it was written (e.g. ::ffff:a9fe:a9fe).
+ */
+function normalizeIpForCheck(ip) {
+  const clean = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  if (!net.isIPv6(clean)) return clean;
+  const g = ipv6Groups(clean);
+  const v4 = (hi, lo) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  const zeros = (from, to) => g.slice(from, to).every((n) => n === 0);
+
+  if (zeros(0, 7) && g[7] <= 1) return g[7] === 1 ? '::1' : '::';
+  if (zeros(0, 5) && (g[5] === 0xffff || g[5] === 0)) return v4(g[6], g[7]);
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) return v4(g[6], g[7]);
+  if (g[0] === 0x2002) return v4(g[1], g[2]);
+  return g.map((n) => n.toString(16)).join(':');
 }
 
 /**
@@ -399,7 +422,7 @@ export function assertSafeResolvedIp(rawIp, fieldName = 'url', options = {}) {
       }
       return ip;
     }
-    if (/^fe[89ab][0-9a-f]:/i.test(ip) || ip === 'fd00:ec2::254') {
+    if (/^fe[89ab][0-9a-f]:/i.test(ip) || ip === 'fd00:ec2:0:0:0:0:0:254') {
       throw new Error(`Blocked IPv6 link-local / cloud metadata address (${ip}) in ${fieldName}.`);
     }
     if (/^ff/i.test(ip)) {
@@ -436,7 +459,8 @@ export function validateOutboundUrl(rawUrl, fieldName = 'url', options = {}) {
   if (parsed.username || parsed.password) {
     throw new Error(`Embedded credentials in ${fieldName} are not allowed. Use the dedicated token/API key field.`);
   }
-  const host = parsed.hostname.toLowerCase();
+  // A trailing dot names the same host; strip it so the block list cannot be sidestepped.
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
   const bareHost = host.replace(/^\[|\]$/g, '');
   if (
     BLOCKED_METADATA_HOSTS.has(host) ||
@@ -453,38 +477,6 @@ export function validateOutboundUrl(rawUrl, fieldName = 'url', options = {}) {
     throw new Error(`Blocked loopback host (${bareHost}) in ${fieldName}.`);
   }
   return clean.replace(/\/+$/, '');
-}
-
-/**
- * Performs DNS-resolving SSRF validation (defending against DNS rebinding and hostname-to-metadata tricks).
- * Returns the validated URL and list of verified resolved IPs.
- */
-export async function validateOutboundUrlWithDns(rawUrl, fieldName = 'url', options = {}) {
-  const validated = validateOutboundUrl(rawUrl, fieldName, options);
-  if (!validated) return { url: '', resolvedIps: [] };
-  const parsed = new URL(validated);
-  const bareHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-
-  if (net.isIP(bareHost)) {
-    const checked = assertSafeResolvedIp(bareHost, fieldName, options);
-    return { url: validated, resolvedIps: [checked] };
-  }
-
-  let records;
-  try {
-    records = await dns.lookup(bareHost, { all: true, verbatim: true });
-  } catch (err) {
-    // Allow explicit DNS lookup error to bubble clearly without falling back to unverified fetches
-    throw new Error(`DNS resolution failed for ${fieldName} (${bareHost}): ${err.code || err.message}`);
-  }
-  if (!Array.isArray(records) || records.length === 0) {
-    throw new Error(`No DNS records resolved for ${fieldName} (${bareHost}).`);
-  }
-  const resolvedIps = [];
-  for (const rec of records) {
-    resolvedIps.push(assertSafeResolvedIp(rec.address, fieldName, options));
-  }
-  return { url: validated, resolvedIps };
 }
 
 /**

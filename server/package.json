@@ -7,12 +7,13 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "smoke": "node scripts/smoke-test.mjs",
-    "test": "node scripts/engine-unit-tests.mjs && node scripts/v5-platform-tests.mjs && node scripts/v6-evolution-tests.mjs && node scripts/media-integration-tests.mjs && node scripts/repair-and-hardening-tests.mjs && node scripts/smoke-test.mjs"
+    "test:postgres": "node scripts/postgres-tests.mjs",
+    "test": "node scripts/engine-unit-tests.mjs && node scripts/outbound-security-tests.mjs && node scripts/visibility-tests.mjs && node scripts/v5-platform-tests.mjs && node scripts/v6-evolution-tests.mjs && node scripts/media-integration-tests.mjs && node scripts/repair-and-hardening-tests.mjs && node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "cors": "^2.8.5",
-    "csv-parse": "^5.6.0",
+    "csv-parse": "^7.0.3",
     "express": "^4.21.2",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",

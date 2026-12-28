@@ -895,6 +895,7 @@ export const api = {
   getMediaCenterDownloads: (fresh = false) =>
     request<{
       queue: { configured: boolean; items: ArrDownloadItem[]; errors?: Record<string, unknown>[]; updatedAt: string };
+      restricted: boolean;
       history: Record<string, unknown>[];
       qbittorrent: { configured: boolean; torrents: QbittorrentItem[] };
     }>(`/api/media-center/downloads${fresh ? '?fresh=true' : ''}`),

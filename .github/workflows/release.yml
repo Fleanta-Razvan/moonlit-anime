@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   verify:
-    name: Build & Smoke Test
+    name: Build & Test (SQLite)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -31,15 +31,50 @@ jobs:
           npx tsc --noEmit
           npm run build
 
-      - name: Install backend & run smoke test
+      - name: Install backend & run full test suite
         working-directory: server
+        env:
+          OFFLINE_EMBEDDINGS: 'true'
         run: |
-          npm install --omit=dev
-          node scripts/smoke-test.mjs
+          npm ci --omit=dev
+          npm test
+
+  verify-postgres:
+    name: Backend Tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run backend suites against PostgreSQL
+        working-directory: server
+        env:
+          OFFLINE_EMBEDDINGS: 'true'
+          POSTGRES_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          npm ci --omit=dev
+          npm run test:postgres
 
   publish:
     name: Publish Docker Image (GHCR) & Release
-    needs: verify
+    needs: [verify, verify-postgres]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:

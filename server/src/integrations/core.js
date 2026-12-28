@@ -1,12 +1,11 @@
-import http from 'http';
-import https from 'https';
 import db, {
   getIntegrationSettings,
   listIntegrationInstances,
   getIntegrationInstanceWithSecret,
   safeJsonParse,
 } from '../db.js';
-import { validateOutboundUrl, validateOutboundUrlWithDns } from '../security.js';
+import { validateOutboundUrl } from '../security.js';
+import { safeRequest } from '../safeRequest.js';
 
 /**
  * Redacts API keys, Plex tokens, bearer tokens, and passwords from error strings and diagnostic exports.
@@ -39,7 +38,8 @@ export function joinServiceUrl(baseUrl, endpoint) {
 /**
  * Performs a resilient HTTP/HTTPS request for any media/acquisition integration:
  * - DNS-resolving SSRF validation on initial URL AND every HTTP 3xx redirect hop (max 3 hops)
- * - Disables blind automatic redirects (`redirect: 'manual'`) to prevent redirect-based SSRF
+ * - Connections are pinned to the validated DNS answer (see safeRequest.js); credentials are
+ *   never forwarded to a different origin on redirect
  * - Custom ports, URL base paths, reverse proxies & HTTPS
  * - Scoped per-instance self-signed TLS support (`allowInsecureTls`) without touching process-wide TLS settings
  * - Configurable timeout + exponential backoff with jitter on transient 5xx/network failures
@@ -58,109 +58,27 @@ export async function integrationHttpRequest({
   maxRedirects = 3,
   ssrfOptions = {},
 }) {
-  const { url: initialValidatedUrl } = await validateOutboundUrlWithDns(url, fieldName, ssrfOptions);
+  const initialUrl = validateOutboundUrl(url, fieldName, ssrfOptions);
   let attempt = 0;
   let lastErr = null;
-
-  const executeSingleHop = async (targetUrl, reqMethod, reqHeaders, reqBody) => {
-    const parsedUrl = new URL(targetUrl);
-    const isHttps = parsedUrl.protocol === 'https:';
-
-    if (isHttps && allowInsecureTls) {
-      return new Promise((resolve, reject) => {
-        const agent = new https.Agent({ rejectUnauthorized: false });
-        const req = https.request(
-          parsedUrl,
-          {
-            method: reqMethod,
-            headers: reqHeaders,
-            agent,
-            timeout: timeoutMs,
-          },
-          (res) => {
-            const chunks = [];
-            res.on('data', (c) => chunks.push(c));
-            res.on('end', () => {
-              resolve({
-                status: res.statusCode || 0,
-                headers: res.headers || {},
-                text: Buffer.concat(chunks).toString('utf8'),
-              });
-            });
-          }
-        );
-        req.on('timeout', () => {
-          req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
-        });
-        req.on('error', reject);
-        if (reqBody !== undefined && reqBody !== null) {
-          req.write(typeof reqBody === 'string' || Buffer.isBuffer(reqBody) ? reqBody : JSON.stringify(reqBody));
-        }
-        req.end();
-      });
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(targetUrl, {
-        method: reqMethod,
-        headers: reqHeaders,
-        redirect: 'manual',
-        body:
-          reqBody === undefined || reqBody === null
-            ? undefined
-            : typeof reqBody === 'string' || Buffer.isBuffer(reqBody) || reqBody instanceof URLSearchParams
-            ? reqBody
-            : JSON.stringify(reqBody),
-        signal: controller.signal,
-      });
-      return {
-        status: res.status,
-        headers: Object.fromEntries(res.headers.entries()),
-        text: await res.text(),
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
 
   while (attempt <= retries) {
     const startMs = performance.now();
     try {
-      let currentUrl = initialValidatedUrl;
-      let currentMethod = method;
-      let currentBody = body;
-      let hop = 0;
-      let status = 0;
-      let resHeaders = {};
-      let rawText = '';
-
-      while (true) {
-        const hopRes = await executeSingleHop(currentUrl, currentMethod, headers, currentBody);
-        status = hopRes.status;
-        resHeaders = hopRes.headers;
-        rawText = hopRes.text;
-
-        const isRedirect = [301, 302, 303, 307, 308].includes(status);
-        const location = resHeaders.location || resHeaders.Location;
-        if (!isRedirect || !location) break;
-
-        if (hop >= maxRedirects) {
-          const rErr = new Error(`Too many redirects (>${maxRedirects}) for ${fieldName}.`);
-          rErr.status = 400;
-          throw rErr;
-        }
-        hop += 1;
-        const resolvedNext = new URL(String(location), currentUrl).toString();
-        // Re-validate redirect target via DNS-resolving SSRF guard before following
-        const { url: safeNext } = await validateOutboundUrlWithDns(resolvedNext, `${fieldName} redirect`, ssrfOptions);
-        currentUrl = safeNext;
-        if (status === 303 || ((status === 301 || status === 302) && currentMethod === 'POST')) {
-          currentMethod = 'GET';
-          currentBody = undefined;
-        }
-      }
+      const {
+        status,
+        headers: resHeaders,
+        text: rawText,
+      } = await safeRequest(initialUrl, {
+        fieldName,
+        method,
+        headers,
+        body,
+        timeoutMs,
+        allowInsecureTls,
+        maxRedirects,
+        ssrfOptions,
+      });
 
       const latencyMs = Math.round(performance.now() - startMs);
       let json = null;
@@ -200,19 +118,14 @@ export async function integrationHttpRequest({
       return { ok: true, status, headers: resHeaders, data: json, text: rawText, latencyMs };
     } catch (err) {
       lastErr = err;
-      const isTimeout = err?.name === 'AbortError' || String(err?.message || '').includes('timed out');
-      const isSsrfOrRedirect = /Blocked|Too many redirects|Invalid URL|DNS resolution/i.test(String(err?.message || ''));
+      const isTimeout = err?.code === 'ETIMEDOUT' || String(err?.message || '').includes('timed out');
+      const isSsrfOrRedirect = /Blocked|Too many redirects|Invalid URL|DNS resolution|exceeds \d+ bytes/i.test(String(err?.message || ''));
       const isNet = !isSsrfOrRedirect && (!err?.status || err.status >= 500);
       if (attempt < retries && (isTimeout || isNet)) {
         attempt += 1;
         const jitter = Math.floor(Math.random() * 250);
         await new Promise((r) => setTimeout(r, 350 * Math.pow(2, attempt) + jitter));
         continue;
-      }
-      if (err?.name === 'AbortError') {
-        const tErr = new Error(`Request timed out after ${timeoutMs}ms`);
-        tErr.code = 'ETIMEDOUT';
-        throw tErr;
       }
       throw err;
     }

@@ -1446,16 +1446,20 @@ async function main() {
     assert.strictEqual(pinned.external_episode, 99, 'Manual episode mapping override must survive Jellyfin + Sonarr syncs');
     assert.strictEqual(pinned.is_manual_override, true);
     // Dead-letter job manual recovery via Media Center endpoint
-    const dbFile = path.join(tmpDir, 'anime_compass.sqlite');
-    const sqlite = new DatabaseSync(dbFile);
-    const insJob = sqlite
-      .prepare(
-        `INSERT INTO background_jobs (user_id, job_type, status, payload_json, attempts, max_attempts, last_error)
-         VALUES (1, 'plex_sync', 'dead_letter', '{}', 4, 4, 'Simulated exhausted retries')`
-      )
-      .run();
-    sqlite.close();
-    const deadJobId = Number(insJob.lastInsertRowid);
+    const deadJobSql = `INSERT INTO background_jobs (user_id, job_type, status, payload_json, attempts, max_attempts, last_error)
+         VALUES (1, 'plex_sync', 'dead_letter', '{}', 4, 4, 'Simulated exhausted retries')`;
+    let deadJobId;
+    if (process.env.DATABASE_URL) {
+      const { default: pg } = await import('pg');
+      const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await client.connect();
+      deadJobId = Number((await client.query(`${deadJobSql} RETURNING id`)).rows[0].id);
+      await client.end();
+    } else {
+      const sqlite = new DatabaseSync(path.join(tmpDir, 'anime_compass.sqlite'));
+      deadJobId = Number(sqlite.prepare(deadJobSql).run().lastInsertRowid);
+      sqlite.close();
+    }
     const syncCenterBefore = await admin.req('GET', '/api/media-center/sync');
     assert(
       syncCenterBefore.json.deadLetterJobs.some((j) => Number(j.id) === deadJobId && j.status === 'dead_letter'),

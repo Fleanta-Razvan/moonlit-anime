@@ -860,7 +860,7 @@ export function IntegrationsPanel({ isAdmin, onChanged }: Props) {
               onChange={(e) => setAllowNonAdminArr(e.target.checked)}
               className="h-4 w-4 rounded border-white/20 bg-[#060711]"
             />
-            Allow non-admin users to monitor seasons &amp; grab releases in Sonarr/Radarr
+            Let non-admin users monitor &amp; grab in Sonarr/Radarr and see the shared download queue, history &amp; torrents
           </label>
 
           {/* Sonarr */}

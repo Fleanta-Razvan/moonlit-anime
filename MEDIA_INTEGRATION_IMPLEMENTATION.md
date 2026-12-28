@@ -66,3 +66,7 @@ Automated tests verify all adapters, endpoints, failure modes, and UI builds usi
 3. Test live **Sonarr v3/v4** & **Radarr v4/v5** (verify real indexer release search, auto-select grab, quality profile/root folder edits, stalled/failed retry, and cutoff quality upgrade list).
 4. Optional: Verify live **Prowlarr**, **Bazarr**, **Seerr**, and **qBittorrent** connectivity & controls if used in your stack.
 5. Verify a live homelab server behind a reverse proxy subpath (e.g. `https://media.lan/sonarr`) with a self-signed certificate (`allow_insecure_tls = true`).
+
+## Update 2026-12-29
+
+Integration requests now go through `server/src/safeRequest.js` (pinned DNS, safe redirects), and shared download data follows `server/src/visibility.js`. Verified against local HTTP mocks only, not live services.

@@ -180,7 +180,7 @@ Copy `.env.example` to `.env` to customize deployment settings:
 
 ## Database Migrations
 
-Moonlit Anime automatically runs versioned transactional migrations tracked in the `schema_migrations` table on startup (currently schema v1–v5). Existing `anime_compass.sqlite` installations upgrade automatically without losing anime entries, tier lists, ratings, or notes.
+Moonlit Anime automatically runs versioned transactional migrations tracked in the `schema_migrations` table on startup (currently schema v1–v7). Existing `anime_compass.sqlite` installations upgrade automatically without losing anime entries, tier lists, ratings, or notes.
 
 ---
 
@@ -192,7 +192,8 @@ Configure integrations inside **Account Center → Integrations** (admin-only fo
 - **Jellyfin Webhook URL:** `POST http://<moonlit-host>:3001/api/webhooks/jellyfin?secret=<your_jellyfin_webhook_secret>`
 - **Emby Webhook URL:** `POST http://<moonlit-host>:3001/api/webhooks/emby?secret=<your_emby_webhook_secret>`
 - **Multi-User Jellyfin Mapping:** Non-admin users map their own Jellyfin User ID inside **Account Center → Integrations** so scheduled and webhook syncs update only their own watch history.
-- **Sonarr / Radarr Permissions:** Admins can enable or disable non-admin download/monitoring controls under **Account Center → Account Security**.
+- **Sonarr / Radarr Permissions:** One administrator setting (`allow_non_admin_arr`) controls whether non-admins can monitor and grab releases **and** see the shared download queue, history and qBittorrent torrents. When it is off, they see progress only for titles in their own library, without release names or paths. Other users' playback sessions and Seerr requests are always administrator-only.
+- **Outbound URL rules:** Every administrator-configured URL (media servers, *arr, webhooks, Ollama and LLM endpoints) is DNS-checked on the connection itself. In production, a `localhost` service needs `ALLOW_LOCAL_INTEGRATIONS=true`. Redirects never carry credentials to a different origin, so configure the final URL of a service.
 
 ---
 
@@ -219,11 +220,14 @@ cd client && npm ci && npm run build && cd ..
 cd server && npm ci && PORT=3001 npm start
 ```
 
-Run the full automated verification suite (11 engine unit suites, 16-point v5 platform suite, 16-point v6 security/evolution/10k-scalability suite with local HTTP mocks, and server smoke test):
+Run the full backend suite (engine units, outbound-request security, cross-account visibility, v5 platform, v6 evolution, media integration, repair and hardening, and the server smoke test):
 
 ```bash
 cd server
 npm test
+
+# Optional: the dialect-independent suites against PostgreSQL (the role needs CREATEDB)
+POSTGRES_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres npm run test:postgres
 ```
 
 ---

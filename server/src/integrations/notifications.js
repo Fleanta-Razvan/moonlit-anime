@@ -1,5 +1,6 @@
 import db, { getIntegrationSettings } from '../db.js';
 import { validateOutboundUrl } from '../security.js';
+import { safeFetch } from '../safeRequest.js';
 
 export function sanitizeHttpHeaderValue(value, maxLen = 120) {
   return String(value || '')
@@ -54,11 +55,12 @@ export async function sendNotification({
       };
       if (url) headers.Click = sanitizeHttpHeaderValue(url, 500);
       if (settings.ntfy_token) headers.Authorization = `Bearer ${settings.ntfy_token.trim()}`;
-      const res = await fetch(cleanUrl, {
+      const res = await safeFetch(cleanUrl, {
+        fieldName: 'ntfy_url',
         method: 'POST',
         headers,
         body: String(body || '').slice(0, 1000),
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       results.ntfy = res.ok ? 'ok' : `http_${res.status}`;
     } catch (err) {
@@ -80,11 +82,12 @@ export async function sendNotification({
       if (url) embed.url = url;
       if (imageUrl) embed.thumbnail = { url: imageUrl };
 
-      const res = await fetch(cleanUrl, {
+      const res = await safeFetch(cleanUrl, {
+        fieldName: 'discord_webhook_url',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ embeds: [embed] }),
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       results.discord = res.ok ? 'ok' : `http_${res.status}`;
     } catch (err) {
@@ -123,7 +126,8 @@ export async function sendNotification({
       if (settings.email_webhook_token) {
         headers.Authorization = `Bearer ${settings.email_webhook_token.trim()}`;
       }
-      const res = await fetch(cleanUrl, {
+      const res = await safeFetch(cleanUrl, {
+        fieldName: 'email_webhook_url',
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -133,7 +137,7 @@ export async function sendNotification({
           url,
           eventType,
         }),
-        signal: AbortSignal.timeout(8000),
+        timeoutMs: 8000,
       });
       results.email = res.ok ? 'ok' : `http_${res.status}`;
     } catch (err) {

@@ -257,8 +257,7 @@ export function LiveDownloadsBar({ items, loading, onRefresh, onOpenAnimeById }:
                   </div>
 
                   <p className="truncate font-mono text-[10px] text-slate-400" title={dl.releaseTitle}>
-                    {dl.episodeTitle ? `${dl.episodeTitle} — ` : ''}
-                    {dl.releaseTitle}
+                    {[dl.episodeTitle, dl.releaseTitle].filter(Boolean).join(' — ')}
                   </p>
 
                   {/* Progress bar */}

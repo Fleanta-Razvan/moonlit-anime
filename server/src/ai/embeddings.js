@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import db, { DATA_DIR, getIntegrationSettings, safeJsonParse } from '../db.js';
+import { safeFetch } from '../safeRequest.js';
 
 export const DEFAULT_ONNX_MODEL = process.env.LOCAL_EMBEDDINGS_MODEL || 'Xenova/all-MiniLM-L6-v2';
 export const FALLBACK_MODEL_NAME = 'moonlit-local-semantic-v1';
@@ -186,11 +187,12 @@ async function computeOllamaEmbedding(text, settings) {
   const model = String(settings.embedding_ollama_model || '').trim();
   if (!baseUrl || !model) return null;
   try {
-    const res = await fetch(`${baseUrl}/api/embeddings`, {
+    const res = await safeFetch(`${baseUrl}/api/embeddings`, {
+      fieldName: 'embedding_ollama_url',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, prompt: text }),
-      signal: AbortSignal.timeout(8000),
+      timeoutMs: 8000,
     });
     if (!res.ok) return null;
     const json = await res.json();

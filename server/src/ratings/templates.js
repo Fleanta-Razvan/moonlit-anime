@@ -450,10 +450,10 @@ export async function recomputeAnimeWeightedScore(userId, animeId, templateId) {
        weighted_score = @weighted_score,
        weighted_score_scale = @scale_max,
        personal_rating = CASE
-         WHEN @is_manual = 0 AND @norm10 IS NOT NULL THEN @norm10
+         WHEN @is_manual = 0 AND CAST(@norm10 AS DOUBLE PRECISION) IS NOT NULL THEN @norm10
          ELSE personal_rating
        END,
-       rated_on = CASE WHEN @norm10 IS NOT NULL THEN COALESCE(rated_on, datetime('now')) ELSE rated_on END,
+       rated_on = CASE WHEN CAST(@norm10 AS DOUBLE PRECISION) IS NOT NULL THEN COALESCE(rated_on, datetime('now')) ELSE rated_on END,
        updated_at = datetime('now')
      WHERE id = @anime_id AND user_id = @user_id`,
     {

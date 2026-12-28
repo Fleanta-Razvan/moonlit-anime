@@ -997,7 +997,7 @@ export async function executeImport({
           await tx.run(
             `UPDATE anime SET
                tier = COALESCE(anime.tier, @tier),
-               tier_position = CASE WHEN anime.tier IS NULL AND @tier IS NOT NULL THEN COALESCE(@tier_position, 0) ELSE anime.tier_position END,
+               tier_position = CASE WHEN anime.tier IS NULL AND CAST(@tier AS TEXT) IS NOT NULL THEN COALESCE(@tier_position, 0) ELSE anime.tier_position END,
                episodes_watched = CASE WHEN @episodes_watched > anime.episodes_watched THEN @episodes_watched ELSE anime.episodes_watched END,
                episodes_total = COALESCE(anime.episodes_total, @episodes_total),
                personal_rating = COALESCE(anime.personal_rating, @personal_rating),

@@ -2,7 +2,7 @@
 
 > **Release:** Moonlit Anime v5.0 Platform Upgrade  
 > **Aligned Engineering Decisions:**
-> - **Runtime & Database:** Node.js 24+ & Express with unified async SQL dialect adapter (`node:sqlite` default in `DATA_DIR/anime_compass.sqlite` + optional `pg` via `DATABASE_URL`) and versioned migrations (`schema_migrations` v1–v4).
+> - **Runtime & Database:** Node.js 24+ & Express with unified async SQL dialect adapter (`node:sqlite` default in `DATA_DIR/anime_compass.sqlite` + optional `pg` via `DATABASE_URL`) and versioned migrations (`schema_migrations`, currently v1–v7). Sections below are a historical log; `docs/ARCHITECTURE.md` describes the current design.
 > - **Local AI & Embeddings:** `@huggingface/transformers` (ONNX Runtime) running `Xenova/all-MiniLM-L6-v2` (384-dim, cached locally in `DATA_DIR/models`), with content-hash DB caching, automatic deterministic 384-dim semantic fallback, and optional Ollama override.
 > - **Background Jobs:** Persistent DB-backed job queue (`background_jobs` with dedupe keys, leases, retries, exponential backoff, and startup crash recovery) running in-process inside the single container.
 > - **Canonical IDs & Episode Mapping:** Zero-key hybrid resolver using locally cached community datasets (Fribb `anime-lists` + `anime-list-full` offsets), offline curated split-cour/OVA rules, Sonarr episode reconciliation, and persistent manual identity/episode overrides.
@@ -78,7 +78,7 @@
 ### Backend (`server/`)
 - **Created:**
   - `server/src/db/adapter.js` — Unified async SQLite (`node:sqlite`) & PostgreSQL (`pg`) adapter + SQL dialect translator
-  - `server/src/db/migrations.js` — Versioned migrations (`schema_migrations` v1–v4)
+  - `server/src/db/migrations.js` — Versioned migrations (`schema_migrations` v1–v4 at the time of this entry)
   - `server/src/jobs/queue.js` — Persistent DB-backed job queue (dedupe, leases, backoff, crash recovery)
   - `server/src/jobs/worker.js` — In-process concurrent background worker
   - `server/src/metadata/cache.js` — Persistent SWR metadata cache, dedupe, HTTP 429 backoff, provider health

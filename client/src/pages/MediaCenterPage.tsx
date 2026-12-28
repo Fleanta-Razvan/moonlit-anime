@@ -1256,7 +1256,11 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
             </h2>
             <div className="max-h-72 divide-y divide-white/[0.06] overflow-y-auto rounded-2xl border border-white/[0.07] bg-white/[0.02]">
               {downloads.history.length === 0 ? (
-                <p className="p-4 text-center text-xs text-slate-500">No download history available.</p>
+                <p className="p-4 text-center text-xs text-slate-500">
+                  {downloads.restricted
+                    ? 'Download history is only visible to administrators.'
+                    : 'No download history available.'}
+                </p>
               ) : (
                 downloads.history.map((h) => (
                   <div key={String(h.id)} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs">

@@ -76,6 +76,7 @@ import {
 } from '../ai/recommender.js';
 import { previewImport, executeImport } from '../importers/index.js';
 import { buildLosslessExportJson, buildLosslessCsvZip } from '../exporters.js';
+import { canUseArrDownloads, scopeQueueForUser } from '../visibility.js';
 
 const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 if (!fs.existsSync(AVATARS_DIR)) {
@@ -122,12 +123,6 @@ function detectSafeImageFormat(buf) {
     return { ext: 'webp', mime: 'image/webp' };
   }
   return null;
-}
-
-async function canUseArrDownloads(user) {
-  if (user.role === 'admin') return true;
-  const allow = await getAppConfig('allow_non_admin_arr', 'false');
-  return allow === 'true';
 }
 
 function timingSafeCompare(a, b) {
@@ -771,7 +766,7 @@ export function registerV5Routes(app) {
       const queue = await getArrDownloadQueue(req.user.id, {
         bypassCache: req.query.refresh === '1',
       });
-      res.json(queue);
+      res.json(await scopeQueueForUser(queue, req.user));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

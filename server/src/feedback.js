@@ -14,6 +14,7 @@ import db, {
   resetSignalCalibrationForUser,
 } from './db.js';
 import { DIM_ROLE_MAP, getDimDefsForGenre, detectGenreKey } from './tasteRubric.js';
+import { safeFetch } from './safeRequest.js';
 
 const FIELD_WEIGHTS = {
   liked_summary: 1.0,
@@ -502,11 +503,12 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
         prompt: `${system}${examples}\n\n${userText}\n\nJSON:`,
       };
     }
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
+      fieldName: 'llm_base_url',
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
     });
     if (!res.ok) return null;
     const json = await res.json();

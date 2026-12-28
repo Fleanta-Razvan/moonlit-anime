@@ -1,11 +1,11 @@
-import db from './adapter.js';
+import db, { PG_NOW_TEXT } from './adapter.js';
 
 function pk(dialect) {
   return dialect === 'postgres' ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
 }
 
 function nowDefault(dialect) {
-  return dialect === 'postgres' ? 'CURRENT_TIMESTAMP' : "(datetime('now'))";
+  return dialect === 'postgres' ? `(${PG_NOW_TEXT})` : "(datetime('now'))";
 }
 
 function realType(dialect) {
@@ -18,7 +18,7 @@ async function ensureColumn(table, column, definition) {
     const normalizedDef =
       db.dialect === 'postgres'
         ? definition
-            .replace(/\(datetime\('now'\)\)/gi, 'CURRENT_TIMESTAMP')
+            .replace(/\(datetime\('now'\)\)/gi, `(${PG_NOW_TEXT})`)
             .replace(/\bREAL\b/g, 'DOUBLE PRECISION')
         : definition
             .replace(/DEFAULT\s+\(datetime\('now'\)\)/gi, 'DEFAULT NULL')
@@ -899,7 +899,7 @@ const MIGRATIONS = [
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           filename TEXT NOT NULL,
           encrypted INTEGER NOT NULL DEFAULT 0,
-          size_bytes INTEGER NOT NULL DEFAULT 0,
+          size_bytes BIGINT NOT NULL DEFAULT 0,
           checksum_sha256 TEXT NOT NULL,
           anime_count INTEGER NOT NULL DEFAULT 0,
           verified INTEGER NOT NULL DEFAULT 1,
@@ -981,7 +981,7 @@ const MIGRATIONS = [
           episode_number INTEGER NOT NULL DEFAULT 1,
           title TEXT NOT NULL DEFAULT '',
           file_path TEXT DEFAULT '',
-          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          file_size_bytes BIGINT NOT NULL DEFAULT 0,
           resolution TEXT DEFAULT '',
           video_codec TEXT DEFAULT '',
           audio_codecs_json TEXT NOT NULL DEFAULT '[]',
@@ -1058,7 +1058,7 @@ const MIGRATIONS = [
         CREATE TABLE IF NOT EXISTS auth_rate_limits (
           bucket_key TEXT PRIMARY KEY,
           count INTEGER NOT NULL DEFAULT 0,
-          window_start_ms INTEGER NOT NULL,
+          window_start_ms BIGINT NOT NULL,
           updated_at TEXT NOT NULL DEFAULT ${now}
         );
         CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_window ON auth_rate_limits(window_start_ms);
