@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Self-hosted anime tracking, unified homelab Media Center (Plex · Jellyfin · Emby · Sonarr · Radarr), and 100% local note-aware AI recommendations.</strong>
+  <strong>Self-hosted Cinematic Glass anime tracker, native-feel offline PWA, unified homelab Media Center (Plex · Jellyfin · Emby · Sonarr · Radarr), and 100% local note-aware AI recommendations.</strong>
 </p>
 
 <p align="center">
@@ -14,14 +14,34 @@
   <a href="https://github.com/Fleanta-Razvan/moonlit-anime/releases/latest"><img src="https://img.shields.io/github/v/release/Fleanta-Razvan/moonlit-anime?color=7C3AED&label=release" alt="Latest release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license" /></a>
   <img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white" alt="Docker amd64 and arm64" />
+  <img src="https://img.shields.io/badge/PWA-Offline%20%7C%20iOS%20%26%20Android-8B5CF6" alt="Installable Mobile PWA" />
   <img src="https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%2016-10B981" alt="SQLite and PostgreSQL 16" />
 </p>
 
-![Tonight's Pick on the Discover screen](docs/screenshots/discover.png)
+![Your #1 Best Recommendation on the full-bleed Discover cinema home](docs/screenshots/discover.png)
 
-Moonlit Anime is an all-in-one self-hosted anime platform built for enthusiasts and homelab owners. It runs out of the box with **zero external API keys required** (SQLite default, optional PostgreSQL 16) and unifies **local ONNX semantic recommendations that actually read your positive & negative notes**, a **9-tab Media Center** for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr, Prowlarr, Bazarr, Seerr & qBittorrent**, canonical split-cour/OVA episode mapping, direct inline episode ratings, custom weighted rubrics, autosaved personal anime notes, side-by-side comparisons, lossless `v7.0` data portability, and an account-isolated offline-capable Cinematic Glass PWA.
+Moonlit Anime is a self-hosted anime discovery, tracking, and homelab media platform built with a **Cinematic Glass** design language across desktop and mobile PWA. It runs out of the box with **zero external API keys required** (SQLite default, optional PostgreSQL 16) and combines **100% local ONNX + Ollama semantic recommendations that read your written notes**, an **installable offline-capable Mobile PWA with floating bottom dock**, a **9-tab Media Center** for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr, Prowlarr, Bazarr, Seerr & qBittorrent**, two-way **Live Plex Watchlist sync**, drag-and-drop **Tier Lists** with 2x Retina PNG export, **Profile Studio & Friend Preview**, an **interactive spotlight tutorial**, lossless **Delete + Undo** snapshots, and a **sandboxed Plugin SDK**.
 
 <sub>Anime metadata and artwork in screenshots come from AniList/Jikan and belong to their respective owners. Media server & download screenshots use local synthetic mock services — no personal homelab data is shown.</sub>
+
+---
+
+## Mobile PWA Experience — Built to Feel Like a Native App
+
+Moonlit Anime treats phone and tablet webapps as a first-class surface, not a shrunk-down desktop site. Install it to your iOS or Android Home Screen directly from Safari/Chrome for a full-screen standalone cinema experience:
+
+- **Floating Rounded Bottom Dock & Safe-Area Layout:** Thumb-friendly 5-slot floating dock (`Discover`, `Library`, `Tiers`, `Stats`, `Hub`) with automatic iOS/Android notch & home-indicator inset handling and dynamic status-bar `theme-color` matching all 6 themes.
+- **Dedicated Mobile Layouts:** Purpose-built phone hero for **Your #1 Best Recommendation** (compact framed poster, crisp 4-action row, swipe right to Watch / left to Skip), 2-column poster-forward **Discover New** grid, touch-friendly **Tier List** drag/tap-to-place, and horizontally scrollable **365-Day Activity Heatmap**.
+- **Account-Isolated Offline Queue & Snapshots:** Keep browsing cached posters and logging episodes offline — queued edits are isolated per `userId` (signing out never replays User A's edits under User B) and sync automatically on reconnect.
+- **Consent-Based Service Worker Updates:** New builds prompt cleanly with a non-disruptive *Reload now* banner instead of force-reloading mid-edit and losing unsaved notes.
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" alt="Moonlit Anime Mobile PWA — Discover #1 Pick, Discover New 2-Column Poster Grid, and Watchlist with Live Plex Sync" width="900" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/mobile-power.png" alt="Moonlit Anime Mobile PWA — Touch Tier List, 365-Day Insights Heatmap, and Media Center" width="900" />
+</p>
 
 ---
 
@@ -29,16 +49,21 @@ Moonlit Anime is an all-in-one self-hosted anime platform built for enthusiasts 
 
 | Capability | Moonlit Anime `v6.0` | Typical Self-Hosted Trackers |
 | :--- | :--- | :--- |
-| **Local AI Recommendations** | Local 384-dim ONNX (`all-MiniLM-L6-v2`) + note-aware positive/negative signal extraction, negation detection, natural-language mood search & learning feedback loop | Genre/popularity filters or paid external LLM keys |
-| **Unified Homelab Media Center** | Dedicated 9-tab control plane for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr** + optional **Prowlarr, Bazarr, Seerr & qBittorrent** with **10-state canonical availability** | Separate tools or basic single-server scrobbling |
-| **Anime-Aware Acquisition** | Split-cour/OVA/Season 0 TVDB mapping, fansub/Dual-Audio/HDR release scoring, auto-select grab, live Watchlist download progress & cutoff upgrades | Generic TV episode numbers that break on split cours |
-| **Ratings, Notes & Rewatches** | Direct inline 1–10 episode rating on Overview, custom weighted rubrics (missing criteria never count as 0), autosaved personal anime notes that directly feed recommendations, independent rewatch sessions | Single overall score and one flat comment box |
-| **Data Portability & Backups** | Lossless `v7.0` JSON round-trip (zero secrets exported), 10-file CSV ZIP, 7+ tracker importers, **Custom CSV Column Mapper** with per-conflict overrides, atomic rollback & AES-256-GCM snapshots | Basic CSV/MAL import with silent overwrites |
-| **Security & Multi-User Isolation** | Pinned-DNS SSRF (`safeRequest.js`), cross-account visibility policies, personal vs admin global mappings, DB-backed auth rate limits, crash-safe AES-256-GCM key rotation & account-isolated PWA offline queues | Single-user assumptions or unpinned outbound fetches |
+| **Native-Feel Mobile PWA** | Standalone iOS/Android install, floating rounded bottom dock, swipe gestures, 2-col poster grids, account-isolated offline mutation queue & consent-based SW updates | Responsive desktop tables that break or require always-online connections |
+| **Explainable Local AI** | Local 384-dim ONNX (`all-MiniLM-L6-v2`) + optional local **Ollama** + note-aware positive/negative signal extraction, negation detection, natural-language mood search & learning feedback loop | Genre/popularity filters or paid external LLM API keys |
+| **Unified Homelab Media Center** | Dedicated 9-tab control plane for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr** + **Prowlarr, Bazarr, Seerr & qBittorrent**, **10-state canonical availability**, and two-way **Live Plex Watchlist sync** | Separate tools or basic one-way scrobbling |
+| **Tier Lists, Ratings & Lossless Undo** | Drag-and-drop S–DROP Tier Lists with head-to-head *Settle Ties* & 2x PNG export, inline 1–10 episode rating, weighted sub-rating rubrics, independent rewatch sessions & transactional **Delete + Undo** restoring all 15 linked tables | Single overall score and destructive deletes |
+| **Profile Studio, Appearance & Plugins** | Customizable Profile card with live *Friend Preview*, 2x PNG export & 25 MB auto-optimizing avatar uploader; 6 themes + glass/corner/density controls; sandboxed local **Plugin SDK** + AI skill (`moonlit-plugin-builder`) | Static settings page with no extensibility |
+| **Security & Data Portability** | Pinned-DNS SSRF (`safeRequest.js`), cross-account visibility policies, DB-backed auth rate limits, crash-safe AES-256-GCM key rotation, lossless `v7.0` JSON backups & Custom CSV Column Mapper | Single-user assumptions or unpinned outbound fetches |
 
 ---
 
 ## Visual Tour
+
+### Interactive Spotlight Tutorial & Onboarding
+New accounts get an adaptive 7-step taste setup wizard (with verified AniList covers, AniList/MAL migration, and instant personalized picks) followed by a 14-step **matte, zero-lag interactive spotlight tour** that glides smoothly from feature to feature across the live UI.
+
+![Interactive Matte Spotlight Tutorial gliding across the live Discover hero](docs/screenshots/tutorial.png)
 
 ### Unified Media Center — Plex, Jellyfin, Emby, Sonarr, Radarr & Companion Apps
 Monitor all connected homelab servers, live API latency, active Plex/Jellyfin playback sessions, **10-state canonical availability** (*Monitored, Missing, Requested, Searching, Downloading, Downloaded, Imported, Indexed, Playable, Watched*), and live Sonarr/Radarr + qBittorrent download queues with retry, cancel, and import history.
@@ -47,53 +72,46 @@ Monitor all connected homelab servers, live API latency, active Plex/Jellyfin pl
 
 ![Media Center Downloads — Live Sonarr/Radarr Queue, qBittorrent Torrents & Import History](docs/screenshots/media-downloads.png)
 
-### Redesigned Cinematic Overview, Direct Inline Episode Rating & Autosaved Personal Notes
-Rate episodes 1–10 directly from the Overview progress card without switching tabs (optimistic updates with rollback), and capture structured personal anime notes (with autosave & unsaved-change protection) that directly train your local taste profile.
+### Cinematic Anime Details — Direct Inline Episode Rating & Autosaved Personal Notes
+Rate episodes 1–10 directly from the Overview progress card without switching tabs, and capture structured personal anime notes (with autosave and unsaved-change protection) that directly train your local taste profile.
 
 | Editorial Overview & Direct Inline Episode Rating | Autosaved Personal Notes |
 | :---: | :---: |
 | ![Anime Detail Overview with Direct Inline Episode Rating Popover](docs/screenshots/details-overview.png) | ![Anime Detail Notes Tab with Personal Notes](docs/screenshots/details-notes.png) |
 
-### Insights Hub — Real Viewing Analytics, Completion Goals & Side-by-Side Compare
-Explore real watch hours, streaks, genre/tier breakdowns, and progress-tracked yearly goals — or compare any two anime from your full library using searchable poster dropdowns (`MoonlitSelect`) across weighted sub-rating deltas, shared DNA, and personal notes.
+### Insights Hub — 365-Day Activity Heatmap, Goals & Side-by-Side Compare
+Explore real watch hours, streaks, 365-day viewing activity, genre/tier breakdowns, and progress-tracked yearly goals — or compare any two anime from your full library using searchable poster dropdowns (`MoonlitSelect`) across weighted sub-rating deltas, shared DNA, and personal notes.
 
-![Insights Hub — Real Viewing Analytics, Completion Goals & Genre Breakdown](docs/screenshots/insights-analytics.png)
+![Insights Hub — Real Viewing Analytics, Completion Goals & 365-Day Heatmap](docs/screenshots/insights-analytics.png)
 
 ![Insights Hub — Side-by-Side Anime Comparison with Searchable Poster Selectors](docs/screenshots/insights-compare.png)
 
-### Seasonal Charts, Weighted Sub-Ratings & Independent Rewatch Sessions
-Browse seasonal anime with one-click Watchlist & Sonarr/Radarr monitoring badges, build custom weighted rating templates (normalized weights so unrated axes never drag down your score), and preserve every First Watch and subsequent Rewatch session independently across media-server syncs.
+### Profile Studio, Appearance & Daylight Crisp Light Theme
+Design your opt-in profile card with avatar frames, banner themes, pinned S-tier showcases, live *Preview as Friend*, 2x Retina PNG card export, and automatic client-side photo optimization (up to 25 MB → crisp `<2 MB` WebP/JPEG). Switch seamlessly between 5 Dark Cinema themes and **Daylight Crisp Light** mode.
+
+![Profile Studio — Avatar Auto-Optimizer, Banner Styles, Friend Preview & PNG Export](docs/screenshots/profile-studio.png)
+
+![Daylight Crisp Light Theme — Watchlist and Live Sonarr/Radarr Downloads](docs/screenshots/light-theme.png)
+
+### Seasonal Charts, Weighted Sub-Ratings & Local AI Taste Profile
+Browse seasonal anime with one-click Watchlist & Sonarr/Radarr monitoring badges, customize weighted sub-rating templates (unrated criteria never drag down your score), inspect your 18-axis local taste profile, and back up everything with lossless `v7.0` archives.
 
 ![Seasonal Charts & Sonarr/Radarr Acquisition](docs/screenshots/seasonal.png)
-
-| Weighted Sub-Ratings | Independent Rewatch Sessions |
-| :---: | :---: |
-| ![Weighted Sub-Ratings inside Anime Details](docs/screenshots/subratings.png) | ![Independent Rewatch Sessions inside Anime Details](docs/screenshots/rewatches.png) |
-
-### Local AI Taste Profile, Lossless `v7.0` Portability & Daylight Light Theme
-Keep personal notes 100% local, migrate effortlessly with `v7.0` lossless backups and the interactive Custom CSV Column Mapper, and switch seamlessly between 4 Dark Cinema themes and **Daylight Crisp Light** mode.
 
 | Local AI & 18-Axis Taste Profile | Lossless `v7.0` Backups & Custom CSV Importer |
 | :---: | :---: |
 | ![Account Center — Local AI and 18-Axis Taste Profile](docs/screenshots/account-ai.png) | ![Account Center — Data Management, v7.0 Lossless Backups and Importers](docs/screenshots/account-data.png) |
 
-![Daylight Crisp Light Theme — Watchlist and Live Sonarr/Radarr Downloads](docs/screenshots/light-theme.png)
-
-### Mobile PWA Experience (Account-Isolated Offline Queue)
-Engineered for installed iOS & Android standalone webapps with safe-area support, touch-friendly sheets, account-scoped offline mutation queues & snapshots (preserving User A's offline edits cleanly across logout without ever replaying under User B), and automatic conflict-safe sync on reconnect.
-
-<p align="center">
-  <img src="docs/screenshots/mobile.png" alt="Moonlit Anime Mobile PWA — Discover, Media Center, and Watchlist with Live Downloads" width="780" />
-</p>
-
 <details>
-<summary><strong>More screenshots: Watchlist Poster Wall, Drag-and-Drop Tier List &amp; Episode Airing Calendar</strong></summary>
+<summary><strong>More screenshots: Watchlist Poster Wall, Drag-and-Drop Tier List, Sub-Ratings &amp; Airing Calendar</strong></summary>
 
-| Watchlist Poster Wall & Live Downloads | Drag-and-Drop Tier List |
+| Watchlist Poster Wall & Live Plex Sync | Drag-and-Drop Tier List |
 | :---: | :---: |
 | ![Watchlist Poster Wall with Custom Lists and Live Downloads](docs/screenshots/watchlist.png) | ![Drag-and-Drop Tier List Builder](docs/screenshots/tiers.png) |
 
-![Episode Airing Calendar with iCal Subscription](docs/screenshots/calendar.png)
+| Weighted Sub-Ratings | Episode Airing Calendar |
+| :---: | :---: |
+| ![Weighted Sub-Ratings inside Anime Details](docs/screenshots/subratings.png) | ![Episode Airing Calendar with iCal Subscription](docs/screenshots/calendar.png) |
 
 </details>
 
@@ -101,35 +119,31 @@ Engineered for installed iOS & Android standalone webapps with safe-area support
 
 ## Core Feature Highlights
 
-### 1. Local AI & Note-Aware Semantic Recommendations
-- **100% Local Embeddings:** Runs `Xenova/all-MiniLM-L6-v2` (384-dim) locally via `@huggingface/transformers` (ONNX Runtime) cached in `DATA_DIR/models`, with content-hash DB caching, automatic 384-dim deterministic semantic fallback, and optional Ollama override. Personal notes never leave your server.
+### 1. Local AI & Explainable Note-Aware Recommendations
+- **100% Local Embeddings + Optional Ollama:** Runs `Xenova/all-MiniLM-L6-v2` (384-dim) locally via `@huggingface/transformers` (ONNX Runtime) cached in `DATA_DIR/models`, with content-hash DB caching, automatic 384-dim deterministic fallback, and optional local Ollama connection. Personal notes never leave your server.
 - **Structured 18-Axis Taste Profile:** Models execution nuance across pacing, atmosphere, character chemistry, post-confession relationship development, worldbuilding, animation, soundtrack, ending satisfaction, rewatchability, and personal dealbreakers.
 - **Written Notes Directly Shape Rankings:** Positive, negative, and structured note fields feed sentence-level negation/conditional extraction, contradiction detection, and editable inferred preferences.
-- **Natural-Language Mood Discovery & Learning Feedback:** Describe what you want in plain English (e.g. *"short emotional romance without love triangles"*) or combine 14 discovery mood chips. Excludes watched titles by default, explains every pick, and atomically records unique feedback (*Excellent, Not Interested, Already Watched, Not My Taste, Wrong Reasons*) that actively adjusts future scores.
+- **Explainable *Why & Tune* Breakdown & Learning Feedback:** Every pick shows grounded anchor similarity, matched preferences, and confidence; feedback (*Excellent, Not Interested, Already Watched, Not My Taste, Wrong Reasons*) actively updates future scores.
 - **Complete External AI Export:** Markdown taste exports include every written note (positive, negative, structured, and rewatch session notes), weighted sub-ratings, tier anchors, and dealbreakers.
 
-### 2. Unified Media Center (`#media`) & Acquisition Workflow
+### 2. Unified Media Center (`#media`) & Live Two-Way Plex Watchlist
 - **9-Tab Control Plane:** *Overview, Libraries, Acquisition, Downloads, Release Search, Synchronization, Activity & Logs, Diagnostics* (with redacted JSON export), and *Settings*.
-- **First-Class Multi-Instance Plex, Jellyfin & Emby:** Discovers libraries, tracks stream/codec/HDR/Dolby Vision/audio/subtitle/duplicate/inaccessible/removed items, displays active playback sessions, performs strictly idempotent watch-history sync (`(user_id, media_id, season, episode, session, provider, server)`), supports strictly read-only **Dry-Run Sync** (zero DB writes), replay-protected webhooks, and watch-state write-back for Plex and Jellyfin.
-- **Complete Sonarr & Radarr Acquisition:** Multi-instance execution with reverse-proxy subpaths and scoped self-signed TLS; root folder, quality/language profile & download-client discovery; fansub/absolute-episode release parsing & configurable preference scoring; duplicate-grab deduplication, timeout queue reconciliation, profile/root validation, resolution downgrade protection, stalled/failed retry, cutoff upgrades, and bulk/franchise operations.
-- **10-State Canonical Availability:** Independently tracks *Monitored, Missing, Requested, Searching, Downloading, Downloaded, Imported, Indexed, Playable,* and *Watched* — excluding Season 0 specials and duplicate copies from regular episode percentages, and never marking an Arr-imported file playable until a media server indexes it.
-- **Optional Companion Services:** Zero-dependency optional adapters for **Prowlarr**, **Bazarr**, **Seerr**, and **qBittorrent** (with cached session cookies and transparent HTTP 403 auto-relogin). See [docs/MEDIA_INTEGRATIONS.md](docs/MEDIA_INTEGRATIONS.md).
+- **First-Class Multi-Instance Plex, Jellyfin & Emby:** Discovers libraries, tracks stream/codec/HDR/Dolby Vision/audio/subtitle/duplicate/inaccessible/removed items, displays active playback sessions, performs strictly idempotent watch-history sync, supports read-only **Dry-Run Sync**, replay-protected webhooks, and **two-way Live Plex Watchlist sync** right inside your Watchlist.
+- **Complete Sonarr & Radarr Acquisition:** Multi-instance execution with reverse-proxy subpaths and scoped self-signed TLS; root folder, quality/language profile & download-client discovery; fansub/absolute-episode release parsing & configurable scoring; duplicate-grab deduplication, timeout queue reconciliation, resolution downgrade protection, stalled/failed retry, cutoff upgrades, and bulk operations.
+- **10-State Canonical Availability & Companion Services:** Independently tracks *Monitored, Missing, Requested, Searching, Downloading, Downloaded, Imported, Indexed, Playable,* and *Watched*, with optional adapters for **Prowlarr**, **Bazarr**, **Seerr**, and **qBittorrent**. See [docs/MEDIA_INTEGRATIONS.md](docs/MEDIA_INTEGRATIONS.md).
 
-### 3. Canonical Anime Identity & Personal vs. Global Mapping Isolation
-- Tracks AniList, MyAnimeList, AniDB, TVDB, TMDB, IMDb, Sonarr, Plex, Jellyfin, and Emby IDs.
-- Resolves split cours (inspecting actual 10/11/12/13+ episode preceding cours instead of blindly assuming 12, and explicitly flagging unknown offsets as uncertain), multi-season entries, OVAs, ONAs, Season 0 specials, movies, recaps, and absolute numbering.
-- Separates **personal user overrides** (`user_canonical_overrides`, `user_episode_mapping_overrides`) from **admin-managed global canonical mappings** (non-admin global mutations/rollbacks return HTTP `403`).
-- Includes **Franchise Watch-Order Graphs**, **Rating/Tier Audit History**, and **One-Click Canonical Mapping Rollback**.
+### 3. Canonical Anime Identity, Lossless Delete-Undo & Data Portability (`v7.0`)
+- **Multi-Provider Identity Mapping:** Tracks AniList, MAL, AniDB, TVDB, TMDB, IMDb, Sonarr, Plex, Jellyfin, and Emby IDs; handles split cours (10/11/12/13+ episodes), OVAs, Season 0 specials, movies, and absolute numbering while isolating personal overrides from admin global mappings.
+- **Lossless Delete + Undo (`server/src/libraryTrash.js`):** Deleting an anime captures a transactional snapshot of all 15 linked/cascaded tables (episode ratings, sub-ratings, rewatch sessions, watch history, custom lists, overrides) so clicking **Undo** restores everything intact.
+- **Lossless Native Backup (`v7.0` JSON) & Multi-Format Importers:** Preserves 100% of user-owned tables while excluding secrets; auto-detects **Moonlit `v5`/`v7` JSON**, **MAL XML/CSV**, **AniList JSON**, **Kitsu JSON**, **Simkl JSON**, **Yamtrack**, **Sequel**, and arbitrary **Custom CSV** files with interactive column mapping and atomic rollback.
 
-### 4. Complete Data Portability (`v7.0`), Backups & Importers
-- **Lossless Native Backup (`v7.0` JSON):** Preserves 100% of user-owned tables — library, statuses, episode progress & 1–10 ratings, rating templates & weighted sub-ratings, rewatch sessions, watch history, journal entries, custom & smart lists, completion goals, taste profile, inferred preferences, recommendation feedback, note signals, and personal mapping overrides — while **strictly excluding** passwords, sessions, API keys, and encryption keys.
-- **Multi-Format Importers + Custom CSV Column Mapper:** Auto-detects **Moonlit `v5`/`v7` JSON**, **MyAnimeList XML/CSV**, **AniList JSON**, **Kitsu JSON**, **Simkl JSON**, **Yamtrack CSV/JSON**, **Sequel CSV**, and arbitrary **Custom CSV** files with interactive column mapping, unmapped column preservation in notes, read-only preview, per-item conflict overrides, and atomic import batch rollback.
-- **Verified & AES-256-GCM Encrypted Server Snapshots:** Atomic write-then-rename snapshots with SHA-256 verification, optional `scrypt` + AES-256-GCM passphrase encryption, configurable retention, 10-file multi-table CSV ZIP exports, and on-demand DB integrity checks.
+### 4. Sandboxed Plugin SDK (`v6.0.0`) & AI Plugin Builder Skill
+- **Least-Privilege Local Plugins:** Admins install, configure, enable, inspect logs, and preview dashboard widgets for local plugins in `<DATA_DIR>/plugins/<plugin-id>/` with strict 3-second timeouts and capability-scoped APIs (`docs/PLUGINS.md`).
+- **Built-in AI Skill:** Ships with [`.agents/skills/moonlit-plugin-builder/SKILL.md`](.agents/skills/moonlit-plugin-builder/SKILL.md) so AI coding agents can scaffold, validate, and test new Moonlit plugins accurately against SDK `v6.0.0`.
 
-### 5. Reliability, Security & Multi-User Hardening
-- **Pinned-DNS SSRF Protection (`server/src/safeRequest.js`):** Every admin-configured outbound URL resolves DNS once inside the socket `lookup` hook, validates all returned IPv4/IPv6 addresses (including IPv4-mapped, NAT64, and 6to4 spellings), re-validates every redirect hop (max 3), strips credentials across origins, caps response sizes, and enforces total deadlines.
-- **Cross-Account Visibility Policy (`server/src/visibility.js`):** Centralized `allow_non_admin_arr` gate controls shared download queue/history/qBittorrent visibility; other users' playback sessions and Seerr requests remain strictly admin-only.
-- **Crash-Safe Encryption & Job Leases:** AES-256-GCM at-rest secret encryption with staged, crash-recoverable master key rotation (`DATA_DIR/.secret.key`, fail-closed); UUID lease-tokenized background jobs with heartbeat renewal, stale-worker rejection, `dead_letter` recovery, and graceful shutdown draining; DB-backed authentication rate limiting (`auth_rate_limits`); 8-character registration password policy (preserving legacy logins); explicit `TRUST_PROXY` and production error redaction. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/API.md](docs/API.md).
+### 5. Reliability, Accessibility & Multi-User Security
+- **Pinned-DNS SSRF Protection (`server/src/safeRequest.js`):** Resolves DNS once inside the socket `lookup` hook, validates all IPv4/IPv6 answers, re-validates redirects (max 3), strips cross-origin credentials, and enforces response caps and deadlines.
+- **Accessible Dialog Layer & Error Recovery:** Shared focus-trapped stacked modal layer (`useDialogLayer`), clean `LoadError` + Retry states across all pages, WCAG AA contrast tokens, and DB-backed auth rate limiting + crash-safe AES-256-GCM key rotation. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/API.md](docs/API.md).
 
 ---
 
@@ -172,6 +186,7 @@ data/
 ├── .secret.key            # Auto-generated 256-bit AES-GCM key (0600)
 ├── avatars/               # Uploaded user profile pictures (magic-byte validated)
 ├── models/                # Cached local ONNX embedding weights (Xenova/all-MiniLM-L6-v2)
+├── plugins/               # Optional administrator-approved local plugins
 └── backups/               # Optional local verified / encrypted backup snapshots
 ```
 
@@ -187,7 +202,7 @@ Copy `.env.example` to `.env` to customize your deployment:
 | :--- | :--- | :--- |
 | `PORT` | `3001` | HTTP listening port |
 | `HOST` | `0.0.0.0` | Network bind address |
-| `DATA_DIR` | `/app/data` (Docker) / `./server/data` (source) | Persistent storage root for SQLite DB, `.secret.key`, avatars, models & backups |
+| `DATA_DIR` | `/app/data` (Docker) / `./server/data` (source) | Persistent storage root for SQLite DB, `.secret.key`, avatars, models, plugins & backups |
 | `DATABASE_URL` | *(empty)* | Leave empty for built-in SQLite; set `postgres://user:pass@host:5432/db` for PostgreSQL 16 |
 | `POSTGRES_PASSWORD` | *(required for `--profile postgres`)* | Required non-empty superuser password when activating the optional PostgreSQL Compose profile |
 | `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS (Caddy, Traefik, Nginx Proxy Manager, or Tailscale Serve) |
@@ -207,7 +222,7 @@ Copy `.env.example` to `.env` to customize your deployment:
 
 ## Database Migrations
 
-Moonlit Anime automatically runs versioned transactional migrations tracked in `schema_migrations` on startup (currently **v1–v7**). Existing SQLite installations upgrade smoothly without losing anime entries, tier lists, sub-ratings, notes, or watch history.
+Moonlit Anime automatically runs versioned transactional migrations tracked in `schema_migrations` on startup. Existing SQLite installations (including `v5.x` → `v6.0`) upgrade smoothly without losing anime entries, tier lists, sub-ratings, notes, or watch history.
 
 ---
 
@@ -219,8 +234,8 @@ Configure integrations inside **Account Center → Integrations** or **Media Cen
 - **Jellyfin Webhook:** `POST http://<moonlit-host>:3001/api/webhooks/jellyfin?secret=<your_jellyfin_webhook_secret>`
 - **Emby Webhook:** `POST http://<moonlit-host>:3001/api/webhooks/emby?secret=<your_emby_webhook_secret>`
 - **Multi-User Jellyfin Mapping:** Non-admin users map their own Jellyfin User ID under **Account Center → Integrations** so scheduled and webhook syncs update only their own watch history.
-- **Sonarr / Radarr & Queue Visibility:** One admin setting (`allow_non_admin_arr`) controls whether non-admins can monitor/grab releases and view the shared download queue, history, and qBittorrent torrents. When disabled, non-admins see progress only for titles in their own library without release names or paths. Other users' playback sessions and Seerr requests are always admin-only.
-- **Outbound URL Policy:** Every admin-configured URL (media servers, *arr, webhooks, Ollama/LLM) is DNS-pinned at connect time via `server/src/safeRequest.js`. Redirects never forward credentials cross-origin — configure the final URL of each service.
+- **Sonarr / Radarr & Queue Visibility:** One admin setting (`allow_non_admin_arr`) controls whether non-admins can monitor/grab releases and view the shared download queue, history, and qBittorrent torrents. When disabled, non-admins see progress only for titles in their own library without release names or paths.
+- **Outbound URL Policy:** Every admin-configured URL (media servers, *arr, webhooks, Ollama/LLM) is DNS-pinned at connect time via `server/src/safeRequest.js`. Redirects never forward credentials cross-origin.
 
 ---
 
@@ -239,7 +254,7 @@ cd client && npm ci && npx tsc --noEmit && npm run build && cd ..
 cd server && npm ci && PORT=3001 npm start
 ```
 
-Run the full **8-suite backend verification pipeline** (engine units, pinned-DNS outbound security, cross-account visibility, v5 platform, v6 evolution + 10k scalability, media integrations, repair & hardening, and smoke test):
+Run the full **11-suite backend verification pipeline** (engine units, pinned-DNS outbound security, cross-account visibility, v5 platform, v6 evolution + 10k scalability, media integrations, repair & hardening, expansion, v9 overhaul regression, lossless delete-undo, and smoke test):
 
 ```bash
 cd server

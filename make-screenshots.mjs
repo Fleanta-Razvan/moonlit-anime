@@ -658,6 +658,7 @@ try {
 
   console.log('Registering demo admin account...');
   await api('/api/auth/register', { username: 'demo', password: 'DemoPassword1!', displayName: 'Elena' });
+  await api('/api/onboarding/complete', {}).catch(() => {});
 
   console.log('Fetching real AniList metadata in 1 batch query...');
   const alMap = await fetchAniListBatch(SHOWS.map((s) => s.anilistId));
@@ -727,49 +728,23 @@ try {
     });
   }
 
-  // Seed Spoiler-Aware Journal Entries (both anime-level and episode-linked!)
-  if (frieren && apothecary && horimiya) {
-    await api('/api/journal', {
-      anime_id: frieren.id,
-      episode_number: 14,
-      title: 'The Ring Scene on the Bell Tower',
-      body: 'Quietly one of the most tender flashbacks in modern fantasy. Not a single wasted word — just Himmel kneeling in silence as the lotus ring clicks into place.',
-      mood_tag: 'emotional',
-      has_spoiler: false,
-      favorite_scene: 'Himmel placing the mirrored-lotus ring on Frieren’s finger',
-      favorite_character: 'Frieren',
-      entry_type: 'episode',
-    });
-    await api('/api/journal', {
-      anime_id: frieren.id,
-      episode_number: 26,
-      title: 'Frieren vs. Her Own Replica',
-      body: 'Watching Fern detect the tiny mana flicker that Frieren didn’t even realize she had was pure narrative payoff for 25 episodes of quiet mentorship.',
-      mood_tag: 'amazed',
-      has_spoiler: true,
-      favorite_scene: 'Fern breaking the height-of-magic barrier',
-      favorite_character: 'Fern',
-      entry_type: 'episode',
-    });
-    await api('/api/journal', {
-      anime_id: apothecary.id,
-      episode_number: 12,
-      title: 'Maomao Decoding the Poisoned Broth',
-      body: 'Her sheer glee when analyzing toxins never gets old. Love how the show respects the viewer’s attention to tiny clues planted three episodes earlier.',
-      mood_tag: 'delighted',
-      has_spoiler: false,
-      favorite_character: 'Maomao',
-      entry_type: 'episode',
-    });
-    await api('/api/journal', {
-      anime_id: horimiya.id,
-      episode_number: 7,
-      title: 'Why Post-Confession Romance Works',
-      body: 'Instead of dragging out misunderstandings for 24 episodes, Horimiya lets them become a real couple halfway through and explores comfort, trust, and family.',
-      mood_tag: 'cozy',
-      has_spoiler: false,
-      entry_type: 'reflection',
-    });
+  // Seed rich Profile Studio metadata (tagline, favorite quote, pinned S-tier showcases)
+  if (frieren && horimiya) {
+    await api(
+      '/api/profile',
+      {
+        bio: 'Atmospheric fantasy & honest romance enthusiast. Self-hosting my anime vault on Plex + Sonarr.',
+        profile_visibility: 'friends',
+        profile_meta: {
+          tagline: 'Late-night atmospheric fantasy & cozy rom-coms',
+          location: 'Night Owl · EU',
+          favorite_character: 'Frieren',
+          banner_style: 'nebula',
+          pinned_anime_ids: [frieren.id, horimiya.id],
+        },
+      },
+      'PUT'
+    ).catch((e) => console.log('  Profile meta note:', e.message));
   }
 
   // Seed Completion Goals & Custom/Smart Lists
@@ -843,6 +818,11 @@ try {
       serviceWorkers: 'block',
     });
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem('moonlit:tutorial_done:u1', '1');
+      } catch {}
+    });
     await page.request.post(`${base}/api/auth/login`, { data: { username: 'demo', password: 'DemoPassword1!' } });
     await page.goto(`${base}/#discover`, { waitUntil: 'networkidle' });
     return { context, page };
@@ -903,27 +883,41 @@ try {
   await waitImagesAndShot(desk, path.join(out, 'insights-analytics.png'), 1600);
 
   // 9. Insights -> Side-by-Side Compare (Frieren vs Horimiya with full 7-axis sub-ratings & MoonlitSelect poster dropdown!)
-  await desk.getByRole('button', { name: /Compare/i }).first().click();
-  await desk.waitForTimeout(900);
+  const compareTab = desk.locator('button, [role="tab"]', { hasText: /Compare/i }).first();
+  if (await compareTab.count()) {
+    await compareTab.click();
+    await desk.waitForTimeout(900);
+  }
   const comboboxes = desk.getByRole('combobox');
   if ((await comboboxes.count()) >= 2) {
     await comboboxes.nth(0).click();
-    await desk.waitForTimeout(300);
-    await desk.locator('input[placeholder*="Search anime"]').fill('Frieren');
-    await desk.waitForTimeout(250);
-    await desk.locator('[role="option"]', { hasText: /Frieren/i }).first().click();
+    await desk.waitForTimeout(350);
+    const search0 = desk.locator('input[placeholder*="Search"], input[placeholder*="Filter"]').first();
+    if (await search0.count()) {
+      await search0.fill('Frieren');
+      await desk.waitForTimeout(250);
+    }
+    const opt0 = desk.locator('[role="option"]', { hasText: /Frieren/i }).first();
+    if (await opt0.count()) await opt0.click();
     await desk.waitForTimeout(300);
 
     await comboboxes.nth(1).click();
-    await desk.waitForTimeout(300);
-    await desk.locator('input[placeholder*="Search anime"]').fill('Horimiya');
-    await desk.waitForTimeout(250);
-    await desk.locator('[role="option"]', { hasText: /Horimiya/i }).first().click();
+    await desk.waitForTimeout(350);
+    const search1 = desk.locator('input[placeholder*="Search"], input[placeholder*="Filter"]').first();
+    if (await search1.count()) {
+      await search1.fill('Horimiya');
+      await desk.waitForTimeout(250);
+    }
+    const opt1 = desk.locator('[role="option"]', { hasText: /Horimiya/i }).first();
+    if (await opt1.count()) await opt1.click();
     await desk.waitForTimeout(300);
 
     // Click the purple Compare action button to load full 7-criterion sub-rating deltas!
-    await desk.locator('button', { hasText: /^Compare$/ }).last().click();
-    await desk.waitForTimeout(1100);
+    const cmpBtn = desk.locator('button', { hasText: /^Compare$/ }).last();
+    if (await cmpBtn.count()) {
+      await cmpBtn.click();
+      await desk.waitForTimeout(1100);
+    }
 
     // Open the second MoonlitSelect dropdown so BOTH the filled 7-criterion Frieren vs Horimiya breakdown AND the searchable poster dropdown are visible!
     await comboboxes.nth(1).click();
@@ -950,8 +944,8 @@ try {
     await desk.keyboard.press('Escape'); // closes popover
     await desk.waitForTimeout(350);
 
-    // 11. Unified Notes & Journal Tab (General Notes + Episode-Specific Journal Feed)
-    const notesTabBtn = modal.locator('button', { hasText: /Notes \(/ }).first();
+    // 11. Personal Notes Tab
+    const notesTabBtn = modal.locator('button', { hasText: /Notes/i }).first();
     if (await notesTabBtn.count()) {
       await notesTabBtn.click();
       await waitImagesAndShot(desk, path.join(out, 'details-notes.png'), 1000);
@@ -984,56 +978,178 @@ try {
     await desk.waitForTimeout(300);
   }
 
-  // 13. Account Center -> Local AI & 18-Axis Taste Profile
+  // 13. Account Center -> Profile Studio (with Live Friend Preview & PNG Export)
   await desk.goto(`${base}/#account`, { waitUntil: 'networkidle' });
-  await desk.waitForTimeout(800);
+  await desk.waitForTimeout(900);
+  const profileNav = desk.getByRole('button', { name: /Profile/i }).first();
+  if (await profileNav.count()) {
+    await profileNav.click();
+    await waitImagesAndShot(desk, path.join(out, 'profile-studio.png'), 1100);
+  }
+
+  // 14. Account Center -> Local AI & 18-Axis Taste Profile
   const aiNav = desk.getByRole('button', { name: /AI & Recommendations/i }).first();
   if (await aiNav.count()) {
     await aiNav.click();
     await waitImagesAndShot(desk, path.join(out, 'account-ai.png'), 1100);
   }
 
-  // 14. Account Center -> Data Management (v7.0 Lossless Backup, Encrypted Snapshots, Custom CSV Mapper)
+  // 15. Account Center -> Data Management (v7.0 Lossless Backup, Encrypted Snapshots, Custom CSV Mapper)
   const dataNav = desk.getByRole('button', { name: /Data Management/i }).first();
   if (await dataNav.count()) {
     await dataNav.click();
     await waitImagesAndShot(desk, path.join(out, 'account-data.png'), 1100);
   }
 
-  // 15. Daylight Crisp Light Theme Showcase (Watchlist + Live Downloads in crisp Light Mode!)
-  await desk.request.patch(`${base}/api/account/profile`, { data: { profile_theme: 'light' } }).catch(() => {});
+  // 16. Interactive Matte Spotlight Tutorial (step 3 over #1 Best Recommendation)
+  await desk.goto(`${base}/#discover`, { waitUntil: 'networkidle' });
+  await desk.waitForTimeout(900);
+  const hubBtn = desk.locator('[data-tour="nav-hub"]').first();
+  if (await hubBtn.count()) {
+    await hubBtn.click();
+    await desk.waitForTimeout(300);
+    const tutBtn = desk.getByText(/Feature Tutorial/i).first();
+    if (await tutBtn.count()) {
+      await tutBtn.click();
+      await desk.waitForTimeout(600);
+      // Advance 2 steps so the spotlight highlights #1 Recommendation
+      const nextBtn = desk.locator('[role="dialog"]').getByRole('button', { name: /Next/i }).first();
+      if (await nextBtn.count()) {
+        await nextBtn.click();
+        await desk.waitForTimeout(350);
+        await nextBtn.click();
+        await desk.waitForTimeout(450);
+      }
+      await waitImagesAndShot(desk, path.join(out, 'tutorial.png'), 500);
+      await desk.keyboard.press('Escape');
+      await desk.waitForTimeout(300);
+    }
+  }
+
+  // 17. Daylight Crisp Light Theme Showcase (Watchlist + Live Downloads in crisp Light Mode!)
+  await desk.request.put(`${base}/api/profile`, { data: { profile_theme: 'light' } }).catch(() => {});
   await desk.goto(`${base}/#watchlist`, { waitUntil: 'networkidle' });
   await desk.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   await waitImagesAndShot(desk, path.join(out, 'light-theme.png'), 1200);
-  // Restore Midnight dark theme for mobile shots
-  await desk.request.patch(`${base}/api/account/profile`, { data: { profile_theme: 'midnight' } }).catch(() => {});
+  // Restore Midnight dark theme for mobile PWA shots
+  await desk.request.put(`${base}/api/profile`, { data: { profile_theme: 'midnight' } }).catch(() => {});
   await deskCtx.close();
 
-  // 16. Refreshed 3-Phone Mobile PWA Showcase (For You + Media Center + Watchlist)
-  console.log('\nCapturing Mobile PWA 3-Phone Composite (390x844 @ 2x)...');
+  // 18. Dedicated Mobile PWA Showcases (390x844 @ 2x DPR with realistic phone frames + captions)
+  console.log('\nCapturing Mobile PWA Showcase Composites (390x844 @ 2x)...');
   const { context: phoneCtx, page: phone } = await openContext(true);
-  const frames = [];
-  for (const [i, tab] of ['discover', 'media', 'watchlist'].entries()) {
-    await phone.goto(`${base}/#${tab}`, { waitUntil: 'networkidle' });
-    const frameFile = path.join(tmp, `phone-${i}.png`);
-    await waitImagesAndShot(phone, frameFile, 1400);
-    const pngBuf = fs.readFileSync(frameFile);
-    frames.push(`<img src="data:image/png;base64,${pngBuf.toString('base64')}">`);
+
+  async function renderPhoneTriptych(entries, outFile) {
+    const cards = [];
+    for (const entry of entries) {
+      const pngBuf = fs.readFileSync(entry.file);
+      cards.push(`
+        <div class="phone-col">
+          <div class="frame">
+            <img src="data:image/png;base64,${pngBuf.toString('base64')}" />
+          </div>
+          <div class="cap">${entry.label}</div>
+        </div>
+      `);
+    }
+    const sheet = await browser.newPage({ viewport: { width: 1360, height: 970 }, deviceScaleFactor: 1.5 });
+    await sheet.setContent(
+      `<style>
+        * { box-sizing: border-box; }
+        body {
+          margin: 0;
+          display: flex;
+          justify-content: center;
+          align-items: flex-start;
+          gap: 32px;
+          padding: 32px 36px 28px;
+          background: transparent;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .phone-col { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+        .frame {
+          width: 402px;
+          height: 856px;
+          padding: 6px;
+          border-radius: 46px;
+          background: linear-gradient(155deg, #3b426a 0%, #1c2038 55%, #2d3356 100%);
+          box-shadow: 0 28px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+        }
+        .frame img {
+          display: block;
+          width: 390px;
+          height: 844px;
+          border-radius: 40px;
+        }
+        .cap {
+          font-size: 15px;
+          font-weight: 700;
+          letter-spacing: 0.01em;
+          color: #cbd5e1;
+          background: rgba(15, 18, 36, 0.88);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          padding: 7px 16px;
+          border-radius: 999px;
+        }
+      </style>${cards.join('')}`
+    );
+    await sheet.screenshot({ path: outFile, omitBackground: true });
+    await sheet.close();
+    console.log(`  [SHOT] ${path.relative(root, outFile)}`);
   }
+
+  // PWA Triptych 1: Core Mobile App (Discover #1 Pick + Discover New 2-Col Grid + Watchlist Poster Wall)
+  await phone.goto(`${base}/#discover`, { waitUntil: 'networkidle' });
+  const pwaDiscover = path.join(tmp, 'pwa-discover.png');
+  await waitImagesAndShot(phone, pwaDiscover, 1400);
+
+  const newTab = phone.getByRole('tab', { name: /New/i }).first();
+  if (await newTab.count()) {
+    await newTab.click();
+    await phone.waitForTimeout(1200);
+  }
+  const pwaNew = path.join(tmp, 'pwa-new.png');
+  await waitImagesAndShot(phone, pwaNew, 1200);
+
+  await phone.goto(`${base}/#watchlist`, { waitUntil: 'networkidle' });
+  const pwaWatchlist = path.join(tmp, 'pwa-watchlist.png');
+  await waitImagesAndShot(phone, pwaWatchlist, 1400);
+
+  await renderPhoneTriptych(
+    [
+      { file: pwaDiscover, label: 'Discover · #1 Best Pick + Dock' },
+      { file: pwaNew, label: 'Discover New · 2-Col Poster Grid' },
+      { file: pwaWatchlist, label: 'Watchlist · Live Downloads & Sync' },
+    ],
+    path.join(out, 'mobile.png')
+  );
+
+  // PWA Triptych 2: Power Features on Phone (Tier List + 365-Day Insights + Media Center)
+  await phone.goto(`${base}/#tiers`, { waitUntil: 'networkidle' });
+  const pwaTiers = path.join(tmp, 'pwa-tiers.png');
+  await waitImagesAndShot(phone, pwaTiers, 1300);
+
+  await phone.goto(`${base}/#insights`, { waitUntil: 'networkidle' });
+  const pwaInsights = path.join(tmp, 'pwa-insights.png');
+  await waitImagesAndShot(phone, pwaInsights, 1400);
+
+  await phone.goto(`${base}/#media`, { waitUntil: 'networkidle' });
+  const pwaMedia = path.join(tmp, 'pwa-media.png');
+  await waitImagesAndShot(phone, pwaMedia, 1500);
+
+  await renderPhoneTriptych(
+    [
+      { file: pwaTiers, label: 'Tier List · Touch Reorder' },
+      { file: pwaInsights, label: 'Insights · 365-Day Heatmap' },
+      { file: pwaMedia, label: 'Media Center · Plex & Sonarr' },
+    ],
+    path.join(out, 'mobile-power.png')
+  );
+
   await phoneCtx.close();
 
-  const sheet = await browser.newPage({ viewport: { width: 1330, height: 924 }, deviceScaleFactor: 1.5 });
-  await sheet.setContent(
-    `<style>
-      body { margin: 0; display: flex; gap: 28px; padding: 34px; background: transparent; }
-      img { width: 390px; height: 844px; border: 6px solid #2e3454; border-radius: 42px; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
-    </style>${frames.join('')}`
-  );
-  await sheet.screenshot({ path: path.join(out, 'mobile.png'), omitBackground: true });
-  console.log(`  [SHOT] docs/screenshots/mobile.png`);
-
   void dandadan;
-  console.log('\nALL v6.0.0 FLAGSHIP SCREENSHOTS CAPTURED SUCCESSFULLY!\n');
+  console.log('\nALL v6.0.0 FLAGSHIP + PWA SCREENSHOTS CAPTURED SUCCESSFULLY!\n');
 } finally {
   await browser?.close().catch(() => {});
   server.kill();
