@@ -22,13 +22,11 @@ interface SheetModalProps {
 }
 
 /**
- * Accessible Swipe-to-Dismiss Sheet (mobile) / Cinema Dialog (desktop).
- * - Always portals to document.body at z-[80] (iOS PWA safe)
- * - 1:1 finger tracking via useMotionValue (zero React renders during drag, zero transition while held)
- * - Linked backdrop opacity fades synchronously with swipe distance
- * - Rubber-band resistance when pulling upward past top boundary
- * - Velocity-seeded release spring; dismisses on distance (> 110px) OR fast flick (> 520px/s)
- * - Focus restoration + Escape key + non-blocking exit (pointer-events: none while exiting)
+ * Native Swipe-to-Dismiss Sheet (mobile PWA) / Cinema Dialog (desktop).
+ * - Portals to document.body at z-[80] so fixed transforms never clip on iOS/Android
+ * - Locks both html & body scroll while preventing background touch-scroll bleed
+ * - 1:1 finger tracking from the drag handle via useMotionValue (zero React renders)
+ * - Respects dynamic viewport height (100dvh) and safe-area-inset-top / bottom
  */
 export function SheetModal({
   open,
@@ -46,7 +44,6 @@ export function SheetModal({
   const openerRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  // Parents pass inline callbacks; keeping it in a ref stops every re-render from stealing input focus
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -54,8 +51,10 @@ export function SheetModal({
     if (!open) return;
     dragY.set(0);
     openerRef.current = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -65,14 +64,14 @@ export function SheetModal({
     };
     window.addEventListener('keydown', onKey);
 
-    // Move focus into dialog gracefully
     const focusTimer = window.setTimeout(() => {
       panelRef.current?.focus({ preventScroll: true });
     }, 30);
 
     return () => {
       window.clearTimeout(focusTimer);
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       window.removeEventListener('keydown', onKey);
       openerRef.current?.focus?.({ preventScroll: true });
     };
@@ -88,16 +87,16 @@ export function SheetModal({
           aria-modal="true"
           aria-label={ariaLabel}
           initial={{ opacity: 0 }}
-          animate={{ opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }}
-          exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.16, ease: EASE_OUT } }}
+          animate={{ opacity: 1, transition: { duration: 0.18, ease: EASE_OUT } }}
+          exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.15, ease: EASE_OUT } }}
           onClick={onClose}
-          className="fixed inset-0 z-[80] flex items-end justify-center p-0 sm:items-center sm:p-5"
+          className="fixed inset-0 z-[80] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-5"
         >
-          {/* Backdrop layer linked 1:1 to swipe distance */}
+          {/* Scrim with touch-none so background page never scrolls through */}
           <m.div
             aria-hidden="true"
             style={{ opacity: backdropDragFactor }}
-            className="pointer-events-none absolute inset-0 bg-[#03040A]/90"
+            className="absolute inset-0 touch-none bg-[#03040A]/85 backdrop-blur-[2px]"
           />
 
           {/* Sheet / Dialog surface */}
@@ -109,10 +108,10 @@ export function SheetModal({
             dragControls={dragControls}
             dragListener={false}
             dragConstraints={{ top: 0 }}
-            dragElastic={{ top: 0.14, bottom: 0.22 }}
+            dragElastic={{ top: 0.08, bottom: 0.25 }}
             dragMomentum={false}
             onDragEnd={(_, info) => {
-              if (info.offset.y > 110 || info.velocity.y > 520) {
+              if (info.offset.y > 100 || info.velocity.y > 480) {
                 onClose();
               } else {
                 animate(dragY, 0, {
@@ -121,34 +120,34 @@ export function SheetModal({
                 });
               }
             }}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 24, scale: 0.97 }}
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 28, scale: 0.985 }}
             animate={
               reduce
                 ? { opacity: 1, transition: { duration: 0.14 } }
-                : { opacity: 1, y: 0, scale: 1, transition: { duration: 0.24, ease: EASE_OUT } }
+                : { opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: EASE_OUT } }
             }
             exit={
               reduce
                 ? { opacity: 0, transition: { duration: 0.12 } }
                 : {
                     opacity: 0,
-                    y: 28,
-                    scale: 0.96,
+                    y: 32,
+                    scale: 0.98,
                     pointerEvents: 'none',
-                    transition: { duration: 0.19, ease: EASE_OUT },
+                    transition: { duration: 0.17, ease: EASE_OUT },
                   }
             }
             style={{ y: dragY }}
-            className={`modal-max-h relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[28px] border-t border-white/[0.12] bg-[#0B0D1C] shadow-[0_32px_90px_rgba(0,0,0,0.75)] outline-none sm:max-h-[90vh] sm:rounded-[28px] sm:border sm:border-white/[0.10] ${panelClassName}`}
+            className={`modal-max-h relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[24px] border-t border-white/[0.12] bg-[#0B0D1C] shadow-[0_32px_90px_rgba(0,0,0,0.78)] outline-none sm:max-h-[88dvh] sm:rounded-[24px] sm:border sm:border-white/[0.10] ${panelClassName}`}
           >
-            {/* Mobile Swipe Grab Zone (1:1 pointer capture) */}
+            {/* Mobile Swipe Grab Handle — owns vertical drag without fighting inner scroll */}
             {showGrabHandle && (
               <div
                 onPointerDown={(e) => dragControls.start(e)}
-                className="flex cursor-grab touch-none items-center justify-center pb-1 pt-3 active:cursor-grabbing sm:hidden"
+                className="flex shrink-0 cursor-grab touch-none items-center justify-center pb-2 pt-3 active:cursor-grabbing sm:hidden"
                 aria-hidden="true"
               >
-                <div className="h-1 w-11 rounded-full bg-white/25" />
+                <div className="h-1 w-10 rounded-full bg-white/25" />
               </div>
             )}
 

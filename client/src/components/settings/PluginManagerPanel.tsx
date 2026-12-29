@@ -1,14 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Puzzle,
-  ShieldCheck,
   Power,
   Trash2,
   Download,
   Terminal,
-  Sparkles,
-  CheckCircle2,
   AlertTriangle,
+  Eye,
 } from 'lucide-react';
 import { api } from '../../api';
 import type {
@@ -49,30 +46,25 @@ export function PluginManagerPanel() {
   const permLookup = new Map(permissions.map((p) => [p.id, p]));
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Puzzle className="h-5 w-5 text-violet-400" />
-            <div>
-              <h2 className="text-base font-bold text-white">Controlled Plugin Architecture</h2>
-              <p className="text-xs text-slate-400">
-                Least-privilege scoped SDK (v{apiVersion}) · Admin-approved lifecycle · Zero direct DB or secret access
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-200">
-            <ShieldCheck className="h-3.5 w-3.5" /> Sandboxed SDK
-          </span>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.07] pb-4">
+        <div>
+          <h2 className="font-display text-base font-semibold text-white">Plugins</h2>
+          <p className="mt-0.5 text-xs text-slate-400">
+            Sandboxed local extensions (SDK v{apiVersion}) with explicit permission grants
+          </p>
         </div>
+        <span className="font-mono text-[11px] text-slate-400">
+          {installed.length} installed
+        </span>
       </div>
 
       {banner && (
         <div
-          className={`rounded-xl border px-3.5 py-2 text-xs ${
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
             banner.ok
-              ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
-              : 'border-rose-400/30 bg-rose-500/15 text-rose-200'
+              ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-400/25 bg-rose-500/10 text-rose-200'
           }`}
         >
           {banner.text}
@@ -80,35 +72,33 @@ export function PluginManagerPanel() {
       )}
 
       {/* Installed Plugins */}
-      <section className="space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Installed Plugins ({installed.length})
-        </h3>
+      <section className="space-y-2.5">
+        <h3 className="text-xs font-medium text-slate-400">Installed</h3>
         {installed.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-white/[0.1] p-4 text-xs text-slate-400">
-            No plugins installed yet. {isAdmin ? 'Install a local verified plugin below to get started.' : 'Administrators can install approved local plugins.'}
+          <p className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-xs text-slate-400">
+            No plugins installed.{' '}
+            {isAdmin ? 'Install an approved local plugin below.' : 'Administrators can manage plugins.'}
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#0B0D1C]">
             {installed.map((p) => (
-              <div key={p.plugin_id} className="space-y-3 rounded-2xl border border-white/[0.09] bg-white/[0.03] p-4">
+              <div key={p.plugin_id} className="space-y-3 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-white">{p.name}</span>
-                      <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                        v{p.version}
-                      </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        className={`h-2 w-2 shrink-0 rounded-full ${
                           p.enabled
-                            ? 'bg-emerald-500/20 text-emerald-200'
+                            ? 'bg-emerald-400'
                             : p.status === 'error'
-                            ? 'bg-rose-500/20 text-rose-200'
-                            : 'bg-slate-500/20 text-slate-300'
+                            ? 'bg-rose-400'
+                            : 'bg-slate-600'
                         }`}
-                      >
-                        {p.enabled ? 'Active' : p.status}
+                      />
+                      <span className="text-sm font-medium text-white">{p.name}</span>
+                      <span className="font-mono text-[11px] text-slate-500">v{p.version}</span>
+                      <span className="text-[11px] text-slate-400">
+                        · {p.enabled ? 'Active' : p.status}
                       </span>
                     </div>
                     {p.manifest.description && (
@@ -120,10 +110,10 @@ export function PluginManagerPanel() {
                         return (
                           <span
                             key={perm}
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            className={`rounded-md px-2 py-0.5 font-mono text-[10px] ${
                               def?.risk === 'high'
-                                ? 'bg-amber-500/20 text-amber-200'
-                                : 'bg-violet-500/15 text-violet-200'
+                                ? 'bg-amber-500/15 text-amber-200'
+                                : 'bg-white/[0.05] text-slate-300'
                             }`}
                           >
                             {perm}
@@ -132,7 +122,7 @@ export function PluginManagerPanel() {
                       })}
                     </div>
                     {p.last_error && (
-                      <div className="mt-2 flex items-center gap-1.5 text-[11px] text-rose-300">
+                      <div className="mt-2 flex items-center gap-1.5 text-xs text-rose-300">
                         <AlertTriangle className="h-3.5 w-3.5" /> {p.last_error}
                       </div>
                     )}
@@ -150,9 +140,9 @@ export function PluginManagerPanel() {
                             setBanner({ ok: false, text: err instanceof Error ? err.message : 'Widget error.' });
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-3 py-1.5 text-[11px] font-bold text-violet-100 hover:bg-violet-500/35"
+                        className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 text-xs font-medium text-slate-200 hover:bg-white/[0.12]"
                       >
-                        <Sparkles className="h-3 w-3" /> Preview Widget
+                        <Eye className="h-3.5 w-3.5" /> Preview
                       </button>
                     )}
                     {isAdmin && (
@@ -172,13 +162,13 @@ export function PluginManagerPanel() {
                               setBusyId(null);
                             }
                           }}
-                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-bold ${
+                          className={`ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg px-3 text-xs font-medium ${
                             p.enabled
-                              ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                              : 'bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
+                              ? 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12]'
+                              : 'bg-white text-[#060711] hover:bg-slate-200'
                           }`}
                         >
-                          <Power className="h-3 w-3" /> {p.enabled ? 'Disable' : 'Enable'}
+                          <Power className="h-3.5 w-3.5" /> {p.enabled ? 'Disable' : 'Enable'}
                         </button>
                         <button
                           type="button"
@@ -186,9 +176,9 @@ export function PluginManagerPanel() {
                             const res = await api.getPluginLogs(p.plugin_id);
                             setSelectedLogs({ pluginId: p.plugin_id, logs: res.logs || [] });
                           }}
-                          className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.12]"
+                          className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 text-xs font-medium text-slate-300 hover:bg-white/[0.10]"
                         >
-                          <Terminal className="h-3 w-3" /> Logs
+                          <Terminal className="h-3.5 w-3.5" /> Logs
                         </button>
                         <button
                           type="button"
@@ -203,7 +193,7 @@ export function PluginManagerPanel() {
                               setBusyId(null);
                             }
                           }}
-                          className="rounded-full bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/25"
+                          className="ac-press rounded-lg p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
                           aria-label={`Uninstall ${p.name}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -213,21 +203,20 @@ export function PluginManagerPanel() {
                   </div>
                 </div>
 
-                {/* Typed Config Schema Form (Admin) */}
                 {isAdmin && p.manifest.configSchema && p.manifest.configSchema.length > 0 && (
-                  <div className="grid gap-2 border-t border-white/[0.07] pt-3 sm:grid-cols-2">
+                  <div className="grid gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-2">
                     {p.manifest.configSchema.map((field) => (
                       <label key={field.key} className="space-y-1 text-xs">
-                        <span className="font-semibold text-slate-300">{field.label}</span>
+                        <span className="text-slate-400">{field.label}</span>
                         <input
                           type={field.type === 'number' ? 'number' : 'text'}
                           defaultValue={String(p.config[field.key] ?? field.default ?? '')}
                           onBlur={async (e) => {
                             const val = field.type === 'number' ? Number(e.target.value) : e.target.value;
                             await api.configurePlugin(p.plugin_id, { config: { [field.key]: val } });
-                            setBanner({ ok: true, text: `Saved ${field.label} for ${p.name}.` });
+                            setBanner({ ok: true, text: `Saved ${field.label}.` });
                           }}
-                          className="w-full rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs text-white"
+                          className="h-9 w-full rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white focus:border-violet-400/60 focus:outline-none"
                         />
                       </label>
                     ))}
@@ -239,36 +228,32 @@ export function PluginManagerPanel() {
         )}
       </section>
 
-      {/* Widget Output Preview */}
       {widgetPreview && (
-        <section className="rounded-2xl border border-violet-400/30 bg-violet-500/10 p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-violet-100">
-              Widget Output — {widgetPreview.pluginId}
-            </span>
+        <section className="space-y-2 rounded-xl border border-white/[0.09] bg-[#0B0D1C] p-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-white">Widget output · {widgetPreview.pluginId}</span>
             <button
               type="button"
               onClick={() => setWidgetPreview(null)}
-              className="text-xs text-slate-300 hover:text-white"
+              className="text-slate-400 hover:text-white"
             >
               Close
             </button>
           </div>
-          <pre className="max-h-48 overflow-auto rounded-xl bg-black/40 p-3 text-[11px] text-slate-200">
+          <pre className="max-h-48 overflow-auto rounded-lg bg-black/40 p-3 font-mono text-[11px] text-slate-300">
             {JSON.stringify(widgetPreview.data, null, 2)}
           </pre>
         </section>
       )}
 
-      {/* Plugin Audit Logs */}
       {selectedLogs && (
-        <section className="rounded-2xl border border-white/[0.09] bg-black/40 p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white">Plugin Logs — {selectedLogs.pluginId}</span>
+        <section className="space-y-2 rounded-xl border border-white/[0.09] bg-[#0B0D1C] p-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-white">Logs · {selectedLogs.pluginId}</span>
             <button
               type="button"
               onClick={() => setSelectedLogs(null)}
-              className="text-xs text-slate-400 hover:text-white"
+              className="text-slate-400 hover:text-white"
             >
               Close
             </button>
@@ -277,80 +262,70 @@ export function PluginManagerPanel() {
             {selectedLogs.logs.map((l) => (
               <div key={l.id} className="text-slate-300">
                 <span className="text-slate-500">[{new Date(l.created_at).toLocaleTimeString()}]</span>{' '}
-                <span className={l.level === 'error' ? 'text-rose-300' : 'text-emerald-300'}>
-                  {l.level.toUpperCase()}
+                <span className={l.level === 'error' ? 'text-rose-300' : 'text-slate-400'}>
+                  {l.level}
                 </span>{' '}
                 {l.message}
               </div>
             ))}
-            {selectedLogs.logs.length === 0 && <p className="text-slate-500">No log entries recorded yet.</p>}
+            {selectedLogs.logs.length === 0 && <p className="text-slate-500">No log entries yet.</p>}
           </div>
         </section>
       )}
 
-      {/* Discovered Local Plugins (Admin Install) */}
-      {isAdmin && (
-        <section className="space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Available Local Plugins ({available.length})
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+      {isAdmin && available.length > 0 && (
+        <section className="space-y-2.5">
+          <h3 className="text-xs font-medium text-slate-400">Available local plugins</h3>
+          <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#0B0D1C]">
             {available.map((item) => (
-              <div
-                key={item.plugin_id}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-white">{item.manifest.name}</span>
-                    {item.validation.compatible ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
-                        <CheckCircle2 className="h-3 w-3" /> Compatible
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-200">
-                        Incompatible
-                      </span>
-                    )}
+              <div key={item.plugin_id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-white">{item.manifest.name}</span>
+                    <span
+                      className={`text-[11px] ${
+                        item.validation.compatible ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      · {item.validation.compatible ? 'Compatible' : 'Incompatible'}
+                    </span>
                   </div>
                   <p className="text-xs text-slate-400">{item.manifest.description}</p>
-                  <div className="flex flex-wrap gap-1 pt-1">
+                  <div className="flex flex-wrap gap-1 pt-0.5">
                     {(item.manifest.permissions || []).map((perm) => (
                       <span
                         key={perm}
-                        className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] text-slate-300"
+                        className="rounded-md bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] text-slate-400"
                       >
                         {perm}
                       </span>
                     ))}
                   </div>
                 </div>
-                <div>
-                  {item.installed ? (
-                    <span className="text-xs font-semibold text-emerald-300">Already installed</span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!item.validation.valid || busyId === item.plugin_id}
-                      onClick={async () => {
-                        setBusyId(item.plugin_id);
-                        setBanner(null);
-                        try {
-                          await api.installPlugin(item.plugin_id, item.manifest.permissions);
-                          setBanner({ ok: true, text: `Installed ${item.manifest.name}. Click Enable to activate.` });
-                          await load();
-                        } catch (err) {
-                          setBanner({ ok: false, text: err instanceof Error ? err.message : 'Install failed.' });
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-40"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Install Plugin
-                    </button>
-                  )}
-                </div>
+                {item.installed ? (
+                  <span className="text-xs text-slate-400">Installed</span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!item.validation.valid || busyId === item.plugin_id}
+                    onClick={async () => {
+                      setBusyId(item.plugin_id);
+                      setBanner(null);
+                      try {
+                        await api.installPlugin(item.plugin_id, item.manifest.permissions);
+                        setBanner({ ok: true, text: `Installed ${item.manifest.name}. Enable it above to activate.` });
+                        await load();
+                      } catch (err) {
+                        setBanner({ ok: false, text: err instanceof Error ? err.message : 'Install failed.' });
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                    className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Install
+                  </button>
+                )}
               </div>
             ))}
           </div>

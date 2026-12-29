@@ -17,10 +17,12 @@
   /* Safe-area & fixed-header layout rhythm (single source of truth for nav, sub-tabs, hero & drawer) */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  /* Floating top nav: 0.5rem + 52px (3.75rem) + 16px breathing room */
-  --nav-clearance: calc(4.75rem + var(--safe-top));
-  /* Bottom of Discover's h-11 (2.75rem) sub-view tab row */
-  --subnav-bottom: calc(var(--nav-clearance) + 2.75rem);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  /* Native edge-to-edge mobile top bar: 52px (3.25rem) + safe-top + 12px breathing room */
+  --nav-clearance: calc(4rem + var(--safe-top));
+  /* Bottom of Discover's h-10 (2.5rem) sub-view tab row on mobile */
+  --subnav-bottom: calc(var(--nav-clearance) + 2.5rem);
 
   /* Emil Kowalski Precision Motion Curves */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -30,16 +32,18 @@
 
 @media (min-width: 640px) {
   :root {
-    /* Desktop top nav: 0.875rem + 56px (4.375rem) + 18px breathing room */
+    /* Desktop floating top nav: 0.875rem + 56px (4.375rem) + 18px breathing room */
     --nav-clearance: calc(5.5rem + var(--safe-top));
     --subnav-bottom: calc(var(--nav-clearance) + 2.75rem);
   }
 }
 
 @layer base {
-  /* Reserve the scrollbar so short and tall tabs don't shift sideways on desktop */
-  html {
-    scrollbar-gutter: stable;
+  /* Reserve the scrollbar only on desktop so mobile PWAs never get a phantom right gutter */
+  @media (min-width: 640px) {
+    html {
+      scrollbar-gutter: stable;
+    }
   }
 
   html,
@@ -47,9 +51,10 @@
     background-color: var(--bg-canvas);
     color: #F5F7FF;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    overscroll-behavior-y: none;
+    overscroll-behavior: none;
     overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
     color-scheme: dark;
   }
 
@@ -59,8 +64,17 @@
     touch-action: manipulation;
   }
 
-  /* Prevent iOS Safari / PWA auto-zoom when focusing inputs */
-  @media (max-width: 639px) {
+  /* Controls should never trigger iOS text selection or long-press callout; keep content text selectable */
+  button,
+  [role="button"],
+  nav a {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Prevent iOS Safari / PWA auto-zoom when focusing inputs on touch devices */
+  @media (pointer: coarse), (max-width: 639px) {
     input[type="text"],
     input[type="password"],
     input[type="number"],
@@ -260,43 +274,61 @@
   contain-intrinsic-size: auto 300px;
 }
 
-/* Safe-area spacing for installed mobile PWAs (Dynamic Island, notch, home indicator) */
+/* Safe-area spacing for installed mobile PWAs (Dynamic Island, notch, home indicator, gesture bar) */
+.ac-mobile-bar {
+  background: rgba(8, 10, 22, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+.ac-scroll-contain {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 .pt-safe {
   padding-top: var(--safe-top);
 }
 .pt-nav-bar {
-  padding-top: calc(0.5rem + var(--safe-top));
+  padding-top: var(--safe-top);
 }
 .pt-nav-safe {
   padding-top: var(--nav-clearance);
 }
-/* Pulls the Discover hero up to y = 0 behind FloatingNav & the h-11 sub-view tab row */
+/* Pulls the Discover hero up to y = 0 behind Top Nav & the sub-view tab row */
 .ac-under-subnav {
   margin-top: calc(var(--subnav-bottom) * -1);
 }
-/* Guarantees hero foreground copy always starts cleanly below the sub-view tab bar on iOS PWA & desktop */
+/* Guarantees hero foreground copy always starts cleanly below the sub-view tab bar on iOS/Android PWA & desktop */
 .pt-hero-safe {
-  padding-top: calc(var(--subnav-bottom) + 2rem);
+  padding-top: calc(var(--subnav-bottom) + 1.5rem);
 }
 .top-filter-drawer {
-  top: calc(var(--nav-clearance) - 0.375rem);
+  top: calc(3.25rem + var(--safe-top) + 0.375rem);
 }
 @media (min-width: 640px) {
   .pt-nav-bar {
     padding-top: calc(0.875rem + var(--safe-top));
   }
+  .pt-hero-safe {
+    padding-top: calc(var(--subnav-bottom) + 2rem);
+  }
+  .top-filter-drawer {
+    top: calc(var(--nav-clearance) - 0.375rem);
+  }
 }
 .pb-safe {
   padding-bottom: max(0.75rem, var(--safe-bottom));
 }
+.pb-safe-flush {
+  padding-bottom: var(--safe-bottom);
+}
 .mobile-page-pb {
-  padding-bottom: calc(6rem + var(--safe-bottom));
+  padding-bottom: calc(4.75rem + var(--safe-bottom));
 }
 .mobile-above-nav {
-  bottom: calc(5.25rem + var(--safe-bottom));
+  bottom: calc(4.5rem + var(--safe-bottom));
 }
 .modal-max-h {
-  max-height: calc(100dvh - var(--safe-top) - 1rem);
+  max-height: calc(100dvh - var(--safe-top) - 0.5rem);
 }
 
 /* Reduced motion: keep gentle opacity cues, collapse displacement/stagger/shimmer */
@@ -398,8 +430,9 @@
   background-color: #F5F7FC;
   color: #0F172A;
 }
-:root[data-theme='light'] .ac-glass {
-  background: rgba(255, 255, 255, 0.92);
+:root[data-theme='light'] .ac-glass,
+:root[data-theme='light'] .ac-mobile-bar {
+  background: rgba(255, 255, 255, 0.94);
   border-color: rgba(15, 23, 42, 0.12) !important;
   color: #0F172A;
 }

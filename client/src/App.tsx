@@ -124,9 +124,23 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = appearance?.profile_theme || 'midnight';
+    const theme = appearance?.profile_theme || 'midnight';
+    root.dataset.theme = theme;
     root.dataset.accent = appearance?.accent_color || 'violet';
     root.dataset.downloads = showLiveDownloads ? 'on' : 'off';
+
+    // Sync native iOS/Android PWA status bar color to match the active surface theme
+    const themeColorMap: Record<string, string> = {
+      midnight: '#060711',
+      obsidian: '#000000',
+      aurora: '#04141A',
+      slate: '#10151F',
+      light: '#F5F7FC',
+    };
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeColorMap[theme] || '#060711');
+    }
   }, [appearance, showLiveDownloads]);
 
   // Launch adaptive onboarding automatically once for brand-new users who have not completed it
@@ -674,8 +688,8 @@ export default function App() {
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
       else if (e.key === '3') setActiveTab('tiers');
-      else if (e.key === '4') setActiveTab('media');
-      else if (e.key === '5') setActiveTab('insights');
+      else if (e.key === '4') setActiveTab('insights');
+      else if (e.key === '5') setActiveTab('media');
       else if (e.key === '6') setActiveTab('add');
       else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -774,22 +788,22 @@ export default function App() {
         }}
       />
 
-      {/* Offline PWA & Pending Sync Banner */}
+      {/* Offline PWA & Pending Sync Banner (fixed overlay so it never breaks Discover hero flow) */}
       {(!isOnline || pendingOfflineCount > 0) && (
-        <div className="pt-nav-safe mx-auto max-w-6xl px-4 pb-1 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/30 bg-amber-500/12 px-4 py-2 text-xs text-amber-100">
+        <div className="top-filter-drawer pointer-events-none fixed inset-x-3 z-[32] mx-auto max-w-5xl sm:inset-x-6">
+          <div className="ac-glass-heavy pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 px-4 py-2 text-xs text-amber-100 shadow-lg">
             <span className="inline-flex items-center gap-2 font-medium">
               <WifiOff className="h-3.5 w-3.5 text-amber-300" />
               {!isOnline
-                ? `Offline mode — viewing cached library${pendingOfflineCount > 0 ? ` · ${pendingOfflineCount} change(s) queued` : ''}`
-                : `${pendingOfflineCount} offline change(s) waiting to sync`}
+                ? `Offline mode — cached library${pendingOfflineCount > 0 ? ` · ${pendingOfflineCount} queued` : ''}`
+                : `${pendingOfflineCount} offline change(s) ready to sync`}
             </span>
             {isOnline && pendingOfflineCount > 0 && (
               <button
                 type="button"
                 onClick={syncOfflineQueueNow}
                 disabled={syncingOffline}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-400/30"
+                className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
               >
                 <RefreshCw className={`h-3 w-3 ${syncingOffline ? 'animate-spin' : ''}`} />
                 {syncingOffline ? 'Syncing…' : 'Sync now'}

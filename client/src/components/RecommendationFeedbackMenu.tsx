@@ -15,7 +15,7 @@ const REASON_OPTIONS = [
   { code: 'not_my_genre', label: 'Not my genre' },
   { code: 'too_slow', label: 'Too slow' },
   { code: 'too_much_romance', label: 'Too much romance' },
-  { code: 'weak_character_dev', label: 'Not enough character dev' },
+  { code: 'weak_character_dev', label: 'Weak character dev' },
   { code: 'seen_similar', label: 'Seen something similar' },
   { code: 'not_interested_premise', label: 'Premise not for me' },
 ];
@@ -86,17 +86,18 @@ export function RecommendationFeedbackMenu({
     { type: 'interested', label: 'Interested', icon: ThumbsUp },
     { type: 'more_like_this', label: 'More like this', icon: Sparkles },
     { type: 'already_watched', label: 'Seen it', icon: Check },
-    { type: 'not_interested', label: 'Not interested', icon: ThumbsDown, negative: true },
-    { type: 'something_different', label: 'Different', icon: Shuffle, negative: true },
+    { type: 'not_interested', label: 'Not for me', icon: ThumbsDown, negative: true },
+    { type: 'something_different', label: 'Something different', icon: Shuffle, negative: true },
     { type: 'hide', label: 'Hide', icon: EyeOff },
   ];
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="space-y-3">
+      <div className={`grid gap-2 ${compact ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3'}`}>
         {actions.map((a) => {
           const Icon = a.icon;
           const active = currentFeedback === a.type;
+          const pending = pendingNegative === a.type;
           return (
             <button
               key={a.type}
@@ -109,41 +110,41 @@ export function RecommendationFeedbackMenu({
                   sendFeedback(a.type);
                 }
               }}
-              className={`ac-press inline-flex min-h-[32px] items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-colors ${
-                active
-                  ? 'bg-violet-500/35 text-white ring-violet-300/60'
-                  : 'bg-black/40 text-slate-300 ring-white/15 hover:bg-white/15 hover:text-white'
-              } ${compact ? 'px-2 text-[10px]' : ''}`}
+              className={`ac-press inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                active || pending
+                  ? 'border-violet-400/50 bg-violet-500/20 text-white'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07] hover:text-white'
+              }`}
             >
-              <Icon className="h-3 w-3" />
-              <span>{a.label}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{a.label}</span>
             </button>
           );
         })}
-
-        {currentFeedback && currentFeedbackId && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={undoFeedback}
-            className="ac-press inline-flex min-h-[32px] items-center gap-1 rounded-full bg-white/[0.06] px-2.5 text-[11px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30 hover:bg-amber-500/20"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Undo
-          </button>
-        )}
       </div>
 
+      {currentFeedback && currentFeedbackId && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={undoFeedback}
+          className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.08] hover:text-white"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Undo previous feedback
+        </button>
+      )}
+
       {pendingNegative && (
-        <div className="rounded-xl border border-white/[0.10] bg-[#0E1124]/95 p-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-300">
-            <span className="font-semibold">Why? (Optional — teaches the engine)</span>
+        <div className="space-y-2.5 rounded-xl border border-white/[0.09] bg-white/[0.02] p-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-slate-200">Optional reason (teaches your taste profile)</span>
             <button
               type="button"
               onClick={() => sendFeedback(pendingNegative, '')}
-              className="text-[10px] font-bold text-violet-300 hover:text-violet-200"
+              className="shrink-0 text-xs font-medium text-violet-300 hover:text-violet-200"
             >
-              Skip reason
+              Skip
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -153,7 +154,7 @@ export function RecommendationFeedbackMenu({
                 type="button"
                 disabled={busy}
                 onClick={() => sendFeedback(pendingNegative, r.code)}
-                className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-white"
+                className="ac-press min-h-[34px] rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-200 hover:border-rose-400/35 hover:bg-rose-500/15 hover:text-white"
               >
                 {r.label}
               </button>
@@ -162,7 +163,7 @@ export function RecommendationFeedbackMenu({
         </div>
       )}
 
-      {error && <p className="text-[11px] text-rose-300">{error}</p>}
+      {error && <p className="text-xs text-rose-300">{error}</p>}
     </div>
   );
 }

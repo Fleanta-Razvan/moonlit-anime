@@ -21,13 +21,13 @@ interface Props {
 type WatchOrderMode = 'recommended' | 'mainStory' | 'release' | 'chronological';
 
 const RELATION_COLORS: Record<string, string> = {
-  PREQUEL: '#38bdf8',
+  PREQUEL: '#94a3b8',
   SEQUEL: '#a78bfa',
-  SIDE_STORY: '#fbbf24',
-  SPIN_OFF: '#f472b6',
-  PARENT: '#34d399',
-  ALTERNATIVE: '#fb923c',
-  SUMMARY: '#94a3b8',
+  SIDE_STORY: '#64748b',
+  SPIN_OFF: '#64748b',
+  PARENT: '#a78bfa',
+  ALTERNATIVE: '#64748b',
+  SUMMARY: '#475569',
 };
 
 export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
@@ -61,7 +61,6 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
     });
   }, [nodes, rootId, hideSideBranches, activeRelFilter]);
 
-  // Deterministic radial / timeline hybrid layout
   const positioned = useMemo(() => {
     const cx = 340;
     const cy = 175;
@@ -81,7 +80,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
       out.set(n.anilist_id, { x: cx + 180 + (i % 2) * 40, y: cy - 60 + i * 72, node: n });
     });
     side.forEach((n, i) => {
-      const angle = (Math.PI * 0.25) + (i / Math.max(1, side.length)) * Math.PI * 1.5;
+      const angle = Math.PI * 0.25 + (i / Math.max(1, side.length)) * Math.PI * 1.5;
       const r = 145 + (i % 2) * 38;
       out.set(n.anilist_id, { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * (r * 0.65), node: n });
     });
@@ -140,53 +139,51 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
     }
   };
 
-  const activeWatchOrder =
-    data.watchOrders?.[orderMode] || data.watchOrder || [];
-
+  const activeWatchOrder = data.watchOrders?.[orderMode] || data.watchOrder || [];
   const missingPreds = data.alerts?.missingPredecessors || [];
   const unwatchedSeqs = data.alerts?.unwatchedSequels || [];
 
   return (
     <div className="space-y-4">
-      {/* Missing Predecessor / Unwatched Sequel Alerts */}
+      {/* Quiet Alerts */}
       {(missingPreds.length > 0 || unwatchedSeqs.length > 0) && (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2.5 sm:grid-cols-2">
           {missingPreds.length > 0 && (
-            <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5 text-xs text-amber-100">
-              <div className="flex items-center gap-1.5 font-bold text-amber-200">
-                <AlertTriangle className="h-3.5 w-3.5" /> Missing Predecessor
+            <div className="rounded-xl border border-amber-400/20 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs text-amber-100">
+              <div className="flex items-center gap-1.5 font-medium text-amber-200">
+                <AlertTriangle className="h-3.5 w-3.5" /> Missing predecessor
               </div>
-              <p className="mt-1 text-[11px]">
-                Consider watching <strong>{missingPreds[0].title}</strong> first.
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                Consider watching <strong className="text-white">{missingPreds[0].title}</strong> first.
               </p>
             </div>
           )}
           {unwatchedSeqs.length > 0 && (
-            <div className="rounded-xl border border-violet-400/30 bg-violet-500/10 p-2.5 text-xs text-violet-100">
-              <div className="font-bold text-violet-200">Unwatched Sequel Available</div>
-              <p className="mt-1 text-[11px]">
-                Continue the story with <strong>{unwatchedSeqs[0].title}</strong>.
+            <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-2.5 text-xs text-slate-200">
+              <div className="font-medium text-violet-300">Unwatched sequel</div>
+              <p className="mt-0.5 text-[11px] text-slate-300">
+                Continue with <strong className="text-white">{unwatchedSeqs[0].title}</strong>.
               </p>
             </div>
           )}
         </div>
       )}
 
-      {/* Interactive Pan/Zoom Controls & Relation Filter */}
+      {/* Filter & Zoom Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1">
+        <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto">
           {relationTypes.slice(0, 6).map((rt) => (
             <button
               key={rt}
               type="button"
               onClick={() => setActiveRelFilter(rt)}
-              className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition-colors ${
+              className={`ac-press shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
                 activeRelFilter === rt
-                  ? 'bg-violet-500/30 text-white ring-1 ring-violet-400/50'
-                  : 'bg-white/[0.05] text-slate-400 hover:text-white'
+                  ? 'bg-white/[0.14] text-white'
+                  : 'bg-white/[0.03] text-slate-400 hover:text-white'
               }`}
             >
-              {rt.replace(/_/g, ' ')}
+              {rt === 'ALL' ? 'All' : rt.toLowerCase().replace(/_/g, ' ')}
             </button>
           ))}
         </div>
@@ -194,17 +191,17 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
           <button
             type="button"
             onClick={() => setHideSideBranches((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
-            title="Collapse side branches"
+            className="ac-press inline-flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
+            title="Toggle side stories"
           >
             {hideSideBranches ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-            {hideSideBranches ? 'Show Sides' : 'Main Only'}
+            {hideSideBranches ? 'Show sides' : 'Main only'}
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
             aria-label="Zoom in"
-            className="rounded-full bg-white/[0.06] p-1.5 text-slate-300 hover:text-white"
+            className="ac-press rounded-lg bg-white/[0.05] p-1.5 text-slate-300 hover:text-white"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -212,7 +209,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
             type="button"
             onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
             aria-label="Zoom out"
-            className="rounded-full bg-white/[0.06] p-1.5 text-slate-300 hover:text-white"
+            className="ac-press rounded-lg bg-white/[0.05] p-1.5 text-slate-300 hover:text-white"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -223,23 +220,27 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
               setPan({ x: 0, y: 0 });
               setSelectedId(rootId || null);
             }}
-            aria-label="Return to root anime"
-            className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold text-slate-300 hover:text-white"
+            aria-label="Reset view"
+            className="ac-press inline-flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
           >
-            <RotateCcw className="h-3 w-3" /> Root
+            <RotateCcw className="h-3 w-3" /> Reset
           </button>
         </div>
       </div>
 
-      {/* Interactive SVG Canvas */}
+      {/* Touch-Safe Interactive SVG Viewport (touch-action: none prevents modal scroll conflict) */}
       <div
-        onPointerDown={(e) => setDragging({ x: e.clientX - pan.x, y: e.clientY - pan.y })}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDragging({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+        }}
         onPointerMove={(e) => {
           if (dragging) setPan({ x: e.clientX - dragging.x, y: e.clientY - dragging.y });
         }}
         onPointerUp={() => setDragging(null)}
-        onPointerLeave={() => setDragging(null)}
-        className="relative h-[300px] w-full cursor-grab overflow-hidden rounded-2xl border border-white/[0.08] bg-[#070917] active:cursor-grabbing"
+        onPointerCancel={() => setDragging(null)}
+        style={{ touchAction: 'none' }}
+        className="relative h-[260px] w-full cursor-grab overflow-hidden rounded-xl border border-white/[0.08] bg-[#070917] active:cursor-grabbing sm:h-[310px]"
       >
         <svg viewBox="0 0 680 350" className="h-full w-full select-none">
           <g transform={`translate(${pan.x} ${pan.y}) scale(${zoom})`}>
@@ -247,7 +248,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
               const s = positioned.get(edge.source);
               const t = positioned.get(edge.target);
               if (!s || !t) return null;
-              const stroke = RELATION_COLORS[edge.relation_type] || '#64748b';
+              const stroke = RELATION_COLORS[edge.relation_type] || '#475569';
               return (
                 <g key={edge.id}>
                   <line
@@ -256,13 +257,13 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                     x2={t.x}
                     y2={t.y}
                     stroke={stroke}
-                    strokeOpacity={0.5}
-                    strokeWidth={1.8}
+                    strokeOpacity={0.45}
+                    strokeWidth={1.5}
                     strokeDasharray={edge.relation_type === 'SIDE_STORY' ? '4 3' : undefined}
                   />
                   <text
                     x={(s.x + t.x) / 2}
-                    y={(s.y + t.y) / 2 - 4}
+                    y={(s.y + t.y) / 2 - 5}
                     fill="#94a3b8"
                     fontSize="8.5"
                     textAnchor="middle"
@@ -276,13 +277,13 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
             {Array.from(positioned.values()).map(({ x, y, node }) => {
               const isSelected = node.anilist_id === selectedNode?.anilist_id;
               const isRoot = node.anilist_id === rootId || node.is_root;
-              const statusColor =
+              const dotColor =
                 node.local_watch_status === 'completed'
-                  ? '#10b981'
+                  ? '#34d399'
                   : node.local_watch_status === 'watching'
-                  ? '#38bdf8'
-                  : node.in_library
                   ? '#a78bfa'
+                  : node.in_library
+                  ? '#cbd5e1'
                   : '#475569';
               return (
                 <g
@@ -299,13 +300,13 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                     y={-22}
                     width={136}
                     height={44}
-                    rx={12}
-                    fill={isRoot ? '#1e1b4b' : '#111428'}
-                    stroke={isSelected ? '#c4b5fd' : statusColor}
-                    strokeWidth={isSelected ? 2.2 : 1.3}
+                    rx={10}
+                    fill={isRoot ? '#161933' : '#0E1124'}
+                    stroke={isSelected ? '#a78bfa' : 'rgba(255,255,255,0.14)'}
+                    strokeWidth={isSelected ? 1.8 : 1}
                   />
-                  <circle cx={-54} cy={0} r={4.5} fill={statusColor} />
-                  <text x={-42} y={-3} fill="#f8fafc" fontSize="9.5" fontWeight="700">
+                  <circle cx={-54} cy={0} r={4} fill={dotColor} />
+                  <text x={-42} y={-3} fill="#f8fafc" fontSize="9.5" fontWeight="600">
                     {node.title.length > 17 ? `${node.title.slice(0, 16)}…` : node.title}
                   </text>
                   <text x={-42} y={11} fill="#94a3b8" fontSize="8">
@@ -317,15 +318,15 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
           </g>
         </svg>
         {data.graph?.truncated && (
-          <span className="absolute bottom-2 right-2 rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] text-slate-300">
-            Capped at {data.graph.maxNodes} nodes for readability
+          <span className="absolute bottom-2 right-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] text-slate-400">
+            Showing top {data.graph.maxNodes} entries
           </span>
         )}
       </div>
 
       {/* Selected Node Inspector */}
       {selectedNode && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.09] bg-white/[0.03] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {selectedNode.poster_url && (
               <img
@@ -335,7 +336,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
               />
             )}
             <div className="min-w-0">
-              <div className="truncate text-xs font-bold text-white">{selectedNode.title}</div>
+              <div className="truncate text-xs font-semibold text-white">{selectedNode.title}</div>
               <div className="text-[11px] text-slate-400">
                 <span className="text-violet-300">{selectedNode.relation_label}</span>
                 {selectedNode.format ? ` · ${selectedNode.format}` : ''}
@@ -343,7 +344,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                 {selectedNode.episodes ? ` · ${selectedNode.episodes} eps` : ''}
               </div>
               {selectedNode.order_reason && (
-                <div className="mt-0.5 text-[10px] text-slate-400">{selectedNode.order_reason}</div>
+                <div className="mt-0.5 text-[11px] text-slate-400">{selectedNode.order_reason}</div>
               )}
             </div>
           </div>
@@ -352,7 +353,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
               type="button"
               disabled={busyId === selectedNode.anilist_id}
               onClick={() => handleExpandNode(selectedNode.anilist_id)}
-              className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.14]"
+              className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.12]"
             >
               <Expand className="h-3 w-3" /> Expand
             </button>
@@ -362,7 +363,7 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                   type="button"
                   disabled={busyId === selectedNode.anilist_id}
                   onClick={() => handleQuickAdd(selectedNode, 'wishlist')}
-                  className="inline-flex items-center gap-1 rounded-full bg-violet-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-violet-400"
+                  className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white px-3 text-xs font-semibold text-[#060711] hover:bg-slate-200"
                 >
                   <Plus className="h-3 w-3" /> Watchlist
                 </button>
@@ -370,14 +371,14 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                   type="button"
                   disabled={busyId === selectedNode.anilist_id}
                   onClick={() => handleQuickAdd(selectedNode, 'completed')}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                  className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.12]"
                 >
                   <CheckCircle2 className="h-3 w-3" /> Watched
                 </button>
               </>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[10px] font-bold text-emerald-200">
-                <CheckCircle2 className="h-3 w-3" />
+              <span className="inline-flex items-center gap-1 font-mono text-xs text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
                 {selectedNode.local_tier || selectedNode.local_watch_status}
               </span>
             )}
@@ -385,19 +386,17 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
         </div>
       )}
 
-      {feedbackMsg && <p className="text-xs text-emerald-300">{feedbackMsg}</p>}
+      {feedbackMsg && <p className="text-xs text-slate-300">{feedbackMsg}</p>}
 
-      {/* 4-Mode Grounded Watch-Order Intelligence */}
-      <div className="space-y-2.5">
+      {/* Watch-Order Timeline */}
+      <div className="space-y-3 border-t border-white/[0.07] pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Watch Order Intelligence
-          </span>
-          <div className="flex flex-wrap gap-1">
+          <span className="text-xs font-medium text-slate-400">Watch order</span>
+          <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-white/[0.02] p-0.5">
             {(
               [
                 { id: 'recommended', label: 'Recommended' },
-                { id: 'mainStory', label: 'Main Story' },
+                { id: 'mainStory', label: 'Main story' },
                 { id: 'release', label: 'Release' },
                 { id: 'chronological', label: 'Chronological' },
               ] as const
@@ -406,10 +405,8 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                 key={m.id}
                 type="button"
                 onClick={() => setOrderMode(m.id)}
-                className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                  orderMode === m.id
-                    ? 'bg-violet-500/30 text-white'
-                    : 'bg-white/[0.05] text-slate-400 hover:text-white'
+                className={`ac-press shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  orderMode === m.id ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {m.label}
@@ -418,14 +415,14 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-white/[0.02]">
           {activeWatchOrder.map((node, idx) => (
             <div
               key={`${orderMode}-${node.anilist_id}-${idx}`}
               onClick={() => setSelectedId(node.anilist_id)}
-              className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5 hover:bg-white/[0.05]"
+              className="flex cursor-pointer items-center gap-3 p-3 transition-colors hover:bg-white/[0.04]"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-500/20 text-[11px] font-bold text-violet-200 tabular-nums">
+              <span className="w-5 shrink-0 text-center font-mono text-xs text-slate-400 tabular-nums">
                 {idx + 1}
               </span>
               {node.poster_url && (
@@ -433,22 +430,20 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate text-xs font-bold text-white">{node.title}</span>
+                  <span className="truncate text-xs font-medium text-white">{node.title}</span>
                   {node.order_confidence === 'uncertain' && (
-                    <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200">
-                      Optional / Placement Uncertain
-                    </span>
+                    <span className="text-[10px] text-amber-300">· Optional</span>
                   )}
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] text-slate-400">
                   <span className="text-violet-300">{node.relation_label}</span>
                   {node.year ? ` · ${node.year}` : ''}
                   {node.order_reason ? ` · ${node.order_reason}` : ''}
                 </div>
               </div>
               {node.in_library ? (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200">
-                  <CheckCircle2 className="h-3 w-3" />
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
                   {node.local_tier || node.local_watch_status}
                 </span>
               ) : (
@@ -458,9 +453,9 @@ export function FranchiseGraphCanvas({ data, onUpdated }: Props) {
                     e.stopPropagation();
                     handleQuickAdd(node, 'wishlist');
                   }}
-                  className="shrink-0 rounded-full bg-white/[0.08] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-violet-500"
+                  className="ac-press shrink-0 rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/[0.15]"
                 >
-                  + Watchlist
+                  + Add
                 </button>
               )}
             </div>

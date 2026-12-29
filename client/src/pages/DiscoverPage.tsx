@@ -35,6 +35,7 @@ import { SeasonalChartsView } from '../components/SeasonalChartsView';
 import { NaturalDiscoveryBar } from '../components/NaturalDiscoveryBar';
 import { RecommendationExplanationDrawer } from '../components/RecommendationExplanationDrawer';
 import { RecommendationFeedbackMenu } from '../components/RecommendationFeedbackMenu';
+import { SheetModal } from '../components/SheetModal';
 import type { NavTab } from '../components/FloatingNav';
 
 export type DiscoverSubView = 'for_you' | 'discover_new' | 'seasonal' | 'calendar';
@@ -146,6 +147,7 @@ export function DiscoverPage({
   const [justLoggedId, setJustLoggedId] = useState<number | null>(null);
   const [watchPulse, setWatchPulse] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [whyOpen, setWhyOpen] = useState(false);
 
   useEffect(() => {
     api
@@ -229,11 +231,11 @@ export function DiscoverPage({
 
       {/* Sub-view tabs sit at the same spot in every view, so switching never moves them */}
       <div className="pt-nav-safe relative z-20 mx-auto max-w-6xl px-4 sm:px-6">
-        <div className="flex h-11 items-center">
+        <div className="flex h-10 items-center sm:h-11">
           <div
             role="tablist"
             aria-label="Discover sections"
-            className="ac-glass grid w-full grid-cols-4 gap-0.5 rounded-full border border-white/[0.11] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)] sm:inline-flex sm:w-auto sm:items-center sm:gap-1"
+            className="ac-glass grid w-full grid-cols-4 gap-0.5 rounded-xl border border-white/[0.09] p-1 sm:inline-flex sm:w-auto sm:items-center sm:gap-1 sm:rounded-full"
           >
             {(
               [
@@ -252,7 +254,7 @@ export function DiscoverPage({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onChangeSubView(sv.id)}
-                  className={`ac-press relative isolate inline-flex min-h-[34px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-1.5 text-[11px] font-semibold transition-colors duration-150 sm:min-h-[36px] sm:px-3.5 sm:text-xs ${
+                  className={`ac-press relative isolate inline-flex min-h-[32px] min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 text-xs font-medium transition-colors duration-150 sm:min-h-[36px] sm:rounded-full sm:px-3.5 ${
                     active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
@@ -260,7 +262,7 @@ export function DiscoverPage({
                     <m.span
                       layoutId="discover-sub-pill"
                       transition={SPRING_PILL}
-                      className="absolute inset-0 z-0 rounded-full bg-white/[0.14] ring-1 ring-inset ring-white/[0.16]"
+                      className="absolute inset-0 z-0 rounded-lg bg-white/[0.12] ring-1 ring-inset ring-white/[0.14] sm:rounded-full"
                     />
                   )}
                   <Icon className="relative z-10 hidden h-3.5 w-3.5 shrink-0 sm:block" />
@@ -281,11 +283,11 @@ export function DiscoverPage({
         </div>
       </div>
 
-      {/* === FULL-BLEED APPLE TV / PLEX CINEMA HERO (FOR YOU) === */}
+      {/* === FULL-BLEED CINEMA HERO (FOR YOU) === */}
       {subView === 'for_you' && (
         <section className="ac-under-subnav relative w-full overflow-hidden">
           {pick ? (
-            <div className="relative min-h-[540px] w-full sm:min-h-[600px] lg:min-h-[650px]">
+            <div className="relative min-h-[70svh] w-full sm:min-h-[590px] lg:min-h-[640px]">
               {/* Overlapping Full-Bleed Artwork Layer */}
               <AnimatePresence mode="popLayout" initial={false}>
                 <m.div
@@ -300,19 +302,19 @@ export function DiscoverPage({
                     <img
                       src={pick.banner_url || pick.poster_url || ''}
                       alt=""
-                      className="h-full w-full object-cover object-center opacity-55 sm:object-[center_24%] sm:opacity-65"
+                      className="h-full w-full object-cover object-center opacity-60 sm:object-[center_24%] sm:opacity-70"
                     />
                   )}
                   {/* Seamless Cinematic Vignette Melting Into Active Surface Theme */}
-                  <div className="absolute inset-x-0 top-0 h-52 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/45" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/72 to-transparent sm:via-canvas/55" />
+                  <div className="absolute inset-x-0 top-0 h-44 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/30" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/70 to-transparent sm:via-canvas/50" />
                   <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-canvas to-transparent" />
                 </m.div>
               </AnimatePresence>
 
-              {/* Hero Content Container — Guaranteed Clearance Below Sub-View Bar on All iOS/Android PWAs */}
-              <div className="pt-hero-safe relative mx-auto flex min-h-[540px] max-w-6xl flex-col justify-end px-4 pb-10 sm:min-h-[600px] sm:px-6 sm:pb-14 lg:min-h-[650px]">
+              {/* Hero Content Container — Clean Streaming Framing */}
+              <div className="pt-hero-safe relative mx-auto flex min-h-[70svh] max-w-6xl flex-col justify-end px-4 pb-8 sm:min-h-[590px] sm:px-6 sm:pb-14 lg:min-h-[640px]">
                 {/* Mobile swipeable hero foreground (1:1 horizontal gesture, never blocks vertical scroll) */}
                 <m.div
                   key={`hero-copy-${pick.id}`}
@@ -325,57 +327,53 @@ export function DiscoverPage({
                     else if (info.offset.x < -85 || info.velocity.x < -500) onSkip(pick);
                   }}
                   style={{ touchAction: 'pan-y' }}
-                  className="max-w-2xl space-y-4"
+                  className="max-w-xl space-y-3.5"
                 >
-                  {/* Minimal Kicker Line */}
+                  {/* Quiet Kicker Line */}
                   <m.div
-                    initial={reduce ? false : { opacity: 0, y: 8 }}
+                    initial={reduce ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.22, ease: EASE_OUT }}
-                    className="flex flex-wrap items-center gap-2.5 text-[11px] font-bold uppercase tracking-[0.16em]"
+                    transition={{ duration: 0.2, ease: EASE_OUT }}
+                    className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300"
                   >
-                    <span className="text-violet-300">Tonight&apos;s Pick</span>
-                    <span className="h-1 w-1 rounded-full bg-white/30" />
-                    <span className="text-white tabular-nums">{pick.match_score}% Match</span>
+                    <span className="text-violet-300">Tonight&apos;s pick</span>
+                    <span className="text-white/30">·</span>
+                    <span className="font-mono text-white tabular-nums">{pick.match_score}% match</span>
                     {pick.plex_available && (
                       <>
-                        <span className="h-1 w-1 rounded-full bg-white/30" />
+                        <span className="text-white/30">·</span>
                         <span className="inline-flex items-center gap-1 text-amber-300">
-                          <Tv className="h-3 w-3" /> On Plex
+                          <Tv className="h-3 w-3" /> Plex
                         </span>
                       </>
                     )}
                     {pick.jellyfin_available && (
                       <>
-                        <span className="h-1 w-1 rounded-full bg-white/30" />
-                        <span className="inline-flex items-center gap-1 text-purple-300">
-                          <Tv className="h-3 w-3" /> On Jellyfin
+                        <span className="text-white/30">·</span>
+                        <span className="inline-flex items-center gap-1 text-violet-200">
+                          <Tv className="h-3 w-3" /> Jellyfin
                         </span>
                       </>
                     )}
-                    {isValidating && (
-                      <span className="text-[10px] font-medium normal-case tracking-normal text-slate-400">
-                        · Updating…
-                      </span>
-                    )}
+                    {isValidating && <span className="text-slate-400">· Updating…</span>}
                   </m.div>
 
-                  {/* Lead Element: Bold Cinema Title */}
+                  {/* Lead Element: Clean Cinema Title */}
                   <m.h1
-                    initial={reduce ? false : { opacity: 0, y: 12 }}
+                    initial={reduce ? false : { opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.28, ease: EASE_OUT }}
-                    className="font-display text-3xl font-extrabold leading-[1.06] tracking-tight text-white drop-shadow-[0_6px_28px_rgba(0,0,0,0.65)] sm:text-5xl lg:text-[54px]"
+                    transition={{ duration: 0.26, ease: EASE_OUT }}
+                    className="font-display text-3xl font-bold leading-[1.08] tracking-tight text-white drop-shadow-[0_6px_24px_rgba(0,0,0,0.6)] sm:text-5xl lg:text-[52px]"
                   >
                     {pick.title}
                   </m.h1>
 
                   {/* 1-Line Clean Metadata */}
                   <m.div
-                    initial={reduce ? false : { opacity: 0, y: 8 }}
+                    initial={reduce ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.24, delay: reduce ? 0 : 0.04, ease: EASE_OUT }}
-                    className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-slate-200/90 tabular-nums sm:text-sm"
+                    transition={{ duration: 0.22, delay: reduce ? 0 : 0.04, ease: EASE_OUT }}
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-200/90 tabular-nums sm:text-sm"
                   >
                     {metadataParts.map((part, idx) => (
                       <React.Fragment key={`${part}-${idx}`}>
@@ -385,40 +383,23 @@ export function DiscoverPage({
                     ))}
                   </m.div>
 
-                  {/* 1-Line Match Summary + Progressive-Disclosure Explanation Drawer */}
+                  {/* 1 Quiet Grounded Reason Sentence */}
                   <m.p
-                    initial={reduce ? false : { opacity: 0, y: 8 }}
+                    initial={reduce ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.24, delay: reduce ? 0 : 0.07, ease: EASE_OUT }}
-                    className="line-clamp-2 max-w-xl text-sm leading-relaxed text-slate-300/95 sm:text-[15px]"
+                    transition={{ duration: 0.22, delay: reduce ? 0 : 0.07, ease: EASE_OUT }}
+                    className="line-clamp-2 max-w-lg text-sm leading-relaxed text-slate-300/95"
                   >
                     {pick.recommendation_explanation?.narrative ||
                       pick.recommendation_explanation?.why_selected ||
                       pick.why_it_fits}
                   </m.p>
 
-                  <RecommendationExplanationDrawer
-                    explanation={pick.recommendation_explanation}
-                    matchScore={pick.match_score}
-                    compact
-                  />
-
-                  {/* Rich Recommendation Feedback Loop (Actions + Optional Reason + Undo) */}
-                  <RecommendationFeedbackMenu
-                    animeId={pick.id}
-                    anilistId={pick.anilist_id}
-                    title={pick.title}
-                    currentFeedback={pick.recommendation_explanation?.user_feedback}
-                    currentFeedbackId={pick.recommendation_explanation?.user_feedback_id}
-                    onChanged={onRefreshAll}
-                    compact
-                  />
-
-                  {/* Clean Action Row: Watch Now (Von Restorff primary) + Next + Details + Subtle Drop */}
+                  {/* Uncluttered Streaming Action Row */}
                   <m.div
-                    initial={reduce ? false : { opacity: 0, y: 8 }}
+                    initial={reduce ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.24, delay: reduce ? 0 : 0.1, ease: EASE_OUT }}
+                    transition={{ duration: 0.22, delay: reduce ? 0 : 0.1, ease: EASE_OUT }}
                     className="flex flex-wrap items-center gap-2 pt-2 sm:gap-2.5"
                   >
                     <button
@@ -428,18 +409,18 @@ export function DiscoverPage({
                         window.setTimeout(() => setWatchPulse(false), 300);
                         onWatchNow(pick);
                       }}
-                      className={`ac-press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-white px-5 text-sm sm:px-7 font-bold text-[#060711] shadow-[0_14px_34px_rgba(255,255,255,0.16)] hover:bg-slate-100 ${
+                      className={`ac-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-[#060711] shadow-[0_12px_30px_rgba(0,0,0,0.35)] hover:bg-slate-100 sm:px-6 ${
                         watchPulse ? 'ac-pulse-confirm' : ''
                       }`}
                     >
                       <Play className="h-4 w-4 fill-current" />
-                      {pick.watch_status === 'watching' ? 'Continue' : 'Watch Now'}
+                      {pick.watch_status === 'watching' ? 'Continue' : 'Watch now'}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onSkip(pick)}
-                      className="ac-press ac-glass inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-white/[0.14] px-4 text-sm font-semibold text-white sm:px-5 hover:bg-white/[0.12]"
+                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border border-white/[0.14] px-4 text-sm font-medium text-white hover:bg-white/[0.12] sm:px-5"
                     >
                       <SkipForward className="h-4 w-4" />
                       Next
@@ -447,11 +428,21 @@ export function DiscoverPage({
 
                     <button
                       type="button"
+                      onClick={() => setWhyOpen(true)}
+                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/[0.12] px-3.5 text-sm font-medium text-slate-200 hover:bg-white/[0.12] hover:text-white sm:px-4"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                      <span>Why?</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onOpenDetail(pick)}
-                      className="ac-press ac-glass inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-white/[0.12] w-12 sm:w-auto sm:px-5 text-sm font-semibold text-slate-200 hover:bg-white/[0.12] hover:text-white"
+                      aria-label={`Details for ${pick.title}`}
+                      title="Full details"
+                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.12] text-slate-200 hover:bg-white/[0.12] hover:text-white"
                     >
                       <Info className="h-4 w-4" />
-                      <span className="sr-only sm:not-sr-only">Details</span>
                     </button>
 
                     <button
@@ -459,7 +450,7 @@ export function DiscoverPage({
                       onClick={() => onOpenDrop(pick)}
                       aria-label={`Drop ${pick.title}`}
                       title="Drop & teach engine (D)"
-                      className="ac-press ac-glass inline-flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.10] text-slate-300 hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
+                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.10] text-slate-300 hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
                     >
                       <ThumbsDown className="h-4 w-4" />
                     </button>
@@ -818,6 +809,66 @@ export function DiscoverPage({
           </div>
         )}
       </div>
+
+      {/* Progressive-Disclosure "Why this pick?" & Feedback Sheet */}
+      {pick && (
+        <SheetModal
+          open={whyOpen}
+          onClose={() => setWhyOpen(false)}
+          ariaLabel={`Why ${pick.title} was recommended`}
+          maxWidthClass="max-w-xl"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-violet-300">Recommendation breakdown</div>
+              <h2 className="truncate font-display text-lg font-bold text-white">{pick.title}</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWhyOpen(false)}
+              aria-label="Close explanation"
+              className="ac-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="ac-scroll-contain pb-safe flex-1 space-y-6 overflow-y-auto px-5 py-5">
+            <RecommendationExplanationDrawer
+              explanation={pick.recommendation_explanation}
+              matchScore={pick.match_score}
+              embedded
+            />
+
+            <div className="space-y-2.5 border-t border-white/[0.08] pt-5">
+              <div className="text-xs font-medium text-slate-400">Tune future recommendations</div>
+              <RecommendationFeedbackMenu
+                animeId={pick.id}
+                anilistId={pick.anilist_id}
+                title={pick.title}
+                currentFeedback={pick.recommendation_explanation?.user_feedback}
+                currentFeedbackId={pick.recommendation_explanation?.user_feedback_id}
+                onChanged={() => {
+                  onRefreshAll();
+                }}
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setWhyOpen(false);
+                  onOpenDetail(pick);
+                }}
+                className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200"
+              >
+                Open full details
+              </button>
+            </div>
+          </div>
+        </SheetModal>
+      )}
     </div>
   );
 }

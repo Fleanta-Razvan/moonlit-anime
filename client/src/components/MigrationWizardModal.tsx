@@ -115,13 +115,13 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
       ariaLabel="AniList & MyAnimeList Migration Wizard"
       maxWidthClass="max-w-3xl"
     >
-      <div className="flex max-h-[88dvh] flex-col">
-        <div className="border-b border-white/[0.08] px-5 py-4">
-          <div className="flex items-center justify-between">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 border-b border-white/[0.08] px-5 py-4">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-white">AniList / MyAnimeList Migration Wizard</h2>
-              <p className="text-[11px] text-slate-400">
-                Step {step} of 4 · Preserves ratings, progress, dates, rewatches, notes, tags &amp; custom lists
+              <h2 className="font-display text-base font-semibold text-white">Library migration</h2>
+              <p className="text-xs text-slate-400">
+                Step {step} of 4 · Preserves ratings, progress, dates, rewatches, notes &amp; custom lists
               </p>
             </div>
             <button
@@ -130,14 +130,14 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
                 resetAll();
                 onClose();
               }}
-              className="rounded-full bg-white/[0.06] px-3 py-1 text-xs font-semibold text-slate-300 hover:text-white"
+              className="ac-press rounded-full bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.12] hover:text-white"
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+        <div className="ac-scroll-contain flex-1 space-y-4 overflow-y-auto px-5 py-5">
           {error && (
             <div className="rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
               {error}
@@ -331,7 +331,7 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
                                 [key]: e.target.value,
                               }))
                             }
-                            className="rounded-lg border border-white/15 bg-[#12152a] px-2 py-1 text-[11px] text-white"
+                            className="ac-select rounded-lg border border-white/[0.10] bg-[#12152a] px-2.5 py-1.5 text-xs text-white"
                           >
                             <option value="merge_safe">Merge Safe</option>
                             <option value="prefer_imported">Prefer Imported</option>
@@ -390,13 +390,13 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/[0.08] px-5 py-3.5">
+        {/* Safe-area-aware Footer */}
+        <div className="pb-safe flex shrink-0 items-center justify-between border-t border-white/[0.08] px-5 pt-3.5">
           {step > 1 && step < 4 ? (
             <button
               type="button"
               onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : 1))}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.06] px-4 text-xs font-semibold text-slate-200"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white/[0.06] px-4 text-xs font-medium text-slate-200 hover:bg-white/[0.12]"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
@@ -408,9 +408,9 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
             <button
               type="button"
               onClick={() => setStep(2)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-500 px-5 text-xs font-bold text-white hover:bg-violet-400"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200"
             >
-              Next <ArrowRight className="h-3.5 w-3.5" />
+              Continue <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
           {step === 2 && (
@@ -418,9 +418,9 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
               type="button"
               disabled={busy}
               onClick={handleLoadAndPreview}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-500 px-5 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-45"
             >
-              {busy ? 'Analyzing…' : 'Preview Migration'} <ArrowRight className="h-3.5 w-3.5" />
+              {busy ? 'Analyzing…' : 'Preview migration'} <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
           {step === 3 && (
@@ -428,9 +428,9 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
               type="button"
               disabled={busy}
               onClick={handleExecuteImport}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-500 px-5 text-xs font-bold text-[#060711] hover:bg-emerald-400 disabled:opacity-50"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-45"
             >
-              {busy ? 'Migrating…' : 'Run Safe Migration'}
+              {busy ? 'Migrating…' : 'Run safe migration'}
             </button>
           )}
           {step === 4 && (
@@ -440,7 +440,7 @@ export function MigrationWizardModal({ open, onClose, onImported }: Props) {
                 resetAll();
                 onClose();
               }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-bold text-[#060711]"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200"
             >
               Done
             </button>

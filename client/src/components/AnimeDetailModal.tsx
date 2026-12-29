@@ -452,7 +452,7 @@ export function AnimeDetailModal({
           </button>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto">
+        <div className="ac-scroll-contain flex-1 overflow-y-auto">
           {/* Editorial Cinema Header */}
           <div className="relative min-h-[224px] overflow-hidden bg-[#060711]">
             {(anime.banner_url || anime.poster_url) && (

@@ -1,18 +1,13 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
-  Sparkles,
   Upload,
-  Heart,
-  Sliders,
-  ShieldAlert,
-  Star,
-  CheckCircle2,
   ArrowLeft,
   ArrowRight,
   Search,
   Plus,
   X,
   SkipForward,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../api';
 import type { OnboardingStateResponse, OnboardingRecItem, ExternalSearchResult } from '../types';
@@ -27,13 +22,13 @@ interface Props {
 }
 
 const STEPS = [
-  { num: 1, key: 'welcome', label: 'Welcome', icon: Sparkles },
-  { num: 2, key: 'import', label: 'Import', icon: Upload },
-  { num: 3, key: 'favorites', label: 'Favorites', icon: Heart },
-  { num: 4, key: 'preferences', label: 'Taste', icon: Sliders },
-  { num: 5, key: 'dislikes', label: 'Avoid', icon: ShieldAlert },
-  { num: 6, key: 'calibration', label: 'Calibrate', icon: Star },
-  { num: 7, key: 'recommendations', label: 'First Picks', icon: CheckCircle2 },
+  { num: 1, key: 'welcome', label: 'Welcome' },
+  { num: 2, key: 'import', label: 'Import' },
+  { num: 3, key: 'favorites', label: 'Favorites' },
+  { num: 4, key: 'preferences', label: 'Taste' },
+  { num: 5, key: 'dislikes', label: 'Avoid' },
+  { num: 6, key: 'calibration', label: 'Calibrate' },
+  { num: 7, key: 'recommendations', label: 'Picks' },
 ];
 
 export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWizard }: Props) {
@@ -45,7 +40,6 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
   const [savedRecIds, setSavedRecIds] = useState<Set<number>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
-  // Favorites search state
   const [favQuery, setFavQuery] = useState('');
   const [favResults, setFavResults] = useState<ExternalSearchResult[]>([]);
   const [searchingFav, setSearchingFav] = useState(false);
@@ -90,7 +84,6 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
     if (!data) return;
     const skipped = new Set(data.adaptive.skippedSteps || []);
     let target = Math.min(7, step + 1);
-    // Adaptive skipping: if user already imported substantial history, skip redundant manual steps
     while (target < 7) {
       const meta = STEPS.find((s) => s.num === target);
       if (meta && skipped.has(meta.key)) {
@@ -187,132 +180,133 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
   const pct = Math.round((step / 7) * 100);
 
   return (
-    <SheetModal open={open} onClose={onClose} ariaLabel="Moonlit Anime Personalization Onboarding" maxWidthClass="max-w-3xl">
-      <div className="flex max-h-[88dvh] flex-col">
-        {/* Progress Header */}
-        <div className="border-b border-white/[0.08] px-5 py-4">
+    <SheetModal open={open} onClose={onClose} ariaLabel="Moonlit Taste Setup" maxWidthClass="max-w-2xl">
+      <div className="flex min-h-0 flex-1 flex-col">
+        {/* Minimal Progress Header */}
+        <div className="shrink-0 border-b border-white/[0.08] px-5 pb-3.5 pt-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 className="text-sm font-bold text-white">Tune Your Moonlit Taste Engine</h2>
-                <p className="text-[11px] text-slate-400">
-                  Step {step} of 7 · {STEPS[step - 1]?.label}
-                </p>
-              </div>
+            <div>
+              <h2 className="font-display text-base font-semibold text-white">Taste setup</h2>
+              <p className="text-xs text-slate-400 tabular-nums">
+                Step {step} of 7 · {STEPS[step - 1]?.label}
+              </p>
             </div>
             <button
               type="button"
               onClick={handleFinish}
-              className="rounded-full px-3 py-1.5 text-xs font-semibold text-slate-400 hover:bg-white/[0.06] hover:text-white"
+              className="ac-press rounded-full px-3 py-1.5 text-xs font-medium text-slate-400 hover:bg-white/[0.06] hover:text-white"
             >
-              Skip setup
+              Skip
             </button>
           </div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+          <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 transition-all duration-300"
+              className="h-full rounded-full bg-violet-400 transition-[width] duration-300"
               style={{ width: `${pct}%` }}
             />
           </div>
-          <div className="mt-2 hidden grid-cols-7 gap-1 sm:grid">
+          <div className="mt-2.5 hidden grid-cols-7 gap-1 sm:grid">
             {STEPS.map((s) => (
               <button
                 key={s.num}
                 type="button"
                 onClick={() => persistPatch({}, s.num)}
-                className={`truncate rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                className={`truncate rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
                   step === s.num
-                    ? 'bg-violet-500/25 text-violet-100'
+                    ? 'bg-white/[0.10] text-white'
                     : step > s.num
-                    ? 'text-emerald-300 hover:bg-white/[0.05]'
+                    ? 'text-slate-300 hover:bg-white/[0.04]'
                     : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
-                {s.num}. {s.label}
+                {s.label}
               </button>
             ))}
           </div>
         </div>
 
         {/* Scrollable Step Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="ac-scroll-contain flex-1 overflow-y-auto px-5 py-5">
           {error && (
-            <div className="mb-4 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+            <div className="mb-4 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
               {error}
             </div>
           )}
 
           {!data || !state || !options ? (
             <div className="space-y-3">
-              <div className="ac-skeleton h-20 rounded-2xl" />
-              <div className="ac-skeleton h-32 rounded-2xl" />
+              <div className="ac-skeleton h-20 rounded-xl" />
+              <div className="ac-skeleton h-32 rounded-xl" />
             </div>
           ) : (
             <>
               {/* STEP 1: WELCOME */}
               {step === 1 && (
-                <div className="space-y-4 py-4 text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500/30 to-indigo-500/30 ring-1 ring-violet-400/40">
-                    <Sparkles className="h-7 w-7 text-violet-200" />
-                  </div>
-                  <h3 className="font-display text-2xl font-extrabold text-white">
-                    Anime recommendations that actually know your taste
+                <div className="space-y-4 py-6 text-center">
+                  <img
+                    src="/logo-symbol-white.svg"
+                    alt="Moonlit Anime"
+                    className="mx-auto h-11 w-11 opacity-90"
+                  />
+                  <h3 className="font-display text-2xl font-bold tracking-tight text-white">
+                    Recommendations shaped by your taste
                   </h3>
-                  <p className="mx-auto max-w-lg text-sm leading-relaxed text-slate-300">
-                    Moonlit Anime learns what you love—and what makes you drop a show—so every recommendation comes with clear, honest reasoning. Everything stays private and local.
+                  <p className="mx-auto max-w-md text-sm leading-relaxed text-slate-400">
+                    Share a few favorites and dealbreakers so Moonlit can rank your queue with clear, grounded reasoning. Everything stays private and local.
                   </p>
                   {data.adaptive.importedCount > 0 && (
-                    <div className="mx-auto max-w-md rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-                      Detected <strong>{data.adaptive.importedCount}</strong> anime already in your library. We&apos;ll automatically skip redundant steps!
+                    <div className="mx-auto max-w-md rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs text-slate-300">
+                      Found <strong className="text-white tabular-nums">{data.adaptive.importedCount}</strong> anime already in your library. Redundant steps will be skipped automatically.
                     </div>
                   )}
                 </div>
               )}
 
-              {/* STEP 2: IMPORT HISTORY */}
+              {/* STEP 2: IMPORT */}
               {step === 2 && (
                 <div className="space-y-4">
-                  <h3 className="text-lg font-bold text-white">Bring your existing anime list</h3>
-                  <p className="text-xs text-slate-400">
-                    Importing from AniList, MyAnimeList, or a Moonlit backup immediately calibrates your taste engine. You can also skip this and set up manually.
-                  </p>
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-white">Bring your existing list</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Import from AniList, MyAnimeList, or a Moonlit backup, or start fresh in under a minute.
+                    </p>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       type="button"
                       onClick={onOpenMigrationWizard}
-                      className="ac-press flex flex-col items-start gap-2 rounded-2xl border border-violet-400/35 bg-violet-500/15 p-4 text-left hover:bg-violet-500/25"
+                      className="ac-press flex flex-col items-start gap-2 rounded-xl border border-violet-400/40 bg-violet-500/12 p-4 text-left hover:bg-violet-500/20"
                     >
-                      <Upload className="h-5 w-5 text-violet-300" />
-                      <div className="text-sm font-bold text-white">Launch AniList / MAL Migration Wizard</div>
-                      <p className="text-xs text-slate-300">
-                        Import by AniList username, MAL XML/CSV, Kitsu, Simkl, or Moonlit JSON backup with conflict preview.
+                      <Upload className="h-4 w-4 text-violet-300" />
+                      <div className="text-sm font-semibold text-white">Import existing library</div>
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        AniList username, MAL XML/CSV, Kitsu, Simkl, or Moonlit JSON backup.
                       </p>
                     </button>
                     <button
                       type="button"
                       onClick={goNext}
-                      className="ac-press flex flex-col items-start gap-2 rounded-2xl border border-white/[0.10] bg-white/[0.03] p-4 text-left hover:bg-white/[0.07]"
+                      className="ac-press flex flex-col items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 text-left hover:bg-white/[0.06]"
                     >
-                      <SkipForward className="h-5 w-5 text-slate-300" />
-                      <div className="text-sm font-bold text-white">Start Fresh (Manual Setup)</div>
-                      <p className="text-xs text-slate-400">
-                        Pick a few favorite anime and taste preferences in under 60 seconds.
+                      <SkipForward className="h-4 w-4 text-slate-400" />
+                      <div className="text-sm font-semibold text-white">Start fresh</div>
+                      <p className="text-xs leading-relaxed text-slate-400">
+                        Pick a few favorite anime and preferences manually.
                       </p>
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* STEP 3: SELECT FAVORITES */}
+              {/* STEP 3: FAVORITES */}
               {step === 3 && (
                 <div className="space-y-4">
-                  <h3 className="text-lg font-bold text-white">Pick anime you genuinely love</h3>
-                  <p className="text-xs text-slate-400">
-                    Search or tap from the starter picks below. These seed your local semantic taste profile.
-                  </p>
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-white">Pick anime you love</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Search AniList or tap starter picks to seed your taste profile.
+                    </p>
+                  </div>
                   <form onSubmit={searchFavorites} className="flex gap-2">
                     <div className="relative flex-1">
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -320,26 +314,25 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                         type="text"
                         value={favQuery}
                         onChange={(e) => setFavQuery(e.target.value)}
-                        placeholder="Search AniList (e.g. Frieren, Call of the Night, Steins;Gate)..."
-                        className="w-full rounded-xl border border-white/15 bg-white/[0.05] py-2.5 pl-9 pr-3 text-xs text-white placeholder-slate-400 focus:border-violet-400 focus:outline-none"
+                        placeholder="Search AniList (e.g. Frieren, Steins;Gate)…"
+                        className="h-10 w-full rounded-xl border border-white/[0.09] bg-white/[0.03] pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={searchingFav}
-                      className="rounded-xl bg-violet-500 px-4 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+                      className="ac-press h-10 rounded-xl bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-50"
                     >
-                      {searchingFav ? '...' : 'Search'}
+                      {searchingFav ? '…' : 'Search'}
                     </button>
                   </form>
 
-                  {/* Selected favorites */}
                   {state.favorites.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                       {state.favorites.map((fav) => (
                         <span
                           key={fav.title}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/25 px-3 py-1 text-xs font-semibold text-violet-100 ring-1 ring-violet-400/40"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/20 px-2.5 py-1 text-xs font-medium text-violet-100 ring-1 ring-inset ring-violet-400/35"
                         >
                           {fav.title}
                           <button
@@ -358,7 +351,6 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                     </div>
                   )}
 
-                  {/* Quick clickable grid (search results or calibration catalog) */}
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     {(favResults.length > 0
                       ? favResults.slice(0, 6).map((r) => ({
@@ -380,10 +372,10 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                               : [...state.favorites, item];
                             persistPatch({ favorites: next });
                           }}
-                          className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition-all ${
+                          className={`ac-press flex items-center gap-2.5 rounded-xl border p-2 text-left transition-colors ${
                             selected
-                              ? 'border-violet-400 bg-violet-500/20'
-                              : 'border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07]'
+                              ? 'border-violet-400/60 bg-violet-500/18'
+                              : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06]'
                           }`}
                         >
                           {item.poster_url && (
@@ -394,7 +386,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             />
                           )}
                           <div className="min-w-0 flex-1">
-                            <div className="line-clamp-2 text-xs font-bold text-white">{item.title}</div>
+                            <div className="line-clamp-2 text-xs font-medium text-white">{item.title}</div>
                             <div className="truncate text-[10px] text-slate-400">
                               {(item.genres || []).slice(0, 2).join(', ')}
                             </div>
@@ -406,18 +398,18 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                 </div>
               )}
 
-              {/* STEP 4: IDENTIFY PREFERENCES */}
+              {/* STEP 4: PREFERENCES */}
               {step === 4 && (
                 <div className="space-y-5">
                   <div>
-                    <h3 className="text-lg font-bold text-white">What genres &amp; execution styles pull you in?</h3>
-                    <p className="text-xs text-slate-400">
-                      Go beyond genre labels — tell Moonlit how you like stories executed.
+                    <h3 className="font-display text-lg font-semibold text-white">Genres &amp; storytelling</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Select the genres and storytelling qualities that consistently work for you.
                     </p>
                   </div>
                   <div className="space-y-2">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Genres</div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="text-xs font-medium text-slate-400">Genres</div>
+                    <div className="flex flex-wrap gap-1.5">
                       {options.genres.map((g) => {
                         const active = state.lovedGenres.includes(g);
                         return (
@@ -425,10 +417,10 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             key={g}
                             type="button"
                             onClick={() => persistPatch({ lovedGenres: toggleInList(state.lovedGenres, g) })}
-                            className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition-colors ${
+                            className={`ac-press min-h-[34px] rounded-lg px-3 text-xs font-medium ring-1 ring-inset transition-colors ${
                               active
-                                ? 'bg-violet-500/30 text-white ring-violet-400/60'
-                                : 'bg-white/[0.04] text-slate-300 ring-white/10 hover:bg-white/[0.09]'
+                                ? 'bg-violet-500/22 text-white ring-violet-400/50'
+                                : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.07]'
                             }`}
                           >
                             {g}
@@ -438,9 +430,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                     </div>
                   </div>
                   <div className="space-y-2">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Storytelling &amp; Character Execution
-                    </div>
+                    <div className="text-xs font-medium text-slate-400">Story &amp; character execution</div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       {options.executionTraits.map((tr) => {
                         const active = state.executionTraits.includes(tr.key);
@@ -451,10 +441,10 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             onClick={() =>
                               persistPatch({ executionTraits: toggleInList(state.executionTraits, tr.key) })
                             }
-                            className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                            className={`ac-press min-h-[42px] rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
                               active
-                                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100'
-                                : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
+                                ? 'border-violet-400/55 bg-violet-500/18 text-white'
+                                : 'border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
                             }`}
                           >
                             {tr.label}
@@ -466,13 +456,13 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                 </div>
               )}
 
-              {/* STEP 5: IDENTIFY DISLIKES */}
+              {/* STEP 5: DISLIKES */}
               {step === 5 && (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="text-lg font-bold text-white">What should Moonlit avoid recommending?</h3>
-                    <p className="text-xs text-slate-400">
-                      Explicit dislikes directly lower matching shows and surface transparent caveats.
+                    <h3 className="font-display text-lg font-semibold text-white">What to avoid</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Dislikes lower matching shows and add transparent caveats when a pick touches them.
                     </p>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -483,10 +473,10 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                           key={d.key}
                           type="button"
                           onClick={() => persistPatch({ dislikes: toggleInList(state.dislikes, d.key) })}
-                          className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                          className={`ac-press min-h-[42px] rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
                             active
-                              ? 'border-rose-400/50 bg-rose-500/20 text-rose-100'
-                              : 'border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]'
+                              ? 'border-rose-400/50 bg-rose-500/15 text-rose-100'
+                              : 'border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
                           }`}
                         >
                           {d.label}
@@ -499,8 +489,8 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                       type="text"
                       value={customDislikeInput}
                       onChange={(e) => setCustomDislikeInput(e.target.value)}
-                      placeholder="Add your own dislike (e.g. amnesia arcs, rushed finales)..."
-                      className="flex-1 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-2 text-xs text-white placeholder-slate-400 focus:border-rose-400 focus:outline-none"
+                      placeholder="Add your own (e.g. amnesia arcs, rushed finales)"
+                      className="h-10 flex-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white placeholder-slate-500 focus:border-rose-400/60 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -510,7 +500,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                         persistPatch({ customDislikes: [...new Set([...state.customDislikes, clean])] });
                         setCustomDislikeInput('');
                       }}
-                      className="inline-flex items-center gap-1 rounded-xl bg-rose-500/25 px-3 text-xs font-bold text-rose-100 ring-1 ring-rose-400/40 hover:bg-rose-500/35"
+                      className="ac-press inline-flex h-10 items-center gap-1 rounded-xl border border-white/[0.10] bg-white/[0.06] px-3.5 text-xs font-medium text-white hover:bg-white/[0.12]"
                     >
                       <Plus className="h-3.5 w-3.5" /> Add
                     </button>
@@ -520,7 +510,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                       {state.customDislikes.map((cd) => (
                         <span
                           key={cd}
-                          className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-1 text-xs text-rose-100"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs text-rose-100 ring-1 ring-inset ring-rose-400/25"
                         >
                           {cd}
                           <button
@@ -538,27 +528,27 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                 </div>
               )}
 
-              {/* STEP 6: RATING CALIBRATION */}
+              {/* STEP 6: CALIBRATION */}
               {step === 6 && (
                 <div className="space-y-4">
                   <div>
-                    <h3 className="text-lg font-bold text-white">Quick calibration (rate any you know)</h3>
-                    <p className="text-xs text-slate-400">
-                      Rating 2–3 recognizable titles helps calibrate your scoring scale. Leave unseen ones blank.
+                    <h3 className="font-display text-lg font-semibold text-white">Quick calibration</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Rate 2–3 shows you know so your scoring scale is calibrated. Leave unseen ones blank.
                     </p>
                   </div>
-                  <div className="space-y-2.5">
+                  <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-white/[0.02]">
                     {data.calibrationAnime.map((ca) => {
                       const val = state.calibrationRatings[String(ca.anilist_id)] ?? 0;
                       return (
                         <div
                           key={ca.anilist_id}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3"
+                          className="flex flex-wrap items-center justify-between gap-3 p-3"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <img src={ca.poster_url} alt="" className="h-14 w-10 shrink-0 rounded-lg object-cover" />
                             <div className="min-w-0">
-                              <div className="truncate text-xs font-bold text-white">{ca.title}</div>
+                              <div className="truncate text-xs font-medium text-white">{ca.title}</div>
                               <div className="text-[11px] text-slate-400">
                                 {ca.vibe} · {ca.release_year}
                               </div>
@@ -575,10 +565,10 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                                   else next[String(ca.anilist_id)] = score;
                                   persistPatch({ calibrationRatings: next });
                                 }}
-                                className={`h-8 w-8 rounded-lg text-xs font-bold tabular-nums transition-colors ${
+                                className={`ac-press h-9 w-9 rounded-lg font-mono text-xs font-medium tabular-nums transition-colors ${
                                   val === score
-                                    ? 'bg-amber-400 text-[#060711]'
-                                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.14]'
+                                    ? 'bg-white text-[#060711]'
+                                    : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.12]'
                                 }`}
                               >
                                 {score}
@@ -592,21 +582,19 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                 </div>
               )}
 
-              {/* STEP 7: FIRST PERSONALIZED RECOMMENDATIONS */}
+              {/* STEP 7: FIRST PICKS */}
               {step === 7 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-lg font-bold text-white">Your First Personalized Picks</h3>
-                      <p className="text-xs text-slate-400">
-                        Ranked specifically from your preferences, dislikes, and calibration. Save your favorites to kick off your watchlist!
-                      </p>
-                    </div>
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-white">Your first picks</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Ranked from your selections. Save any you want to start your watchlist.
+                    </p>
                   </div>
                   {loadingRecs ? (
                     <div className="space-y-3">
-                      <div className="ac-skeleton h-28 rounded-2xl" />
-                      <div className="ac-skeleton h-28 rounded-2xl" />
+                      <div className="ac-skeleton h-28 rounded-xl" />
+                      <div className="ac-skeleton h-28 rounded-xl" />
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -615,21 +603,21 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                         return (
                           <div
                             key={rec.anilist_id}
-                            className="space-y-2.5 rounded-2xl border border-white/[0.09] bg-white/[0.03] p-3.5"
+                            className="space-y-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5"
                           >
                             <div className="flex items-start gap-3">
                               {rec.poster_url && (
                                 <img
                                   src={rec.poster_url}
                                   alt={rec.title}
-                                  className="h-20 w-14 shrink-0 rounded-xl object-cover"
+                                  className="h-20 w-14 shrink-0 rounded-lg object-cover"
                                 />
                               )}
                               <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-sm font-bold text-white">{rec.title}</span>
-                                  <span className="rounded-full bg-violet-500/25 px-2 py-0.5 text-[11px] font-bold text-violet-100 tabular-nums">
-                                    {rec.match_score}% Match
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <span className="text-sm font-semibold text-white">{rec.title}</span>
+                                  <span className="font-mono text-xs text-violet-300 tabular-nums">
+                                    {rec.match_score}% match
                                   </span>
                                 </div>
                                 <div className="text-[11px] text-slate-400">
@@ -641,21 +629,21 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                                     type="button"
                                     disabled={saved}
                                     onClick={() => handleSaveRec(rec, 'wishlist')}
-                                    className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                                    className={`ac-press min-h-[34px] rounded-full px-3.5 text-xs font-semibold ${
                                       saved
                                         ? 'bg-emerald-500/20 text-emerald-200'
-                                        : 'bg-white text-[#060711] hover:bg-slate-100'
+                                        : 'bg-white text-[#060711] hover:bg-slate-200'
                                     }`}
                                   >
-                                    {saved ? 'Saved!' : '+ Watchlist'}
+                                    {saved ? 'Saved' : 'Add to watchlist'}
                                   </button>
                                   <button
                                     type="button"
                                     disabled={saved}
                                     onClick={() => handleSaveRec(rec, 'completed')}
-                                    className="rounded-full bg-white/[0.07] px-3 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.14]"
+                                    className="ac-press min-h-[34px] rounded-full bg-white/[0.06] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.12]"
                                   >
-                                    Already Watched
+                                    Already watched
                                   </button>
                                 </div>
                               </div>
@@ -676,13 +664,13 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
           )}
         </div>
 
-        {/* Footer Controls */}
-        <div className="flex items-center justify-between border-t border-white/[0.08] px-5 py-3.5">
+        {/* Safe-area-aware Footer Controls */}
+        <div className="pb-safe flex shrink-0 items-center justify-between border-t border-white/[0.08] px-5 pt-3.5">
           <button
             type="button"
             disabled={step <= 1 || saving}
             onClick={goBack}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white/[0.06] px-4 text-xs font-semibold text-slate-200 hover:bg-white/[0.12] disabled:opacity-40"
+            className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white/[0.06] px-4 text-xs font-medium text-slate-200 hover:bg-white/[0.12] disabled:opacity-35"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Back
           </button>
@@ -692,9 +680,9 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
               type="button"
               disabled={saving}
               onClick={goNext}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-500 px-5 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-45"
             >
-              {step === 6 ? 'Generate My Picks' : 'Continue'}
+              {step === 6 ? 'Show my picks' : 'Continue'}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           ) : (
@@ -702,9 +690,9 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
               type="button"
               disabled={saving}
               onClick={handleFinish}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-emerald-500 px-6 text-xs font-bold text-[#060711] hover:bg-emerald-400"
+              className="ac-press inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-white px-6 text-xs font-semibold text-[#060711] hover:bg-slate-200"
             >
-              <CheckCircle2 className="h-4 w-4" /> Enter Moonlit Anime
+              <CheckCircle2 className="h-4 w-4" /> Finish setup
             </button>
           )}
         </div>
