@@ -495,9 +495,28 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
       };
     } else {
       url = `${baseUrl}/api/generate`;
+      const signalSchema = {
+        type: 'object',
+        properties: {
+          signals: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string', enum: SIGNAL_VOCAB.map((v) => v.key) },
+                sentiment: { type: 'string', enum: ['praise', 'complaint'] },
+                source_field: { type: 'string', enum: ['liked_summary', 'disliked_summary', 'personal_notes'] },
+                phrase: { type: 'string' },
+              },
+              required: ['key', 'sentiment', 'source_field'],
+            },
+          },
+        },
+        required: ['signals'],
+      };
       body = {
         model,
-        format: 'json',
+        format: signalSchema,
         stream: false,
         keep_alive: '15m',
         options: { temperature: 0.1, num_predict: 240 },
