@@ -461,7 +461,7 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
   const baseUrl = String(settings.llm_base_url || '').trim().replace(/\/+$/, '');
   const model = String(settings.llm_model || '').trim();
   if (!baseUrl || !model) return null;
-  const timeoutMs = clamp(Number(settings.llm_timeout_ms) || 2500, 500, 10000);
+  const timeoutMs = clamp(Number(settings.llm_timeout_ms) || 2500, 500, 45000);
   const apiKey = String(settings.llm_api_key || '').trim();
   const useOpenAi = settings.llm_provider === 'openai' || Boolean(apiKey);
 
@@ -499,7 +499,8 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
         model,
         format: 'json',
         stream: false,
-        options: { temperature: 0.1, num_predict: 320 },
+        keep_alive: '15m',
+        options: { temperature: 0.1, num_predict: 240 },
         prompt: `${system}${examples}\n\n${userText}\n\nJSON:`,
       };
     }
@@ -527,7 +528,9 @@ export async function callLlmForSignals(anime, settings, fewShot = []) {
         const field = ['liked_summary', 'disliked_summary', 'personal_notes'].includes(s.source_field)
           ? s.source_field
           : 'personal_notes';
-        let direction = s.sentiment === 'praise' ? 1 : -1;
+        const rawSentiment = typeof s.sentiment === 'string' ? s.sentiment.toLowerCase() : s.sentiment;
+        let direction =
+          rawSentiment === 'praise' || rawSentiment === 'positive' || rawSentiment === true ? 1 : -1;
         if (field === 'liked_summary') direction = 1;
         if (field === 'disliked_summary') direction = -1;
         return {
