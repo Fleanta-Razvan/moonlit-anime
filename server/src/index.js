@@ -92,6 +92,7 @@ import { refreshWeeklyDiscovery, getDiscoveryCandidates } from './discovery.js';
 import { refreshAiringSchedule, getUpcomingCalendar, buildCalendarIcs } from './airing.js';
 import { healBrokenOnboardingPosters } from './onboarding.js';
 import { startBackgroundScheduler, stopBackgroundScheduler, restartMediaPolling } from './scheduler.js';
+import { deleteAnimeWithUndo, restoreDeletedAnime } from './libraryTrash.js';
 import { registerV5Routes } from './routes/v5Routes.js';
 import { registerV6Routes } from './routes/v6Routes.js';
 import { registerMediaCenterRoutes } from './routes/mediaCenterRoutes.js';
@@ -155,7 +156,7 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
@@ -1445,10 +1446,21 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
 app.delete('/api/anime/:id', requireAuth, async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const existing = await getAnimeByIdForUser(id, req.user.id);
-    if (!existing) return res.status(404).json({ error: 'Anime not found' });
-    await db.run('DELETE FROM anime WHERE id = ? AND user_id = ?', id, req.user.id);
-    res.json({ deleted: true, id });
+    const undoToken = await deleteAnimeWithUndo(id, req.user.id);
+    if (!undoToken) return res.status(404).json({ error: 'Anime not found' });
+    invalidateAnalyticsCache(req.user.id);
+    res.json({ deleted: true, id, undoToken });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/anime/restore', requireAuth, async (req, res, next) => {
+  try {
+    const result = await restoreDeletedAnime(String(req.body?.undoToken || ''), req.user.id);
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    invalidateAnalyticsCache(req.user.id);
+    res.json({ restored: true, id: result.id });
   } catch (err) {
     next(err);
   }

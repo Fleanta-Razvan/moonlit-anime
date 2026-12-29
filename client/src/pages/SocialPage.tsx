@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { LoadError } from '../components/LoadError';
 import {
   Users,
   Search,
@@ -74,14 +75,16 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
     }));
   }, [libraryItems]);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [ov, sl] = await Promise.all([api.getSocialOverview(), api.getSharedLists()]);
       setOverview(ov);
       setSharedLists(sl);
     } catch (err) {
-      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to load social workspace.' });
+      setLoadError(err instanceof Error ? err.message : 'Request failed');
     } finally {
       setLoading(false);
     }
@@ -142,6 +145,14 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
     }
   };
 
+  if (loadError && !overview) {
+    return (
+      <div className="pt-nav-safe mx-auto max-w-6xl px-4 sm:px-6">
+        <LoadError what="friends and lists" detail={loadError} onRetry={loadAll} />
+      </div>
+    );
+  }
+
   return (
     <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       <div className="flex flex-col gap-4 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
@@ -179,7 +190,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                   subTab === t.id ? 'bg-white text-[#060711] shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
                 <span className="truncate">{t.label}</span>
               </button>
             );

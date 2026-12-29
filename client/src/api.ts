@@ -243,7 +243,12 @@ export const api = {
   updateAnime: (id: number, patch: Record<string, unknown>) =>
     request<ScoredAnime>(`/api/anime/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteAnime: (id: number) =>
-    request<{ deleted: boolean; id: number }>(`/api/anime/${id}`, { method: 'DELETE' }),
+    request<{ deleted: boolean; id: number; undoToken: string }>(`/api/anime/${id}`, { method: 'DELETE' }),
+  restoreAnime: (undoToken: string) =>
+    request<{ restored: boolean; id: number }>('/api/anime/restore', {
+      method: 'POST',
+      body: JSON.stringify({ undoToken }),
+    }),
 
   // Dealbreakers & Taste Profile & AI
   getDealbreakers: () =>

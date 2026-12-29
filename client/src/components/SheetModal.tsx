@@ -10,6 +10,7 @@ import {
   useReducedMotion,
 } from 'motion/react';
 import { EASE_OUT, SPRING_SHEET } from '../motion/primitives';
+import { useDialogLayer } from '../hooks/useDialogLayer';
 
 interface SheetModalProps {
   open: boolean;
@@ -41,40 +42,12 @@ export function SheetModal({
   const dragControls = useDragControls();
   const dragY = useMotionValue(0);
   const backdropDragFactor = useTransform(dragY, [0, 360], [1, 0.15]);
-  const openerRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useDialogLayer(open, panelRef, onClose);
 
   useEffect(() => {
-    if (!open) return;
-    dragY.set(0);
-    openerRef.current = document.activeElement as HTMLElement | null;
-    const prevBodyOverflow = document.body.style.overflow;
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.documentElement.style.overflow = 'hidden';
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-
-    const focusTimer = window.setTimeout(() => {
-      panelRef.current?.focus({ preventScroll: true });
-    }, 30);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.body.style.overflow = prevBodyOverflow;
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      window.removeEventListener('keydown', onKey);
-      openerRef.current?.focus?.({ preventScroll: true });
-    };
+    if (open) dragY.set(0);
   }, [open, dragY]);
 
   if (typeof document === 'undefined') return null;

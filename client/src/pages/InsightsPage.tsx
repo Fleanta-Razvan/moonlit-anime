@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { LoadError } from '../components/LoadError';
 import {
   BarChart3,
   GitCompareArrows,
@@ -86,8 +87,10 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
     return rows;
   }, [comparison, compareSort]);
 
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const loadAnalytics = useCallback(async () => {
     setLoadingAnalytics(true);
+    setAnalyticsError(null);
     try {
       const tzOffsetMin = new Date().getTimezoneOffset();
       const [aRes, gRes] = await Promise.all([
@@ -98,8 +101,9 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
       ]);
       setAnalytics(aRes);
       setGoals(gRes.goals || []);
-    } catch {
-      // handled gracefully
+    } catch (err) {
+      setAnalytics(null); // never show the previous period's numbers under the new filter
+      setAnalyticsError(err instanceof Error ? err.message : 'Request failed');
     } finally {
       setLoadingAnalytics(false);
     }
@@ -265,6 +269,8 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                 <div key={i} className="ac-skeleton h-20 rounded-2xl" />
               ))}
             </div>
+          ) : analyticsError ? (
+            <LoadError what="your analytics" detail={analyticsError} onRetry={loadAnalytics} />
           ) : analytics ? (
             <>
               {/* Calm Editorial KPI Strip */}
@@ -558,6 +564,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                     <input
                       type="number"
                       min={1}
+                      aria-label="Goal target"
                       value={goalTarget}
                       onChange={(e) => setGoalTarget(e.target.value)}
                       className="h-10 w-20 rounded-xl border border-white/[0.09] bg-white/[0.03] px-2.5 text-xs text-white tabular-nums focus:border-violet-400/60 focus:outline-none"

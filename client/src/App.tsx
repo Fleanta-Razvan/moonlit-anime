@@ -324,6 +324,8 @@ export default function App() {
     data: discover,
     isLoading: loadingDiscover,
     isValidating: validatingDiscover,
+    error: discoverError,
+    revalidate: retryDiscover,
     mutate: mutateDiscover,
   } = useSwrCache<DiscoverResponse>(
     discoverKey,
@@ -468,7 +470,7 @@ export default function App() {
       const prevStatus = anime.watch_status;
       const prevWatched = anime.episodes_watched;
       try {
-        await api.updateAnime(anime.id, { watch_status: 'watching', episodes_watched: 1 });
+        await api.updateAnime(anime.id, { watch_status: 'watching', episodes_watched: Math.max(1, prevWatched || 0) });
         triggerRefresh();
         pushToast(`Started watching "${anime.title}"`, {
           tone: 'success',
@@ -631,40 +633,11 @@ export default function App() {
   const handleDeleteWithUndo = useCallback(
     async (snapshot: ScoredAnime) => {
       try {
-        await api.deleteAnime(snapshot.id);
+        const { undoToken } = await api.deleteAnime(snapshot.id);
         triggerRefresh();
         pushToast(`Removed "${snapshot.title}" from library`, {
           onUndo: async () => {
-            await api.addAnime({
-              title: snapshot.title,
-              alt_titles: snapshot.alt_titles,
-              format: snapshot.format,
-              watch_status: snapshot.watch_status,
-              tier: snapshot.tier,
-              airing_status: snapshot.airing_status,
-              release_year: snapshot.release_year,
-              episodes_watched: snapshot.episodes_watched,
-              episodes_total: snapshot.episodes_total,
-              seasons_count: snapshot.seasons_count,
-              current_season: snapshot.current_season,
-              runtime_min: snapshot.runtime_min,
-              genres: snapshot.genres,
-              tags: snapshot.tags,
-              synopsis: snapshot.synopsis,
-              poster_url: snapshot.poster_url,
-              banner_url: snapshot.banner_url,
-              personal_rating: snapshot.personal_rating,
-              personal_notes: snapshot.personal_notes,
-              dub_status: snapshot.dub_status,
-              dub_source: snapshot.dub_source,
-              original_language: snapshot.original_language,
-              mal_id: snapshot.mal_id,
-              anilist_id: snapshot.anilist_id,
-              mal_score: snapshot.mal_score,
-              anilist_score: snapshot.anilist_score,
-              imdb_score: snapshot.imdb_score,
-              external_links: snapshot.external_links,
-            });
+            await api.restoreAnime(undoToken);
             triggerRefresh();
             pushToast(`Restored "${snapshot.title}" to library`, { tone: 'success' });
           },
@@ -753,6 +726,9 @@ export default function App() {
         return;
       }
 
+      // A modal owns the keyboard: never navigate or act on the page behind it
+      if (e.defaultPrevented || e.repeat || document.querySelector('[aria-modal="true"]')) return;
+
       if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setCommandOpen(true);
@@ -761,9 +737,6 @@ export default function App() {
       }
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      // Skip single-key shortcuts when any modal/command menu is open
-      if (commandOpen || dropTarget || detailId || tasteExportOpen) return;
 
       if (e.key === '1') setActiveTab('discover');
       else if (e.key === '2') setActiveTab('watchlist');
@@ -789,10 +762,6 @@ export default function App() {
     activeTab,
     discoverSubView,
     discover?.tonightsPick,
-    commandOpen,
-    dropTarget,
-    detailId,
-    tasteExportOpen,
     setActiveTab,
     handleSkip,
     handleWatchNow,
@@ -951,6 +920,8 @@ export default function App() {
           <DiscoverPage
             data={discover}
             loading={loadingDiscover}
+            loadError={discoverError}
+            onRetry={() => retryDiscover(true)}
             isValidating={validatingDiscover}
             subView={discoverSubView}
             onChangeSubView={setDiscoverSubView}

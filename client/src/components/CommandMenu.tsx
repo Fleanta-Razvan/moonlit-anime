@@ -28,6 +28,7 @@ import {
 import type { DiscoverResponse, ScoredAnime } from '../types';
 import type { NavTab } from './FloatingNav';
 import { EASE_OUT } from '../motion/primitives';
+import { useDialogLayer } from '../hooks/useDialogLayer';
 
 interface CommandEntry {
   id: string;
@@ -95,6 +96,10 @@ export function CommandMenu({
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // Registered before the input autofocus effect so the opener is captured correctly
+  useDialogLayer(open, panelRef, onClose);
 
   useEffect(() => {
     if (!open) {
@@ -102,12 +107,9 @@ export function CommandMenu({
       setActiveIdx(0);
       return;
     }
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 10);
     return () => {
       window.clearTimeout(focusTimer);
-      document.body.style.overflow = prevOverflow;
     };
   }, [open]);
 
@@ -496,10 +498,7 @@ export function CommandMenu({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         setActiveIdx((i) => (entries.length ? (i + 1) % entries.length : 0));
       } else if (e.key === 'ArrowUp') {
@@ -512,7 +511,7 @@ export function CommandMenu({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, entries, activeIdx, onClose]);
+  }, [open, entries, activeIdx]);
 
   // Keep active row scrolled into view
   useEffect(() => {
@@ -548,6 +547,8 @@ export function CommandMenu({
         >
           {/* Near-instant high-frequency spotlight shell (per Raycast / Emil Kowalski rule) */}
           <m.div
+            ref={panelRef}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1, transition: { duration: 0.09, ease: EASE_OUT } }}

@@ -312,7 +312,7 @@ export async function getUserFromRequest(req) {
             u.bio, u.avatar_path, u.avatar_updated_at, u.profile_theme,
             u.accent_color, u.language, u.timezone, u.display_prefs,
             u.privacy_prefs, u.notification_prefs,
-            u.onboarding_completed, u.profile_visibility, u.public_sections_json
+            u.onboarding_completed, u.profile_visibility, u.public_sections_json, u.profile_meta_json
      FROM auth_sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`,

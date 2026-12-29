@@ -227,7 +227,8 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search any anime (e.g., Frieren, Apothecary Diaries, Horimiya, Vinland Saga)..."
+          aria-label="Search anime by title"
+          placeholder="Search anime by title…"
           className="h-12 w-full rounded-full border border-white/[0.10] bg-white/[0.04] pl-12 pr-12 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
         />
         {searching ? (

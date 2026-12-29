@@ -16,6 +16,7 @@
   --text-primary: #F5F7FF;
   --text-secondary: #CBD5E1;
   --text-muted: #94A3B8;
+  --text-subtle-rgb: 128 142 166;
   --border-subtle: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
   --shadow-glass: 0 12px 36px rgba(2, 4, 14, 0.45);

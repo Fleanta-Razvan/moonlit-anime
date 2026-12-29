@@ -8,7 +8,7 @@
     "dev": "node --watch src/index.js",
     "smoke": "node scripts/smoke-test.mjs",
     "test:postgres": "node scripts/postgres-tests.mjs",
-    "test": "node scripts/engine-unit-tests.mjs && node scripts/outbound-security-tests.mjs && node scripts/visibility-tests.mjs && node scripts/v5-platform-tests.mjs && node scripts/v6-evolution-tests.mjs && node scripts/media-integration-tests.mjs && node scripts/repair-and-hardening-tests.mjs && node scripts/expansion-tests.mjs && node scripts/v9-overhaul-regression-tests.mjs && node scripts/smoke-test.mjs"
+    "test": "node scripts/engine-unit-tests.mjs && node scripts/outbound-security-tests.mjs && node scripts/visibility-tests.mjs && node scripts/v5-platform-tests.mjs && node scripts/v6-evolution-tests.mjs && node scripts/media-integration-tests.mjs && node scripts/repair-and-hardening-tests.mjs && node scripts/expansion-tests.mjs && node scripts/v9-overhaul-regression-tests.mjs && node scripts/library-undo-tests.mjs && node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

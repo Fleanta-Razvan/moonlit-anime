@@ -1,3 +1,4 @@
+import { cloneElement, isValidElement, useId } from 'react';
 import React from 'react';
 import { CheckCircle2, AlertCircle, Loader2, Save } from 'lucide-react';
 import type { AuthUser } from '../../types';
@@ -103,10 +104,20 @@ export function SettingsField({
   error?: string | null;
   children: React.ReactNode;
 }) {
+  const generatedId = useId();
+  // Associate the label with a native control so screen readers (and label clicks) reach it
+  const isNativeControl =
+    isValidElement<{ id?: string }>(children) &&
+    typeof children.type === 'string' &&
+    ['input', 'textarea', 'select'].includes(children.type);
+  const controlId = isNativeControl ? children.props.id ?? generatedId : undefined;
+
   return (
     <div className="space-y-1.5">
-      <label className="block text-xs font-semibold text-slate-200">{label}</label>
-      {children}
+      <label htmlFor={controlId} className="block text-xs font-semibold text-slate-200">
+        {label}
+      </label>
+      {isNativeControl ? cloneElement(children, { id: controlId }) : children}
       {error ? (
         <p className="text-[11px] font-medium text-rose-300">{error}</p>
       ) : hint ? (

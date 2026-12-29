@@ -48,6 +48,10 @@ export function invalidateCache(prefix?: string, { preservePersistedSnapshots = 
   }
 }
 
+export function scopeOf(key: string | null): string {
+  return key?.match(/^[^:]+:u\d+/)?.[0] ?? key ?? '';
+}
+
 /**
  * Lightweight Stale-While-Revalidate hook:
  * - Immediately serves cached data on tab switches (zero blank flash)
@@ -73,6 +77,8 @@ export function useSwrCache<T>(
   const [isValidating, setIsValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqIdRef = useRef(0);
+  // "discover:u3:..." -> "discover:u3": data may stay on screen across filters, never across accounts
+  const scopeRef = useRef(scopeOf(key));
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
@@ -108,10 +114,22 @@ export function useSwrCache<T>(
 
   // Sync when key changes (show cached immediately, keep stale visible while refreshing)
   useEffect(() => {
-    if (!key || !enabled) return;
+    if (!key) {
+      reqIdRef.current += 1; // drop any in-flight response for the signed-out account
+      scopeRef.current = '';
+      setData(null);
+      setError(null);
+      return;
+    }
+    if (!enabled) return;
+    const scope = scopeOf(key);
+    const sameScope = scopeRef.current === scope;
+    scopeRef.current = scope;
     const cached = getCachedValue<T>(key);
     if (cached !== undefined) {
       setData(cached);
+    } else if (!sameScope) {
+      setData(null);
     }
     revalidate(true);
   }, [key, enabled, refreshToken, revalidate]);

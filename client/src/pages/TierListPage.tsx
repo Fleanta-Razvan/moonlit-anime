@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { LoadError } from '../components/LoadError';
 import {
   Sparkles,
   Image as ImageIcon,
@@ -342,10 +343,14 @@ export function TierListPage({
   const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const moveSeqRef = useRef(0);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       const res = await api.getTiers();
       updateData(res);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Request failed');
     } finally {
       setLoading(false);
     }
@@ -809,6 +814,21 @@ export function TierListPage({
           { key: 'cringe_risk', label: 'Max Cringe Tolerance', value: dnaDims.cringe_risk ?? 2.2, inverted: true },
         ];
   }, [data, dnaGenre, dnaProfile]);
+
+  if (!data && loadError) {
+    return (
+      <div className="pt-nav-safe mx-auto max-w-6xl px-4 sm:px-6">
+        <LoadError
+          what="your tier list"
+          detail={loadError}
+          onRetry={() => {
+            setLoading(true);
+            load();
+          }}
+        />
+      </div>
+    );
+  }
 
   if (loading || !data) {
     return (

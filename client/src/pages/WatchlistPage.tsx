@@ -630,7 +630,7 @@ export function WatchlistPage({
       {/* PURE 2:3 POSTER WALL with Windowed Rendering (scales to 10,000+ titles cleanly) */}
       {isLoading ? (
         <PosterWallSkeleton count={10} />
-      ) : displayedItems.length === 0 ? (
+      ) : error && displayedItems.length === 0 ? null : displayedItems.length === 0 ? (
         <div className="ac-surface-card rounded-[26px] border border-white/[0.08] p-14 text-center">
           {filter === 'hidden' ? (
             <p className="inline-flex items-center gap-2 text-sm text-slate-400">

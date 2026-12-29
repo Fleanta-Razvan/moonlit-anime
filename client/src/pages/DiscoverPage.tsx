@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { LoadError } from '../components/LoadError';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import {
   Play,
@@ -48,6 +49,8 @@ export type DiscoverSubView = 'for_you' | 'discover_new' | 'seasonal' | 'calenda
 interface Props {
   data: DiscoverResponse | null;
   loading: boolean;
+  loadError?: string | null;
+  onRetry: () => void;
   isValidating: boolean;
   subView: DiscoverSubView;
   onChangeSubView: (sv: DiscoverSubView) => void;
@@ -129,6 +132,8 @@ function HorizontalRail({
 export function DiscoverPage({
   data,
   loading,
+  loadError,
+  onRetry,
   isValidating,
   subView,
   onChangeSubView,
@@ -155,6 +160,8 @@ export function DiscoverPage({
   const [whyOpen, setWhyOpen] = useState(false);
 
   useEffect(() => {
+    // Wait for the feed, otherwise this fetches once on mount and again when the count arrives
+    if (data?.counts.totalLibrary === undefined) return;
     api
       .getCalendar()
       .then((res) => {
@@ -185,6 +192,14 @@ export function DiscoverPage({
     return (
       <div className="pt-nav-safe mx-auto max-w-6xl px-4 sm:px-6">
         <DiscoverHeroSkeleton />
+      </div>
+    );
+  }
+
+  if (!data && loadError && subView === 'for_you') {
+    return (
+      <div className="pt-nav-safe mx-auto max-w-6xl px-4 sm:px-6">
+        <LoadError what="your recommendations" detail={loadError} onRetry={onRetry} />
       </div>
     );
   }

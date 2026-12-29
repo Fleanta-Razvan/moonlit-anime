@@ -739,7 +739,7 @@ export function ProfileStudioPanel({ user, libraryItems, onUserUpdated, compactH
                   active ? 'bg-white text-[#060711] shadow-sm' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
                 <span className="truncate sm:hidden">{m.shortLabel}</span>
                 <span className="hidden sm:inline">{m.label}</span>
               </button>

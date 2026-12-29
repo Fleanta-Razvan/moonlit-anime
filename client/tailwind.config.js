@@ -9,6 +9,8 @@ export default {
             `rgb(var(--accent-${n}) / <alpha-value>)`,
           ])
         ),
+        // slate-500 is the app's faintest text; the stock value fails WCAG AA on the dark surfaces
+        slate: { 500: 'rgb(var(--text-subtle-rgb) / <alpha-value>)' },
         canvas: 'rgb(var(--bg-canvas-rgb) / <alpha-value>)',
         surface: 'rgb(var(--bg-surface-rgb) / <alpha-value>)',
         elevated: 'rgb(var(--bg-elevated-rgb) / <alpha-value>)',
