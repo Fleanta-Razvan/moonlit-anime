@@ -92,11 +92,11 @@ export function SheetModal({
           onClick={onClose}
           className="fixed inset-0 z-[80] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-5"
         >
-          {/* Scrim with touch-none so background page never scrolls through */}
+          {/* Scrim with touch-none so background page never scrolls through (no fullscreen GPU backdrop-blur) */}
           <m.div
             aria-hidden="true"
             style={{ opacity: backdropDragFactor }}
-            className="absolute inset-0 touch-none bg-[#03040A]/85 backdrop-blur-[2px]"
+            className="absolute inset-0 touch-none bg-[#03040A]/82"
           />
 
           {/* Sheet / Dialog surface */}
@@ -138,7 +138,7 @@ export function SheetModal({
                   }
             }
             style={{ y: dragY }}
-            className={`modal-max-h ac-glass-heavy relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] border-t border-white/[0.14] shadow-floating outline-none sm:max-h-[88dvh] sm:rounded-[32px] sm:border sm:border-white/[0.12] ${panelClassName}`}
+            className={`modal-max-h relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] border-t border-white/[0.14] bg-[rgb(var(--bg-surface-rgb)/0.98)] shadow-floating outline-none [contain:layout_style] sm:max-h-[88dvh] sm:rounded-[32px] sm:border sm:border-white/[0.12] ${panelClassName}`}
           >
             {/* Mobile Swipe Grab Handle — owns vertical drag without fighting inner scroll */}
             {showGrabHandle && (

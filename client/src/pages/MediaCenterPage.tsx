@@ -472,7 +472,10 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
       )}
 
       {/* 9-Tab Navigation Bar (scrollable on mobile, unified white active pill) */}
-      <div className="no-scrollbar ac-glass inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 ring-1 ring-inset ring-white/[0.09]">
+      <div
+        data-tour="media-tabs"
+        className="no-scrollbar ac-glass inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 ring-1 ring-inset ring-white/[0.09]"
+      >
         {MEDIA_TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;

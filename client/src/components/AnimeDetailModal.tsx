@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   X,
   Play,
@@ -32,6 +32,7 @@ import type {
   WatchStatus,
 } from '../types';
 import { api } from '../api';
+import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
 import { SheetModal } from './SheetModal';
 import { DetailSheetSkeleton } from './Skeletons';
 import { TierPill, DubPill, WarningPills, TasteFitBars } from './TierBadges';
@@ -84,6 +85,7 @@ export function AnimeDetailModal({
   onTierMoved,
 }: Props) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [visitedTabs, setVisitedTabs] = useState<Set<DetailTab>>(() => new Set(['overview']));
   const [anime, setAnime] = useState<ScoredAnime | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -117,50 +119,92 @@ export function AnimeDetailModal({
   const [episodes, setEpisodes] = useState<EpisodeProgress[]>([]);
   const [prediction, setPrediction] = useState<LivePrediction | null>(null);
 
-  const loadDetails = useCallback((id: number) => {
-    setLoading(true);
-    setLoadError(null);
-    setSaveError(null);
-    api
-      .getAnimeDetails(id)
-      .then((data) => {
-        setAnime(data);
-        setEpisodes(data.episodes || []);
-        setPrediction(data.prediction || null);
-        setNotes(data.personal_notes || '');
-        setLikedSummary(data.liked_summary || '');
-        setDislikedSummary(data.disliked_summary || '');
-        setWishDifferent(data.wish_different || '');
-        setFavoriteCharacters(data.favorite_characters || '');
-        setFavoriteMoments(data.favorite_moments || '');
-        setRelationshipNotes(data.relationship_notes || '');
-        setStoryNotes(data.story_notes || '');
-        setCurrentSeason(Number(data.current_season || 1));
-        setFeedbackSaved(
-          data.recommendation_explanation?.user_feedback ||
-            data.prediction?.recommendation_explanation?.user_feedback ||
-            null
-        );
-        if (data.plex_available) {
-          api.getPlexLink(data.id).then((r) => setPlexLink(r.link)).catch(() => setPlexLink(null));
-        } else {
-          setPlexLink(null);
-        }
-        if (data.jellyfin_available) {
-          api.getJellyfinLink(data.id).then((r) => setJellyfinLink(r.link)).catch(() => setJellyfinLink(null));
-        } else {
-          setJellyfinLink(null);
-        }
-      })
-      .catch((err) => {
-        setLoadError(err instanceof Error ? err.message : 'Failed to load anime details');
-      })
-      .finally(() => setLoading(false));
+  const parentRefreshTimerRef = useRef<number | null>(null);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
+
+  const scheduleParentRefresh = useCallback(() => {
+    if (parentRefreshTimerRef.current !== null) {
+      window.clearTimeout(parentRefreshTimerRef.current);
+    }
+    parentRefreshTimerRef.current = window.setTimeout(() => {
+      parentRefreshTimerRef.current = null;
+      onUpdatedRef.current();
+    }, 450);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (parentRefreshTimerRef.current !== null) {
+        window.clearTimeout(parentRefreshTimerRef.current);
+        parentRefreshTimerRef.current = null;
+        onUpdatedRef.current();
+      }
+    };
+  }, []);
+
+  const hydrateDetail = useCallback((data: ScoredAnime & { episodes?: EpisodeProgress[]; prediction?: LivePrediction | null }) => {
+    setAnime(data);
+    setEpisodes(data.episodes || []);
+    setPrediction(data.prediction || null);
+    setNotes(data.personal_notes || '');
+    setLikedSummary(data.liked_summary || '');
+    setDislikedSummary(data.disliked_summary || '');
+    setWishDifferent(data.wish_different || '');
+    setFavoriteCharacters(data.favorite_characters || '');
+    setFavoriteMoments(data.favorite_moments || '');
+    setRelationshipNotes(data.relationship_notes || '');
+    setStoryNotes(data.story_notes || '');
+    setCurrentSeason(Number(data.current_season || 1));
+    setFeedbackSaved(
+      data.recommendation_explanation?.user_feedback ||
+        data.prediction?.recommendation_explanation?.user_feedback ||
+        null
+    );
+  }, []);
+
+  const loadDetails = useCallback(
+    (id: number, silent = false) => {
+      const cacheKey = `anime-detail:${id}`;
+      const cached = getCachedValue<ScoredAnime & { episodes?: EpisodeProgress[]; prediction?: LivePrediction | null }>(cacheKey);
+      if (cached && !silent) {
+        hydrateDetail(cached);
+        setLoading(false);
+      } else if (!silent) {
+        setLoading(true);
+      }
+      setLoadError(null);
+      setSaveError(null);
+      api
+        .getAnimeDetails(id)
+        .then((data) => {
+          setCachedValue(cacheKey, data);
+          hydrateDetail(data);
+          if (data.plex_available) {
+            api.getPlexLink(data.id).then((r) => setPlexLink(r.link)).catch(() => setPlexLink(null));
+          } else {
+            setPlexLink(null);
+          }
+          if (data.jellyfin_available) {
+            api.getJellyfinLink(data.id).then((r) => setJellyfinLink(r.link)).catch(() => setJellyfinLink(null));
+          } else {
+            setJellyfinLink(null);
+          }
+        })
+        .catch((err) => {
+          if (!cached) {
+            setLoadError(err instanceof Error ? err.message : 'Failed to load anime details');
+          }
+        })
+        .finally(() => setLoading(false));
+    },
+    [hydrateDetail]
+  );
 
   useEffect(() => {
     if (!animeId) return;
     setActiveTab('overview');
+    setVisitedTabs(new Set(['overview']));
     setSynopsisExpanded(false);
     setFitExpanded(false);
     setLastSavedAt(null);
@@ -194,25 +238,35 @@ export function AnimeDetailModal({
     currentSeason,
   ]);
 
-  async function refreshPrediction(id: number) {
+  const refreshPrediction = useCallback(async (id: number) => {
     try {
       setPrediction(await api.getLivePrediction(id));
     } catch {
       // Supplementary — never block user edits
     }
-  }
+  }, []);
 
   const patch = useCallback(
     async (body: Record<string, unknown>, flashSuccess = false) => {
       if (!anime) return false;
+      const snapshot = anime;
+      // Instant optimistic update for responsive episode / status / season interactions
+      setAnime((prev) => (prev ? { ...prev, ...(body as Partial<ScoredAnime>) } : prev));
       setSaving(true);
       setSaveError(null);
       try {
         const updated = await api.updateAnime(anime.id, body);
-        setAnime(updated);
+        setAnime((prev) => {
+          const merged = { ...(prev || updated), ...updated };
+          const cacheKey = `anime-detail:${updated.id}`;
+          const prevCached = getCachedValue<Record<string, unknown>>(cacheKey);
+          if (prevCached) setCachedValue(cacheKey, { ...prevCached, ...merged });
+          return merged;
+        });
         setCurrentSeason(Number(updated.current_season || 1));
-        await refreshPrediction(updated.id);
-        onUpdated();
+        // Refresh prediction & parent feed asynchronously without blocking rapid taps
+        refreshPrediction(updated.id);
+        scheduleParentRefresh();
         if (flashSuccess) {
           setSavedFlash(true);
           setLastSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -220,13 +274,14 @@ export function AnimeDetailModal({
         }
         return true;
       } catch (err) {
+        setAnime(snapshot);
         setSaveError(err instanceof Error ? err.message : 'Could not save changes');
         return false;
       } finally {
         setSaving(false);
       }
     },
-    [anime, onUpdated]
+    [anime, refreshPrediction, scheduleParentRefresh]
   );
 
   const saveAllNotes = useCallback(
@@ -271,37 +326,44 @@ export function AnimeDetailModal({
     return () => window.clearTimeout(timer);
   }, [anime, isNotesDirty, saving, saveAllNotes]);
 
-  async function handleSafeTabChange(nextTab: DetailTab) {
-    if (isNotesDirty && anime) {
-      await saveAllNotes(false);
-    }
+  function handleSafeTabChange(nextTab: DetailTab) {
+    // Switch tabs instantaneously on the click frame; flush dirty notes asynchronously
     setActiveTab(nextTab);
+    setVisitedTabs((prev) => (prev.has(nextTab) ? prev : new Set(prev).add(nextTab)));
+    if (isNotesDirty && anime) {
+      void saveAllNotes(false);
+    }
   }
 
   async function handleSafeClose() {
     if (isNotesDirty && anime) {
-      await saveAllNotes(false);
+      void saveAllNotes(false);
     }
     onClose();
   }
 
-  async function setTier(tier: TierKey | null) {
-    if (!anime) return;
-    const prevTier = anime.tier;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const updated = await api.setAnimeTier(anime.id, { tier });
-      setAnime(updated);
-      await refreshPrediction(updated.id);
-      onUpdated();
-      onTierMoved?.(updated, prevTier, tier);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not update tier');
-    } finally {
-      setSaving(false);
-    }
-  }
+  const setTier = useCallback(
+    async (tier: TierKey | null) => {
+      if (!anime) return;
+      const prevTier = anime.tier;
+      setAnime((prev) => (prev ? { ...prev, tier } : prev));
+      setSaving(true);
+      setSaveError(null);
+      try {
+        const updated = await api.setAnimeTier(anime.id, { tier });
+        setAnime((prev) => ({ ...(prev || updated), ...updated }));
+        refreshPrediction(updated.id);
+        scheduleParentRefresh();
+        onTierMoved?.(updated, prevTier, tier);
+      } catch (err) {
+        setAnime((prev) => (prev ? { ...prev, tier: prevTier } : prev));
+        setSaveError(err instanceof Error ? err.message : 'Could not update tier');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [anime, refreshPrediction, scheduleParentRefresh, onTierMoved]
+  );
 
   async function handleRecFeedback(type: RecommendationFeedbackType) {
     if (!anime) return;
@@ -331,22 +393,34 @@ export function AnimeDetailModal({
     await onDeleteWithUndo(target);
   }
 
-  const handleEpisodeRatingUpdate = (r: {
-    anime: ScoredAnime;
-    episodes: EpisodeProgress[];
-    prediction: LivePrediction;
-  }) => {
-    setAnime((prev) => ({
-      ...(prev || r.anime),
-      ...r.anime,
-      fit_bars: r.anime.fit_bars || prev?.fit_bars || [],
-      warnings: r.anime.warnings || prev?.warnings || [],
-      genres: r.anime.genres || prev?.genres || [],
-    }));
-    setEpisodes(r.episodes || []);
-    setPrediction(r.prediction);
-    onUpdated();
-  };
+  const handleEpisodeRatingUpdate = useCallback(
+    (r: { anime: ScoredAnime; episodes: EpisodeProgress[]; prediction: LivePrediction }) => {
+      setAnime((prev) => ({
+        ...(prev || r.anime),
+        ...r.anime,
+        fit_bars: r.anime.fit_bars || prev?.fit_bars || [],
+        warnings: r.anime.warnings || prev?.warnings || [],
+        genres: r.anime.genres || prev?.genres || [],
+      }));
+      setEpisodes(r.episodes || []);
+      setPrediction(r.prediction);
+      scheduleParentRefresh();
+    },
+    [scheduleParentRefresh]
+  );
+
+  const handleChildUpdated = useCallback(() => {
+    if (animeId) loadDetails(animeId, true);
+    scheduleParentRefresh();
+  }, [animeId, loadDetails, scheduleParentRefresh]);
+
+  const handleSignalDismissed = useCallback(
+    (p: LivePrediction) => {
+      setPrediction(p);
+      scheduleParentRefresh();
+    },
+    [scheduleParentRefresh]
+  );
 
   const explanation = anime?.recommendation_explanation || prediction?.recommendation_explanation || null;
   const altTitleSubtitle = (anime?.alt_titles || []).find(
@@ -510,8 +584,8 @@ export function AnimeDetailModal({
             </div>
           </div>
 
-          {/* Sticky Rounded Sub-Tab Navigation (full-bleed smooth scroll, zero awkward right cutoff) */}
-          <div className="ac-glass-heavy sticky top-0 z-20 border-b border-white/[0.08]">
+          {/* Sticky Rounded Sub-Tab Navigation (opaque elevated surface — zero sticky backdrop-blur jank!) */}
+          <div className="sticky top-0 z-20 border-b border-white/[0.08] bg-[rgb(var(--bg-surface-rgb)/0.97)]">
             <div className="relative">
               <div
                 role="tablist"
@@ -551,7 +625,7 @@ export function AnimeDetailModal({
               </div>
               <div
                 aria-hidden="true"
-                style={{ background: 'linear-gradient(to left, var(--bg-glass-heavy) 20%, transparent 100%)' }}
+                style={{ background: 'linear-gradient(to left, rgb(var(--bg-surface-rgb) / 0.97) 25%, transparent 100%)' }}
                 className="pointer-events-none absolute inset-y-0 right-0 w-14 sm:w-12"
               />
             </div>
@@ -868,7 +942,7 @@ export function AnimeDetailModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('notes')}
+                    onClick={() => handleSafeTabChange('notes')}
                     className="ac-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-3.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
@@ -1198,27 +1272,24 @@ export function AnimeDetailModal({
               </div>
             )}
 
-            {activeTab === 'subratings' && (
-              <SubRatingPanel
-                animeId={anime.id}
-                currentTier={anime.tier}
-                onSaved={() => {
-                  loadDetails(anime.id);
-                  onUpdated();
-                }}
-                onApplySuggestedTier={(tier) => setTier(tier)}
-              />
+            {/* Keep visited sub-tabs mounted and hidden via CSS so tab switches are 0ms instant without refetching */}
+            {visitedTabs.has('subratings') && (
+              <div className={activeTab === 'subratings' ? '' : 'hidden'}>
+                <SubRatingPanel
+                  animeId={anime.id}
+                  currentTier={anime.tier}
+                  onSaved={handleChildUpdated}
+                  onApplySuggestedTier={setTier}
+                />
+              </div>
             )}
 
-            {activeTab === 'rewatches' && (
-              <div className="space-y-6">
+            {visitedTabs.has('rewatches') && (
+              <div className={activeTab === 'rewatches' ? 'space-y-6' : 'hidden'}>
                 <RewatchSessionsPanel
                   animeId={anime.id}
                   episodesTotal={anime.episodes_total}
-                  onUpdated={() => {
-                    loadDetails(anime.id);
-                    onUpdated();
-                  }}
+                  onUpdated={handleChildUpdated}
                 />
                 {prediction && (
                   <EpisodeRatingPanel
@@ -1226,34 +1297,29 @@ export function AnimeDetailModal({
                     episodes={episodes}
                     prediction={prediction}
                     onRatingChanged={handleEpisodeRatingUpdate}
-                    onSignalDismissed={(p) => {
-                      setPrediction(p);
-                      onUpdated();
-                    }}
+                    onSignalDismissed={handleSignalDismissed}
                   />
                 )}
               </div>
             )}
 
-            {activeTab === 'acquisition' && (
-              <ArrAcquisitionPanel
-                animeId={anime.id}
-                format={anime.format}
-                onUpdated={() => {
-                  loadDetails(anime.id);
-                  onUpdated();
-                }}
-              />
+            {visitedTabs.has('acquisition') && (
+              <div className={activeTab === 'acquisition' ? '' : 'hidden'}>
+                <ArrAcquisitionPanel
+                  animeId={anime.id}
+                  format={anime.format}
+                  onUpdated={handleChildUpdated}
+                />
+              </div>
             )}
 
-            {activeTab === 'relations' && (
-              <RelationsAndHistoryPanel
-                animeId={anime.id}
-                onUpdated={() => {
-                  loadDetails(anime.id);
-                  onUpdated();
-                }}
-              />
+            {visitedTabs.has('relations') && (
+              <div className={activeTab === 'relations' ? '' : 'hidden'}>
+                <RelationsAndHistoryPanel
+                  animeId={anime.id}
+                  onUpdated={handleChildUpdated}
+                />
+              </div>
             )}
           </div>
         </div>

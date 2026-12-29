@@ -157,6 +157,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
         <div
           role="tablist"
           aria-label="Social sections"
+          data-tour="social-tabs"
           className="grid w-full grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 sm:inline-flex sm:w-auto"
         >
           {(

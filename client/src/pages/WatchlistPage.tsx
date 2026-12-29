@@ -299,7 +299,7 @@ export function WatchlistPage({
       </div>
 
       {/* Segment Switcher + Bulk Select Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div data-tour="watchlist-segments" className="flex flex-wrap items-center justify-between gap-2">
         <div className="no-scrollbar ac-glass inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-1 ring-1 ring-inset ring-white/[0.10] sm:gap-1">
           {(
             [

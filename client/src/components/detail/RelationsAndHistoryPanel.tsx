@@ -1,18 +1,29 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Film, History, RotateCcw, RefreshCw, Clock, Plus, Check } from 'lucide-react';
 import { api } from '../../api';
+import { getCachedValue, setCachedValue } from '../../hooks/useSwrCache';
 import type { AnimeRelationNode, AnimeRelationsGraph, MappingHistoryEntry, RatingHistoryItem } from '../../types';
+
+interface RelationsCache {
+  relations: AnimeRelationsGraph | null;
+  ratingHistory: RatingHistoryItem[];
+  mappingHistory: MappingHistoryEntry[];
+}
 
 interface Props {
   animeId: number;
   onUpdated: () => void;
 }
 
-export function RelationsAndHistoryPanel({ animeId, onUpdated }: Props) {
-  const [relations, setRelations] = useState<AnimeRelationsGraph | null>(null);
-  const [ratingHistory, setRatingHistory] = useState<RatingHistoryItem[]>([]);
-  const [mappingHistory, setMappingHistory] = useState<MappingHistoryEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+export const RelationsAndHistoryPanel = React.memo(function RelationsAndHistoryPanel({
+  animeId,
+  onUpdated,
+}: Props) {
+  const initCache = getCachedValue<RelationsCache>(`relations-panel:${animeId}`);
+  const [relations, setRelations] = useState<AnimeRelationsGraph | null>(() => initCache?.relations ?? null);
+  const [ratingHistory, setRatingHistory] = useState<RatingHistoryItem[]>(() => initCache?.ratingHistory ?? []);
+  const [mappingHistory, setMappingHistory] = useState<MappingHistoryEntry[]>(() => initCache?.mappingHistory ?? []);
+  const [loading, setLoading] = useState(() => !initCache);
   const [refreshingRel, setRefreshingRel] = useState(false);
   const [addingKey, setAddingKey] = useState<string | null>(null);
   const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
@@ -21,17 +32,33 @@ export function RelationsAndHistoryPanel({ animeId, onUpdated }: Props) {
 
   const loadAll = useCallback(
     async (refreshRelations = false) => {
-      if (refreshRelations) setRefreshingRel(true);
-      else setLoading(true);
+      const cacheKey = `relations-panel:${animeId}`;
+      const cached = getCachedValue<RelationsCache>(cacheKey);
+      if (refreshRelations) {
+        setRefreshingRel(true);
+      } else if (cached) {
+        setRelations(cached.relations);
+        setRatingHistory(cached.ratingHistory);
+        setMappingHistory(cached.mappingHistory);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       try {
         const [relRes, rateRes, mapRes] = await Promise.all([
           api.getAnimeRelations(animeId, refreshRelations).catch(() => null),
           api.getRatingHistory(animeId).catch(() => ({ history: [] })),
           api.getMappingHistory(animeId).catch(() => ({ canonicalId: 0, history: [] })),
         ]);
-        setRelations(relRes);
-        setRatingHistory(rateRes.history || []);
-        setMappingHistory(mapRes.history || []);
+        const next: RelationsCache = {
+          relations: relRes,
+          ratingHistory: rateRes.history || [],
+          mappingHistory: mapRes.history || [],
+        };
+        setCachedValue(cacheKey, next);
+        setRelations(next.relations);
+        setRatingHistory(next.ratingHistory);
+        setMappingHistory(next.mappingHistory);
       } finally {
         setLoading(false);
         setRefreshingRel(false);
@@ -270,4 +297,4 @@ export function RelationsAndHistoryPanel({ animeId, onUpdated }: Props) {
       </section>
     </div>
   );
-}
+});

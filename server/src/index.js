@@ -53,6 +53,7 @@ import {
 } from './anilist.js';
 import {
   buildDiscoverAndQueue,
+  buildTierBoardFast,
   buildTierAnchorModel,
   buildLivePrediction,
   scoreCandidateWithTierAnchors,
@@ -678,7 +679,7 @@ app.get('/api/tiers', requireAuth, async (req, res, next) => {
       getAllAnimeForUser(req.user.id),
       getUserDealbreakers(req.user.id),
     ]);
-    const data = await buildDiscoverAndQueue(allAnime, dealbreakers, null, null, req.user.id);
+    const data = await buildTierBoardFast(allAnime, dealbreakers, req.user.id);
     res.json({
       tiers: TIERS,
       board: data.tierBoard,
@@ -722,13 +723,11 @@ app.put('/api/tiers/reorder', requireAuth, async (req, res, next) => {
       }
     });
 
-    const data = await buildDiscoverAndQueue(
-      await getAllAnimeForUser(req.user.id),
-      await getUserDealbreakers(req.user.id),
-      null,
-      null,
-      req.user.id
-    );
+    const [allAnime, dealbreakers] = await Promise.all([
+      getAllAnimeForUser(req.user.id),
+      getUserDealbreakers(req.user.id),
+    ]);
+    const data = await buildTierBoardFast(allAnime, dealbreakers, req.user.id);
     res.json({ ok: true, board: data.tierBoard, summary: data.tierSummary });
   } catch (err) {
     next(err);
@@ -805,13 +804,11 @@ app.put('/api/tiers/move', requireAuth, async (req, res, next) => {
       }
     });
 
-    const data = await buildDiscoverAndQueue(
-      await getAllAnimeForUser(req.user.id),
-      await getUserDealbreakers(req.user.id),
-      null,
-      null,
-      req.user.id
-    );
+    const [allAnime, dealbreakers] = await Promise.all([
+      getAllAnimeForUser(req.user.id),
+      getUserDealbreakers(req.user.id),
+    ]);
+    const data = await buildTierBoardFast(allAnime, dealbreakers, req.user.id);
     res.json({ ok: true, board: data.tierBoard, summary: data.tierSummary });
   } catch (err) {
     next(err);

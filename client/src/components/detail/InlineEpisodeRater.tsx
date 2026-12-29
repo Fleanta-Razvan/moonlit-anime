@@ -36,7 +36,7 @@ function moodLabel(score: number) {
  * Lets users rate, edit, or clear any episode 1–10 in two clicks without switching tabs,
  * with optimistic updates, instant rollback on error, keyboard navigation, and viewport-safe popover.
  */
-export function InlineEpisodeRater({
+export const InlineEpisodeRater = React.memo(function InlineEpisodeRater({
   anime,
   seasonNumber,
   episodes,
@@ -362,4 +362,4 @@ export function InlineEpisodeRater({
         )}
     </div>
   );
-}
+});

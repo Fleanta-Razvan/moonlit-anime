@@ -178,6 +178,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
         <div
           role="tablist"
           aria-label="Insights views"
+          data-tour="insights-tabs"
           className="grid w-full grid-cols-2 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 sm:inline-flex sm:w-auto"
         >
           {[

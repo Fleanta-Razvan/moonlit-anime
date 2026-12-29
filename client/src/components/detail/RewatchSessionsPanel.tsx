@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Repeat, Plus, Trash2, Save, Calendar, Star } from 'lucide-react';
 import { api } from '../../api';
+import { getCachedValue, setCachedValue } from '../../hooks/useSwrCache';
 import type { WatchSession } from '../../types';
 
 interface Props {
@@ -9,9 +10,14 @@ interface Props {
   onUpdated: () => void;
 }
 
-export function RewatchSessionsPanel({ animeId, episodesTotal, onUpdated }: Props) {
-  const [sessions, setSessions] = useState<WatchSession[]>([]);
-  const [loading, setLoading] = useState(true);
+export const RewatchSessionsPanel = React.memo(function RewatchSessionsPanel({
+  animeId,
+  episodesTotal,
+  onUpdated,
+}: Props) {
+  const cachedSessions = getCachedValue<WatchSession[]>(`sessions:${animeId}`);
+  const [sessions, setSessions] = useState<WatchSession[]>(() => cachedSessions || []);
+  const [loading, setLoading] = useState(() => !cachedSessions);
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,13 +32,21 @@ export function RewatchSessionsPanel({ animeId, episodesTotal, onUpdated }: Prop
   const [newNotes, setNewNotes] = useState('');
 
   async function load() {
-    setLoading(true);
+    const cached = getCachedValue<WatchSession[]>(`sessions:${animeId}`);
+    if (cached) {
+      setSessions(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await api.getWatchSessions(animeId);
-      setSessions(res.sessions || []);
+      const list = res.sessions || [];
+      setCachedValue(`sessions:${animeId}`, list);
+      setSessions(list);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load watch sessions');
+      if (!cached) setError(e instanceof Error ? e.message : 'Could not load watch sessions');
     } finally {
       setLoading(false);
     }
@@ -398,4 +412,4 @@ export function RewatchSessionsPanel({ animeId, episodesTotal, onUpdated }: Prop
       )}
     </div>
   );
-}
+});

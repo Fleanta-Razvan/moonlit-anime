@@ -31,6 +31,8 @@ const TIER_META: Record<TierKey, { label: string; subtitle: string; bg: string; 
   DROPPED: { label: 'DROP', subtitle: 'Hard negatives', bg: 'bg-rose-500 text-white', chipBg: 'bg-rose-500/20 text-rose-300 ring-rose-500/40', ring: 'ring-rose-500/55' },
 };
 
+const TRAY_WINDOW_SIZE = 48;
+
 interface UndoAction {
   animeId: number;
   title: string;
@@ -43,6 +45,224 @@ interface TouchDragState {
   anime: ScoredAnime;
   fromTier: TierKey | null;
 }
+
+interface TierPosterTileProps {
+  anime: ScoredAnime;
+  tierKey: TierKey;
+  isSelected: boolean;
+  isBeingTouchDragged: boolean;
+  isInsertBefore: boolean;
+  onDragStartPoster: (anime: ScoredAnime, fromTier: TierKey) => void;
+  onDragEndPoster: () => void;
+  onDragOverPoster: (tierKey: TierKey, animeId: number) => void;
+  onDropOnPoster: (tierKey: TierKey, beforeAnimeId: number) => void;
+  onTouchStartPoster: (e: React.TouchEvent, anime: ScoredAnime, fromTier: TierKey) => void;
+  onTouchMoveBeforeLift: (e: React.TouchEvent) => void;
+  onCancelHold: () => void;
+  onClickPoster: (anime: ScoredAnime, tierKey: TierKey, isSelected: boolean) => void;
+  onDoubleClickPoster: (anime: ScoredAnime) => void;
+}
+
+const TierPosterTile = React.memo(function TierPosterTile({
+  anime,
+  tierKey,
+  isSelected,
+  isBeingTouchDragged,
+  isInsertBefore,
+  onDragStartPoster,
+  onDragEndPoster,
+  onDragOverPoster,
+  onDropOnPoster,
+  onTouchStartPoster,
+  onTouchMoveBeforeLift,
+  onCancelHold,
+  onClickPoster,
+  onDoubleClickPoster,
+}: TierPosterTileProps) {
+  return (
+    <div
+      data-drop-tier={tierKey}
+      data-drop-anime-id={anime.id}
+      draggable
+      onDragStart={(e) => {
+        onDragStartPoster(anime, tierKey);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragEnd={onDragEndPoster}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDragOverPoster(tierKey, anime.id);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDropOnPoster(tierKey, anime.id);
+      }}
+      onTouchStart={(e) => onTouchStartPoster(e, anime, tierKey)}
+      onTouchMove={onTouchMoveBeforeLift}
+      onTouchEnd={onCancelHold}
+      onTouchCancel={onCancelHold}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={() => onClickPoster(anime, tierKey, isSelected)}
+      onDoubleClick={() => onDoubleClickPoster(anime)}
+      className={`group relative aspect-[2/3] w-full select-none cursor-grab overflow-hidden rounded-xl bg-slate-900 active:cursor-grabbing sm:h-[120px] sm:w-[84px] sm:aspect-auto ${
+        isBeingTouchDragged
+          ? 'opacity-40'
+          : isSelected
+          ? 'z-10 ring-2 ring-white'
+          : 'ring-1 ring-white/10 hover:ring-white/35'
+      } ${isInsertBefore ? 'ring-2 ring-violet-400' : ''}`}
+    >
+      {/* Zero-layout-shift insertion indicator bar */}
+      {isInsertBefore && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-20 w-1 bg-violet-400" />
+      )}
+      {anime.poster_url ? (
+        <img
+          src={anime.poster_url}
+          alt={anime.title}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className="pointer-events-none h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full items-center justify-center p-2 text-center text-[11px] font-medium text-slate-400">
+          {anime.title}
+        </div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent px-2 pb-1.5 pt-7 sm:px-1.5 sm:pb-1 sm:pt-5">
+        <p className="line-clamp-2 text-[11px] font-bold leading-tight text-white sm:text-[9px]">
+          {anime.title}
+        </p>
+      </div>
+    </div>
+  );
+});
+
+interface TierRowProps {
+  tierKey: TierKey;
+  items: ScoredAnime[];
+  isDropTarget: boolean;
+  selectedId: number | null;
+  hasSelected: boolean;
+  selectedTitle: string | null;
+  touchDraggedId: number | null;
+  insertBeforeId: number | null;
+  onSelectTierHeader: (tierKey: TierKey) => void;
+  onDragOverRow: (tierKey: TierKey) => void;
+  onDragLeaveRow: (tierKey: TierKey) => void;
+  onDropRow: (tierKey: TierKey) => void;
+  onDragStartPoster: (anime: ScoredAnime, fromTier: TierKey) => void;
+  onDragEndPoster: () => void;
+  onDragOverPoster: (tierKey: TierKey, animeId: number) => void;
+  onDropOnPoster: (tierKey: TierKey, beforeAnimeId: number) => void;
+  onTouchStartPoster: (e: React.TouchEvent, anime: ScoredAnime, fromTier: TierKey) => void;
+  onTouchMoveBeforeLift: (e: React.TouchEvent) => void;
+  onCancelHold: () => void;
+  onClickPoster: (anime: ScoredAnime, tierKey: TierKey, isSelected: boolean) => void;
+  onDoubleClickPoster: (anime: ScoredAnime) => void;
+}
+
+const TierRow = React.memo(function TierRow({
+  tierKey,
+  items,
+  isDropTarget,
+  selectedId,
+  hasSelected,
+  selectedTitle,
+  touchDraggedId,
+  insertBeforeId,
+  onSelectTierHeader,
+  onDragOverRow,
+  onDragLeaveRow,
+  onDropRow,
+  onDragStartPoster,
+  onDragEndPoster,
+  onDragOverPoster,
+  onDropOnPoster,
+  onTouchStartPoster,
+  onTouchMoveBeforeLift,
+  onCancelHold,
+  onClickPoster,
+  onDoubleClickPoster,
+}: TierRowProps) {
+  const meta = TIER_META[tierKey];
+  return (
+    <div
+      data-drop-tier={tierKey}
+      onDragOver={(e) => {
+        e.preventDefault();
+        onDragOverRow(tierKey);
+      }}
+      onDragLeave={() => onDragLeaveRow(tierKey)}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDropRow(tierKey);
+      }}
+      className={`flex flex-col overflow-hidden rounded-3xl border [contain:layout_style_paint] sm:min-h-[118px] sm:flex-row ${
+        isDropTarget
+          ? `border-violet-400 bg-violet-500/15 ring-2 ${meta.ring}`
+          : 'border-white/[0.09] bg-surface/90 shadow-glass'
+      }`}
+    >
+      {/* Tier Header */}
+      <button
+        type="button"
+        onClick={() => onSelectTierHeader(tierKey)}
+        className={`flex items-center justify-between px-4 py-2.5 sm:w-24 sm:shrink-0 sm:flex-col sm:justify-center sm:px-2 sm:py-0 ${meta.bg} ${
+          hasSelected ? 'cursor-pointer brightness-110' : 'cursor-default'
+        }`}
+      >
+        <div className="flex items-baseline gap-2 sm:flex-col sm:items-center sm:gap-0">
+          <span className="font-display text-base font-extrabold tracking-wide sm:text-2xl">
+            {meta.label}
+          </span>
+          <span className="text-[11px] font-semibold opacity-80 sm:hidden">
+            {meta.subtitle}
+          </span>
+        </div>
+        <span className="rounded-full bg-black/15 px-2 py-0.5 text-[11px] font-bold sm:mt-0.5 sm:bg-transparent sm:px-0 sm:py-0 sm:text-[10px] sm:opacity-75">
+          {items.length} {items.length === 1 ? 'show' : 'shows'}
+        </span>
+      </button>
+
+      {/* Poster Grid */}
+      <div className="flex-1 p-3">
+        {items.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-500 sm:px-2 sm:py-8 sm:text-left">
+            {selectedTitle
+              ? `Tap the ${meta.label} bar to place "${selectedTitle}" here`
+              : 'Drag or hold any poster to drop here'}
+          </p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+            {items.map((anime) => (
+              <TierPosterTile
+                key={anime.id}
+                anime={anime}
+                tierKey={tierKey}
+                isSelected={selectedId === anime.id}
+                isBeingTouchDragged={touchDraggedId === anime.id}
+                isInsertBefore={insertBeforeId === anime.id}
+                onDragStartPoster={onDragStartPoster}
+                onDragEndPoster={onDragEndPoster}
+                onDragOverPoster={onDragOverPoster}
+                onDropOnPoster={onDropOnPoster}
+                onTouchStartPoster={onTouchStartPoster}
+                onTouchMoveBeforeLift={onTouchMoveBeforeLift}
+                onCancelHold={onCancelHold}
+                onClickPoster={onClickPoster}
+                onDoubleClickPoster={onDoubleClickPoster}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
 
 interface Props {
   user: AuthUser;
@@ -64,13 +284,15 @@ export function TierListPage({
   const [data, setData] = useState<TierBoardResponse | null>(() => getCachedValue<TierBoardResponse>('tiers') ?? null);
   const [loading, setLoading] = useState(() => !getCachedValue('tiers'));
 
-  // Desktop HTML5 drag state
-  const [dragItem, setDragItem] = useState<{ anime: ScoredAnime; fromTier: TierKey | null } | null>(null);
+  // Desktop HTML5 drag state — mirrored in refs so repetitive dragover events NEVER spam React renders!
+  const dragItemRef = useRef<{ anime: ScoredAnime; fromTier: TierKey | null } | null>(null);
+  const dragOverTierRef = useRef<TierKey | 'TRAY' | null>(null);
+  const dragOverAnimeIdRef = useRef<number | null>(null);
   const [dragOverTier, setDragOverTier] = useState<TierKey | 'TRAY' | null>(null);
   const [dragOverAnimeId, setDragOverAnimeId] = useState<number | null>(null);
+  const [draggingId, setDraggingId] = useState<number | null>(null);
 
   // iOS / Touch Hold-and-Drag state (native touch events, works on iOS Safari & PWA!)
-  // Position and hit-testing stay in refs/rAF so a touchmove never triggers a React render.
   const [touchDrag, setTouchDrag] = useState<TouchDragState | null>(null);
   const touchDragRef = useRef<TouchDragState | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
@@ -88,23 +310,25 @@ export function TierListPage({
 
   // Tap-to-place state
   const [selected, setSelected] = useState<{ anime: ScoredAnime; currentTier: TierKey | null } | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
 
   // Unranked Tray state
   const [trayTab, setTrayTab] = useState<'watchlist' | 'watched' | 'all'>('watchlist');
   const [traySearch, setTraySearch] = useState('');
   const [trayCollapsed, setTrayCollapsed] = useState(false);
   const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
+  const [trayLimit, setTrayLimit] = useState(TRAY_WINDOW_SIZE);
 
   // Undo history & persistence feedback
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Modals
+  // Modals (mounted lazily ONLY when open to keep Tier List renders zero-cost!)
   const [exportPngOpen, setExportPngOpen] = useState(false);
   const [duelOpen, setDuelOpen] = useState(false);
   const [dnaGenre, setDnaGenre] = useState('romance');
 
-  // Synchronous mirror of data so rapid drops never build on a stale React closure
   const dataRef = useRef<TierBoardResponse | null>(data);
   const updateData = useCallback(
     (next: TierBoardResponse | ((prev: TierBoardResponse | null) => TierBoardResponse | null)) => {
@@ -127,7 +351,6 @@ export function TierListPage({
     }
   }, [updateData]);
 
-  // Open PNG export when triggered from Command Menu
   const lastExportTriggerRef = useRef(exportPngTrigger);
   useEffect(() => {
     if (exportPngTrigger > lastExportTriggerRef.current) {
@@ -139,6 +362,29 @@ export function TierListPage({
   useEffect(() => {
     load();
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    setTrayLimit(TRAY_WINDOW_SIZE);
+  }, [trayTab, traySearch]);
+
+  const setDragOverTierGuarded = useCallback((next: TierKey | 'TRAY' | null) => {
+    if (dragOverTierRef.current !== next) {
+      dragOverTierRef.current = next;
+      setDragOverTier(next);
+    }
+  }, []);
+
+  const setDragOverAnimeGuarded = useCallback((next: number | null) => {
+    if (dragOverAnimeIdRef.current !== next) {
+      dragOverAnimeIdRef.current = next;
+      setDragOverAnimeId(next);
+    }
+  }, []);
+
+  const clearDragHover = useCallback(() => {
+    setDragOverTierGuarded(null);
+    setDragOverAnimeGuarded(null);
+  }, [setDragOverTierGuarded, setDragOverAnimeGuarded]);
 
   const placeAnime = useCallback(
     async (
@@ -191,8 +437,6 @@ export function TierListPage({
         ]);
       }
 
-      // One API call + one board rebuild per drop; serialize rapid drops so server state
-      // never lags behind optimistic UI order.
       const seq = ++moveSeqRef.current;
       const normalizedBeforeId = beforeAnimeId && beforeAnimeId !== anime.id ? beforeAnimeId : null;
       const send = async () => {
@@ -234,41 +478,126 @@ export function TierListPage({
     [onTierChanged, load, updateData]
   );
 
+  // === Stable Memoized Row & Poster Handlers ===
+  const handleDragStartPoster = useCallback((anime: ScoredAnime, fromTier: TierKey) => {
+    dragItemRef.current = { anime, fromTier };
+    setDraggingId(anime.id);
+  }, []);
+
+  const handleDragEndPoster = useCallback(() => {
+    dragItemRef.current = null;
+    setDraggingId(null);
+    clearDragHover();
+  }, [clearDragHover]);
+
+  const handleDragOverRow = useCallback(
+    (tierKey: TierKey) => {
+      setDragOverTierGuarded(tierKey);
+    },
+    [setDragOverTierGuarded]
+  );
+
+  const handleDragLeaveRow = useCallback(
+    (tierKey: TierKey) => {
+      if (dragOverTierRef.current === tierKey) {
+        setDragOverTierGuarded(null);
+      }
+    },
+    [setDragOverTierGuarded]
+  );
+
+  const handleDropRow = useCallback(
+    (tierKey: TierKey) => {
+      const item = dragItemRef.current;
+      const beforeId = dragOverAnimeIdRef.current;
+      dragItemRef.current = null;
+      setDraggingId(null);
+      clearDragHover();
+      if (item) {
+        placeAnime(item.anime, item.fromTier, tierKey, beforeId);
+      }
+    },
+    [clearDragHover, placeAnime]
+  );
+
+  const handleDragOverPoster = useCallback(
+    (tierKey: TierKey, animeId: number) => {
+      setDragOverTierGuarded(tierKey);
+      setDragOverAnimeGuarded(animeId);
+    },
+    [setDragOverTierGuarded, setDragOverAnimeGuarded]
+  );
+
+  const handleDropOnPoster = useCallback(
+    (tierKey: TierKey, beforeAnimeId: number) => {
+      const item = dragItemRef.current;
+      dragItemRef.current = null;
+      setDraggingId(null);
+      clearDragHover();
+      if (item) {
+        placeAnime(item.anime, item.fromTier, tierKey, beforeAnimeId);
+      }
+    },
+    [clearDragHover, placeAnime]
+  );
+
+  const handleSelectTierHeader = useCallback(
+    (tierKey: TierKey) => {
+      const cur = selectedRef.current;
+      if (cur) {
+        placeAnime(cur.anime, cur.currentTier, tierKey);
+      }
+    },
+    [placeAnime]
+  );
+
+  const handleClickPoster = useCallback((anime: ScoredAnime, tierKey: TierKey, isSelected: boolean) => {
+    if (suppressNextClickRef.current) return;
+    setSelected(isSelected ? null : { anime, currentTier: tierKey });
+  }, []);
+
   // === Native iOS/Touch Hold-and-Drag Handlers ===
-  const cancelHoldTimer = () => {
+  const cancelHoldTimer = useCallback(() => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const startTouchWatch = (
-    e: React.TouchEvent,
-    anime: ScoredAnime,
-    fromTier: TierKey | null,
-    closeTrayOnLift = false
-  ) => {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    touchOriginRef.current = { x: t.clientX, y: t.clientY };
-    touchDragActiveRef.current = false;
-    cancelHoldTimer();
+  const startTouchWatch = useCallback(
+    (e: React.TouchEvent, anime: ScoredAnime, fromTier: TierKey | null, closeTrayOnLift = false) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      touchOriginRef.current = { x: t.clientX, y: t.clientY };
+      touchDragActiveRef.current = false;
+      cancelHoldTimer();
 
-    holdTimerRef.current = window.setTimeout(() => {
-      touchDragActiveRef.current = true;
-      suppressNextClickRef.current = true;
-      if (closeTrayOnLift) setMobileTrayOpen(false);
-      setSelected(null);
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        try { navigator.vibrate(15); } catch {}
-      }
-      const nextDrag = { anime, fromTier };
-      touchDragRef.current = nextDrag;
-      lastPointerRef.current = { x: t.clientX, y: t.clientY };
-      currentTargetRef.current = { tier: null, animeId: null };
-      setTouchDrag(nextDrag);
-    }, 170);
-  };
+      holdTimerRef.current = window.setTimeout(() => {
+        touchDragActiveRef.current = true;
+        suppressNextClickRef.current = true;
+        if (closeTrayOnLift) setMobileTrayOpen(false);
+        setSelected(null);
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          try {
+            navigator.vibrate(15);
+          } catch {}
+        }
+        const nextDrag = { anime, fromTier };
+        touchDragRef.current = nextDrag;
+        lastPointerRef.current = { x: t.clientX, y: t.clientY };
+        currentTargetRef.current = { tier: null, animeId: null };
+        setTouchDrag(nextDrag);
+      }, 170);
+    },
+    [cancelHoldTimer]
+  );
+
+  const handleTouchStartRanked = useCallback(
+    (e: React.TouchEvent, anime: ScoredAnime, fromTier: TierKey) => {
+      startTouchWatch(e, anime, fromTier, false);
+    },
+    [startTouchWatch]
+  );
 
   const runHitTest = useCallback(() => {
     hitTestPendingRef.current = false;
@@ -281,19 +610,16 @@ export function TierListPage({
     const animeId = posterEl ? Number(posterEl.getAttribute('data-drop-anime-id')) : null;
     if (tierVal !== currentTargetRef.current.tier) {
       currentTargetRef.current.tier = tierVal;
-      setDragOverTier(tierVal);
+      setDragOverTierGuarded(tierVal);
     }
     if (animeId !== currentTargetRef.current.animeId) {
       currentTargetRef.current.animeId = animeId;
-      setDragOverAnimeId(animeId);
+      setDragOverAnimeGuarded(animeId);
     }
-  }, []);
+  }, [setDragOverTierGuarded, setDragOverAnimeGuarded]);
 
   const isTouchDragging = touchDrag !== null;
 
-  // Global non-passive touchmove/touchend while dragging on iOS (prevents page scroll while dragging poster!).
-  // Registered once per drag; the ghost moves via a direct GPU transform and hit-testing is rAF-throttled,
-  // so a touchmove never triggers a full board React render or listener teardown.
   useEffect(() => {
     if (!isTouchDragging) return;
 
@@ -310,13 +636,11 @@ export function TierListPage({
         hitTestFrameRef.current = window.requestAnimationFrame(runHitTest);
       }
 
-      // Auto-scroll near top/bottom edges of viewport
       if (t.clientY < 90) window.scrollBy(0, -10);
       else if (t.clientY > window.innerHeight - 110) window.scrollBy(0, 10);
     };
 
     const onTouchEnd = () => {
-      // Ensure a quick flick is hit-tested even if its rAF hasn't fired yet
       if (hitTestPendingRef.current) runHitTest();
       const currentDrag = touchDragRef.current;
       const target = currentTargetRef.current.tier;
@@ -330,8 +654,7 @@ export function TierListPage({
       currentTargetRef.current = { tier: null, animeId: null };
       touchDragRef.current = null;
       setTouchDrag(null);
-      setDragOverTier(null);
-      setDragOverAnimeId(null);
+      clearDragHover();
       touchDragActiveRef.current = false;
 
       if (currentDrag && target) {
@@ -361,17 +684,19 @@ export function TierListPage({
       }
       hitTestPendingRef.current = false;
     };
-  }, [isTouchDragging, placeAnime, runHitTest]);
+  }, [isTouchDragging, placeAnime, runHitTest, clearDragHover]);
 
-  const handleTouchMoveBeforeLift = (e: React.TouchEvent) => {
-    if (touchDragActiveRef.current || !touchOriginRef.current || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const dist = Math.hypot(t.clientX - touchOriginRef.current.x, t.clientY - touchOriginRef.current.y);
-    if (dist > 10) {
-      // User is scrolling normally — cancel hold-to-drag
-      cancelHoldTimer();
-    }
-  };
+  const handleTouchMoveBeforeLift = useCallback(
+    (e: React.TouchEvent) => {
+      if (touchDragActiveRef.current || !touchOriginRef.current || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dist = Math.hypot(t.clientX - touchOriginRef.current.x, t.clientY - touchOriginRef.current.y);
+      if (dist > 10) {
+        cancelHoldTimer();
+      }
+    },
+    [cancelHoldTimer]
+  );
 
   const handleUndo = useCallback(async () => {
     if (!undoStack.length || !dataRef.current) return;
@@ -441,6 +766,50 @@ export function TierListPage({
     return base;
   }, [data, trayTab, traySearch]);
 
+  const visibleTrayItems = useMemo(
+    () => (traySearch.trim() ? trayItems : trayItems.slice(0, trayLimit)),
+    [trayItems, traySearch, trayLimit]
+  );
+
+  const dnaProfile = useMemo(
+    () => data?.genreProfiles?.find((p) => p.key === dnaGenre),
+    [data?.genreProfiles, dnaGenre]
+  );
+
+  const idealBars = useMemo(() => {
+    if (!data) return [];
+    const romanceFallback: Record<string, number> = {
+      romance_pacing: 9.0,
+      post_confession: 8.5,
+      chemistry: 9.4,
+      atmosphere: 8.8,
+      emotional_payoff: 9.2,
+      cringe_risk: 2.0,
+    };
+    const dnaDims = data.summary.idealDimsByGenre?.[dnaGenre] || {};
+    return dnaProfile?.dimDefs?.length
+      ? dnaProfile.dimDefs.map((def) => ({
+          key: def.key,
+          label: dnaGenre === 'romance' && def.key === 'cringe_risk' ? 'Max Cringe Tolerance' : def.label,
+          value:
+            dnaDims[def.key] ??
+            (dnaGenre === 'romance'
+              ? romanceFallback[def.key] ?? 8.2
+              : def.inverted
+              ? 2.0
+              : 8.2),
+          inverted: def.inverted,
+        }))
+      : [
+          { key: 'romance_pacing', label: 'Romance Pacing', value: dnaDims.romance_pacing ?? 8.5, inverted: false },
+          { key: 'post_confession', label: 'Post-Confession', value: dnaDims.post_confession ?? 8.0, inverted: false },
+          { key: 'chemistry', label: 'Chemistry', value: dnaDims.chemistry ?? 9.2, inverted: false },
+          { key: 'atmosphere', label: 'Atmosphere', value: dnaDims.atmosphere ?? 8.6, inverted: false },
+          { key: 'emotional_payoff', label: 'Emotional Payoff', value: dnaDims.emotional_payoff ?? 9.0, inverted: false },
+          { key: 'cringe_risk', label: 'Max Cringe Tolerance', value: dnaDims.cringe_risk ?? 2.2, inverted: true },
+        ];
+  }, [data, dnaGenre, dnaProfile]);
+
   if (loading || !data) {
     return (
       <div className="pt-nav-safe mx-auto max-w-6xl space-y-4 px-4 sm:px-6">
@@ -452,42 +821,12 @@ export function TierListPage({
     );
   }
 
-  const romanceFallback: Record<string, number> = {
-    romance_pacing: 9.0,
-    post_confession: 8.5,
-    chemistry: 9.4,
-    atmosphere: 8.8,
-    emotional_payoff: 9.2,
-    cringe_risk: 2.0,
-  };
-  const dnaProfile = data.genreProfiles?.find((p) => p.key === dnaGenre);
-  const dnaDims = data.summary.idealDimsByGenre?.[dnaGenre] || {};
-  const idealBars = dnaProfile?.dimDefs?.length
-    ? dnaProfile.dimDefs.map((def) => ({
-        key: def.key,
-        label: dnaGenre === 'romance' && def.key === 'cringe_risk' ? 'Max Cringe Tolerance' : def.label,
-        value:
-          dnaDims[def.key] ??
-          (dnaGenre === 'romance'
-            ? romanceFallback[def.key] ?? 8.2
-            : def.inverted
-            ? 2.0
-            : 8.2),
-        inverted: def.inverted,
-      }))
-    : [
-        { key: 'romance_pacing', label: 'Romance Pacing', value: dnaDims.romance_pacing ?? 8.5, inverted: false },
-        { key: 'post_confession', label: 'Post-Confession', value: dnaDims.post_confession ?? 8.0, inverted: false },
-        { key: 'chemistry', label: 'Chemistry', value: dnaDims.chemistry ?? 9.2, inverted: false },
-        { key: 'atmosphere', label: 'Atmosphere', value: dnaDims.atmosphere ?? 8.6, inverted: false },
-        { key: 'emotional_payoff', label: 'Emotional Payoff', value: dnaDims.emotional_payoff ?? 9.0, inverted: false },
-        { key: 'cringe_risk', label: 'Max Cringe Tolerance', value: dnaDims.cringe_risk ?? 2.2, inverted: true },
-      ];
+  const activeDraggingId = draggingId ?? touchDrag?.anime.id ?? null;
 
   return (
     <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-32 sm:space-y-6 sm:px-6 sm:pb-48">
       {/* Header & Power Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
             Tier List
@@ -498,7 +837,7 @@ export function TierListPage({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div data-tour="tiers-toolbar" className="flex flex-wrap items-center gap-2">
           {undoStack.length > 0 && (
             <button
               type="button"
@@ -569,7 +908,7 @@ export function TierListPage({
                 key={p.key}
                 type="button"
                 onClick={() => setDnaGenre(p.key)}
-                className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-3 text-[10px] font-bold transition ${
+                className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-3 text-[10px] font-bold transition-colors ${
                   dnaGenre === p.key
                     ? 'bg-violet-600 text-white'
                     : 'bg-white/[0.05] text-slate-400 ring-1 ring-inset ring-white/10 hover:text-white'
@@ -619,7 +958,7 @@ export function TierListPage({
                     onTierChanged('Restored dismissed note-signal calibrations');
                     load();
                   }}
-                  className="ac-press inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 text-[11px] font-semibold text-violet-300 hover:bg-white/[0.12]"
+                  className="ac-press inline-flex min-h-[32px] items-center gap-1 rounded-full bg-white/[0.06] px-3 text-[11px] font-semibold text-violet-300 hover:bg-white/[0.12]"
                 >
                   <Undo2 className="h-3 w-3" /> Reset Signal Calibrations
                 </button>
@@ -629,157 +968,43 @@ export function TierListPage({
         </div>
       </details>
 
-      {/* TIER ROWS */}
+      {/* TIER ROWS (Memoized per row — dragging/selecting in one row never re-renders the others!) */}
       <div className="space-y-3.5 sm:space-y-2.5">
         {data.tiers.map((tierKey) => {
-          const meta = TIER_META[tierKey];
           const items = data.board[tierKey] || [];
           const isDropTarget = dragOverTier === tierKey;
+          const rowSelectedId = selected?.currentTier === tierKey ? selected.anime.id : null;
+          const rowTouchDragId = touchDrag?.fromTier === tierKey ? touchDrag.anime.id : null;
+          const rowInsertBefore =
+            isDropTarget && dragOverAnimeId !== null && dragOverAnimeId !== activeDraggingId
+              ? dragOverAnimeId
+              : null;
 
           return (
-            <div
+            <TierRow
               key={tierKey}
-              data-drop-tier={tierKey}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOverTier(tierKey);
-              }}
-              onDragLeave={() => {
-                if (dragOverTier === tierKey) setDragOverTier(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOverTier(null);
-                setDragOverAnimeId(null);
-                if (dragItem) {
-                  placeAnime(dragItem.anime, dragItem.fromTier, tierKey, dragOverAnimeId);
-                  setDragItem(null);
-                }
-              }}
-              className={`flex flex-col overflow-hidden rounded-3xl border transition-colors duration-100 sm:min-h-[118px] sm:flex-row ${
-                isDropTarget
-                  ? `border-violet-400 bg-violet-500/15 ring-2 ${meta.ring}`
-                  : 'border-white/[0.09] bg-surface/90 shadow-glass'
-              }`}
-            >
-              {/* Tier Header */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (selected) {
-                    placeAnime(selected.anime, selected.currentTier, tierKey);
-                  }
-                }}
-                className={`flex items-center justify-between px-4 py-2.5 sm:w-24 sm:shrink-0 sm:flex-col sm:justify-center sm:px-2 sm:py-0 ${meta.bg} ${
-                  selected ? 'cursor-pointer brightness-110' : 'cursor-default'
-                }`}
-              >
-                <div className="flex items-baseline gap-2 sm:flex-col sm:items-center sm:gap-0">
-                  <span className="font-display text-base font-extrabold tracking-wide sm:text-2xl">
-                    {meta.label}
-                  </span>
-                  <span className="text-[11px] font-semibold opacity-80 sm:hidden">
-                    {meta.subtitle}
-                  </span>
-                </div>
-                <span className="rounded-full bg-black/15 px-2 py-0.5 text-[11px] font-bold sm:mt-0.5 sm:bg-transparent sm:px-0 sm:py-0 sm:text-[10px] sm:opacity-75">
-                  {items.length} {items.length === 1 ? 'show' : 'shows'}
-                </span>
-              </button>
-
-              {/* Poster Grid */}
-              <div className="flex-1 p-3">
-                {items.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-slate-500 sm:py-8 sm:text-left sm:px-2">
-                    {selected
-                      ? `Tap the ${meta.label} bar to place "${selected.anime.title}" here`
-                      : 'Drag or hold any poster to drop here'}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
-                    {items.map((anime) => {
-                      const isSelected = selected?.anime.id === anime.id;
-                      const isBeingTouchDragged = touchDrag?.anime.id === anime.id;
-                      const isInsertBefore =
-                        dragOverAnimeId === anime.id &&
-                        dragItem?.anime.id !== anime.id &&
-                        touchDrag?.anime.id !== anime.id;
-
-                      return (
-                        <div
-                          key={anime.id}
-                          data-drop-tier={tierKey}
-                          data-drop-anime-id={anime.id}
-                          draggable
-                          onDragStart={(e) => {
-                            setDragItem({ anime, fromTier: tierKey });
-                            e.dataTransfer.effectAllowed = 'move';
-                          }}
-                          onDragEnd={() => {
-                            setDragItem(null);
-                            setDragOverTier(null);
-                            setDragOverAnimeId(null);
-                          }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragOverTier(tierKey);
-                            setDragOverAnimeId(anime.id);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragOverTier(null);
-                            setDragOverAnimeId(null);
-                            if (dragItem) {
-                              placeAnime(dragItem.anime, dragItem.fromTier, tierKey, anime.id);
-                              setDragItem(null);
-                            }
-                          }}
-                          onTouchStart={(e) => startTouchWatch(e, anime, tierKey, false)}
-                          onTouchMove={handleTouchMoveBeforeLift}
-                          onTouchEnd={cancelHoldTimer}
-                          onTouchCancel={cancelHoldTimer}
-                          onContextMenu={(e) => e.preventDefault()}
-                          onClick={() => {
-                            if (suppressNextClickRef.current) return;
-                            setSelected(isSelected ? null : { anime, currentTier: tierKey });
-                          }}
-                          onDoubleClick={() => onOpenDetail(anime)}
-                          className={`group relative aspect-[2/3] w-full select-none cursor-grab overflow-hidden rounded-xl bg-slate-900 transition-colors duration-100 active:cursor-grabbing sm:h-[120px] sm:w-[84px] sm:aspect-auto ${
-                            isBeingTouchDragged
-                              ? 'opacity-40'
-                              : isSelected
-                              ? 'ring-2 ring-white z-10'
-                              : 'ring-1 ring-white/10 hover:ring-white/35'
-                          } ${isInsertBefore ? 'ring-2 ring-violet-400 border-l-4 border-violet-400' : ''}`}
-                        >
-                          {anime.poster_url ? (
-                            <img
-                              src={anime.poster_url}
-                              alt={anime.title}
-                              loading="lazy"
-                              decoding="async"
-                              draggable={false}
-                              className="pointer-events-none h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full items-center justify-center p-2 text-center text-[11px] font-medium text-slate-400">
-                              {anime.title}
-                            </div>
-                          )}
-                          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent px-2 pb-1.5 pt-7 sm:px-1.5 sm:pb-1 sm:pt-5">
-                            <p className="line-clamp-2 text-[11px] font-bold leading-tight text-white sm:text-[9px]">
-                              {anime.title}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+              tierKey={tierKey}
+              items={items}
+              isDropTarget={isDropTarget}
+              selectedId={rowSelectedId}
+              hasSelected={Boolean(selected)}
+              selectedTitle={selected?.anime.title ?? null}
+              touchDraggedId={rowTouchDragId}
+              insertBeforeId={rowInsertBefore}
+              onSelectTierHeader={handleSelectTierHeader}
+              onDragOverRow={handleDragOverRow}
+              onDragLeaveRow={handleDragLeaveRow}
+              onDropRow={handleDropRow}
+              onDragStartPoster={handleDragStartPoster}
+              onDragEndPoster={handleDragEndPoster}
+              onDragOverPoster={handleDragOverPoster}
+              onDropOnPoster={handleDropOnPoster}
+              onTouchStartPoster={handleTouchStartRanked}
+              onTouchMoveBeforeLift={handleTouchMoveBeforeLift}
+              onCancelHold={cancelHoldTimer}
+              onClickPoster={handleClickPoster}
+              onDoubleClickPoster={onOpenDetail}
+            />
           );
         })}
       </div>
@@ -806,7 +1031,7 @@ export function TierListPage({
       {touchDrag && touchDrag.fromTier && (
         <div
           data-drop-tier="TRAY"
-          className={`mobile-above-nav fixed left-4 right-4 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed py-3.5 text-xs font-extrabold transition-colors duration-100 sm:hidden ${
+          className={`mobile-above-nav fixed left-4 right-4 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed py-3.5 text-xs font-extrabold sm:hidden ${
             dragOverTier === 'TRAY'
               ? 'border-rose-400 bg-rose-500/35 text-white'
               : 'border-white/25 bg-[#121726]/95 text-slate-200'
@@ -822,7 +1047,7 @@ export function TierListPage({
           <button
             type="button"
             onClick={() => setMobileTrayOpen(true)}
-            className="ac-floating-dock ac-press inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-3 text-xs font-bold text-white"
+            className="ac-press inline-flex items-center gap-2 rounded-full border border-white/15 bg-[rgb(var(--bg-surface-rgb)/0.95)] px-5 py-3 text-xs font-bold text-white shadow-floating"
           >
             <Layers className="h-4 w-4 text-violet-400" />
             <span>Unranked Tray</span>
@@ -839,12 +1064,12 @@ export function TierListPage({
           role="dialog"
           aria-modal="true"
           aria-label="Unranked Tray"
-          className="ac-backdrop-enter fixed inset-0 z-50 flex flex-col justify-end bg-black/75 backdrop-blur-sm sm:hidden"
+          className="ac-backdrop-enter fixed inset-0 z-50 flex flex-col justify-end bg-black/75 sm:hidden"
           onClick={() => setMobileTrayOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="ac-sheet-enter modal-max-h pb-safe flex flex-col rounded-t-[28px] border-t border-white/15 bg-[#0D111A] shadow-2xl"
+            className="ac-sheet-enter modal-max-h pb-safe flex flex-col rounded-t-[28px] border-t border-white/15 bg-[rgb(var(--bg-surface-rgb)/0.98)] shadow-2xl"
           >
             <div className="flex justify-center pt-2.5">
               <div className="h-1 w-10 rounded-full bg-white/20" />
@@ -853,7 +1078,7 @@ export function TierListPage({
             <div className="flex items-center justify-between px-5 pb-2 pt-2">
               <div>
                 <h2 className="text-base font-extrabold text-white">Unranked Tray</h2>
-                <p className="text-[11px] text-slate-400">Hold & drag into any tier, or tap to quick-place</p>
+                <p className="text-[11px] text-slate-400">Hold &amp; drag into any tier, or tap to quick-place</p>
               </div>
               <button
                 type="button"
@@ -875,7 +1100,7 @@ export function TierListPage({
                     key={t.id}
                     type="button"
                     onClick={() => setTrayTab(t.id as typeof trayTab)}
-                    className={`ac-press inline-flex min-h-[36px] items-center justify-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold transition ${
+                    className={`ac-press inline-flex min-h-[36px] items-center justify-center whitespace-nowrap rounded-full px-2 text-[11px] font-bold transition-colors ${
                       trayTab === t.id ? 'bg-white text-[#07090D]' : 'text-slate-400'
                     }`}
                   >
@@ -891,67 +1116,81 @@ export function TierListPage({
                   value={traySearch}
                   onChange={(e) => setTraySearch(e.target.value)}
                   placeholder="Search unranked shows..."
-                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] h-10 pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+                  className="h-10 w-full rounded-full border border-white/10 bg-white/[0.04] pl-9 pr-3 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 pb-8">
-              {trayItems.length === 0 ? (
+              {visibleTrayItems.length === 0 ? (
                 <p className="py-12 text-center text-xs text-slate-500">
                   All shows here are already placed in your Tier List!
                 </p>
               ) : (
-                <div className="grid grid-cols-3 gap-3">
-                  {trayItems.map((anime) => (
-                    <button
-                      key={anime.id}
-                      type="button"
-                      onTouchStart={(e) => startTouchWatch(e, anime, null, true)}
-                      onTouchMove={handleTouchMoveBeforeLift}
-                      onTouchEnd={cancelHoldTimer}
-                      onTouchCancel={cancelHoldTimer}
-                      onContextMenu={(e) => e.preventDefault()}
-                      onClick={() => {
-                        if (suppressNextClickRef.current) return;
-                        setMobileTrayOpen(false);
-                        setSelected({ anime, currentTier: null });
-                      }}
-                      className="ac-press relative aspect-[2/3] w-full select-none overflow-hidden rounded-xl bg-slate-900 text-left ring-1 ring-white/15"
-                    >
-                      {anime.poster_url && (
-                        <img
-                          src={anime.poster_url}
-                          alt={anime.title}
-                          loading="lazy"
-                          decoding="async"
-                          draggable={false}
-                          className="pointer-events-none h-full w-full object-cover"
-                        />
-                      )}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent px-2 pb-1.5 pt-7">
-                        <p className="line-clamp-2 text-[11px] font-bold leading-tight text-white">
-                          {anime.title}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    {visibleTrayItems.map((anime) => (
+                      <button
+                        key={anime.id}
+                        type="button"
+                        onTouchStart={(e) => startTouchWatch(e, anime, null, true)}
+                        onTouchMove={handleTouchMoveBeforeLift}
+                        onTouchEnd={cancelHoldTimer}
+                        onTouchCancel={cancelHoldTimer}
+                        onContextMenu={(e) => e.preventDefault()}
+                        onClick={() => {
+                          if (suppressNextClickRef.current) return;
+                          setMobileTrayOpen(false);
+                          setSelected({ anime, currentTier: null });
+                        }}
+                        className="ac-press relative aspect-[2/3] w-full select-none overflow-hidden rounded-xl bg-slate-900 text-left ring-1 ring-white/15"
+                      >
+                        {anime.poster_url && (
+                          <img
+                            src={anime.poster_url}
+                            alt={anime.title}
+                            loading="lazy"
+                            decoding="async"
+                            draggable={false}
+                            className="pointer-events-none h-full w-full object-cover"
+                          />
+                        )}
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent px-2 pb-1.5 pt-7">
+                          <p className="line-clamp-2 text-[11px] font-bold leading-tight text-white">
+                            {anime.title}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  {!traySearch.trim() && trayItems.length > visibleTrayItems.length && (
+                    <div className="mt-4 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setTrayLimit((n) => n + TRAY_WINDOW_SIZE)}
+                        className="rounded-full bg-white/[0.08] px-4 py-2 text-xs font-bold text-white"
+                      >
+                        Show more ({trayItems.length - visibleTrayItems.length} left)
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
         </div>
       )}
 
-      {/* FLOATING QUICK-PLACE DOCK (Zero scrolling needed!) */}
+      {/* FLOATING QUICK-PLACE DOCK (Opaque elevated surface — zero GPU blur stall) */}
       {selected && (
-        <div className="ac-sheet-enter mobile-above-nav fixed left-3 right-3 z-40 mx-auto max-w-2xl rounded-2xl border border-violet-400/45 bg-[#121725]/95 p-3.5 shadow-2xl backdrop-blur-xl sm:bottom-6">
+        <div className="ac-sheet-enter mobile-above-nav fixed left-3 right-3 z-40 mx-auto max-w-2xl rounded-3xl border border-violet-400/45 bg-[rgb(var(--bg-surface-rgb)/0.98)] p-3.5 shadow-2xl sm:bottom-6">
           <div className="flex items-center justify-between gap-2 pb-3">
             <div className="flex min-w-0 items-center gap-3">
               {selected.anime.poster_url && (
                 <img
                   src={selected.anime.poster_url}
                   alt=""
+                  decoding="async"
                   className="h-12 w-8 shrink-0 rounded-lg object-cover ring-1 ring-white/15"
                 />
               )}
@@ -962,13 +1201,13 @@ export function TierListPage({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex shrink-0 items-center gap-1">
               {selected.currentTier && (
                 <>
                   <button
                     type="button"
                     onClick={() => nudgeSelected(-1)}
-                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 hover:bg-white/20"
+                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-slate-200 hover:bg-white/20"
                     title="Move earlier"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -976,7 +1215,7 @@ export function TierListPage({
                   <button
                     type="button"
                     onClick={() => nudgeSelected(1)}
-                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 hover:bg-white/20"
+                    className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-slate-200 hover:bg-white/20"
                     title="Move later"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -990,14 +1229,14 @@ export function TierListPage({
                   setSelected(null);
                   onOpenDetail(a);
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-white/[0.08] px-3 text-xs font-semibold text-slate-200 hover:bg-white/20"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-white/[0.08] px-3 text-xs font-semibold text-slate-200 hover:bg-white/20"
               >
                 <Info className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-white/[0.08] hover:text-white"
+                className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-white/[0.08] hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1010,7 +1249,7 @@ export function TierListPage({
                 key={t}
                 type="button"
                 onClick={() => placeAnime(selected.anime, selected.currentTier, t)}
-                className={`ac-press min-h-[42px] rounded-xl px-2 text-xs font-extrabold ring-1 ring-inset sm:flex-1 ${
+                className={`ac-press min-h-[42px] rounded-2xl px-2 text-xs font-extrabold ring-1 ring-inset sm:flex-1 ${
                   selected.currentTier === t
                     ? 'bg-white text-[#07090D] ring-white'
                     : TIER_META[t].chipBg
@@ -1023,7 +1262,7 @@ export function TierListPage({
               <button
                 type="button"
                 onClick={() => placeAnime(selected.anime, selected.currentTier, null)}
-                className="ac-press col-span-2 min-h-[42px] rounded-xl bg-white/[0.06] px-3 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-rose-500/20 hover:text-rose-200 sm:flex-none"
+                className="ac-press col-span-2 min-h-[42px] rounded-2xl bg-white/[0.06] px-3 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/10 hover:bg-rose-500/20 hover:text-rose-200 sm:flex-none"
               >
                 Unrank
               </button>
@@ -1032,28 +1271,30 @@ export function TierListPage({
         </div>
       )}
 
-      {/* DESKTOP STICKY BOTTOM UNRANKED TRAY */}
+      {/* DESKTOP STICKY BOTTOM UNRANKED TRAY (Opaque surface — zero full-width scroll blur stall!) */}
       <section
         data-drop-tier="TRAY"
         onDragOver={(e) => {
           e.preventDefault();
-          setDragOverTier('TRAY');
+          setDragOverTierGuarded('TRAY');
         }}
         onDragLeave={() => {
-          if (dragOverTier === 'TRAY') setDragOverTier(null);
+          if (dragOverTierRef.current === 'TRAY') setDragOverTierGuarded(null);
         }}
         onDrop={(e) => {
           e.preventDefault();
-          setDragOverTier(null);
-          if (dragItem && dragItem.fromTier) {
-            placeAnime(dragItem.anime, dragItem.fromTier, null);
-            setDragItem(null);
+          const item = dragItemRef.current;
+          dragItemRef.current = null;
+          setDraggingId(null);
+          clearDragHover();
+          if (item && item.fromTier) {
+            placeAnime(item.anime, item.fromTier, null);
           }
         }}
-        className={`ac-glass-heavy fixed bottom-0 left-0 right-0 z-30 hidden border-t transition-colors sm:block ${
+        className={`fixed bottom-0 left-0 right-0 z-30 hidden border-t shadow-[0_-12px_36px_rgba(0,0,0,0.45)] sm:block ${
           dragOverTier === 'TRAY'
-            ? 'border-rose-400 bg-rose-950/80'
-            : 'border-white/[0.10]'
+            ? 'border-rose-400 bg-rose-950/95'
+            : 'border-white/[0.10] bg-[rgb(var(--bg-surface-rgb)/0.97)]'
         }`}
       >
         <div className="mx-auto max-w-6xl px-6 py-2.5">
@@ -1074,7 +1315,7 @@ export function TierListPage({
                       setTrayTab(t.id as typeof trayTab);
                       setTrayCollapsed(false);
                     }}
-                    className={`ac-press inline-flex min-h-[36px] items-center rounded-full px-2.5 text-xs font-semibold transition ${
+                    className={`ac-press inline-flex min-h-[34px] items-center rounded-full px-2.5 text-xs font-semibold transition-colors ${
                       trayTab === t.id ? 'bg-white text-[#07090D]' : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -1093,7 +1334,7 @@ export function TierListPage({
                     value={traySearch}
                     onChange={(e) => setTraySearch(e.target.value)}
                     placeholder="Filter tray..."
-                    className="w-40 rounded-full border border-white/10 bg-white/[0.04] h-10 pl-7 pr-2.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+                    className="h-9 w-40 rounded-full border border-white/10 bg-white/[0.04] pl-7 pr-2.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
                   />
                 </div>
               )}
@@ -1101,7 +1342,7 @@ export function TierListPage({
                 type="button"
                 onClick={() => setTrayCollapsed((c) => !c)}
                 aria-label={trayCollapsed ? 'Expand unranked tray' : 'Collapse unranked tray'}
-                className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/15"
+                className="ac-press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/15"
               >
                 {trayCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
               </button>
@@ -1109,77 +1350,91 @@ export function TierListPage({
           </div>
 
           {!trayCollapsed && (
-            <div className="mt-2.5 flex gap-2.5 overflow-x-auto pb-1">
-              {trayItems.length === 0 ? (
+            <div className="mt-2.5 flex items-center gap-2.5 overflow-x-auto pb-1">
+              {visibleTrayItems.length === 0 ? (
                 <p className="py-3 text-xs text-slate-500">
                   All shows in this tray are ranked! Drag any poster down here to unrank it.
                 </p>
               ) : (
-                trayItems.map((anime) => {
-                  const isSelected = selected?.anime.id === anime.id;
-                  return (
-                    <div
-                      key={anime.id}
-                      draggable
-                      onDragStart={(e) => {
-                        setDragItem({ anime, fromTier: null });
-                        e.dataTransfer.effectAllowed = 'move';
-                      }}
-                      onDragEnd={() => {
-                        setDragItem(null);
-                        setDragOverTier(null);
-                      }}
-                      onClick={() => setSelected(isSelected ? null : { anime, currentTier: null })}
-                      onDoubleClick={() => onOpenDetail(anime)}
-                      className={`group relative h-[96px] w-[68px] shrink-0 cursor-grab overflow-hidden rounded-lg bg-slate-900 transition-transform active:cursor-grabbing ${
-                        isSelected
-                          ? 'scale-105 ring-2 ring-violet-400'
-                          : 'ring-1 ring-white/10 hover:scale-105 hover:ring-white/40'
-                      }`}
-                    >
-                      {anime.poster_url && (
-                        <img
-                          src={anime.poster_url}
-                          alt={anime.title}
-                          loading="lazy"
-                          draggable={false}
-                          className="h-full w-full object-cover"
-                        />
-                      )}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-1 pb-0.5 pt-4">
-                        <p className="line-clamp-2 text-[9px] font-bold leading-tight text-white">
-                          {anime.title}
-                        </p>
+                <>
+                  {visibleTrayItems.map((anime) => {
+                    const isSelected = selected?.anime.id === anime.id;
+                    return (
+                      <div
+                        key={anime.id}
+                        draggable
+                        onDragStart={(e) => {
+                          dragItemRef.current = { anime, fromTier: null };
+                          setDraggingId(anime.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={handleDragEndPoster}
+                        onClick={() => setSelected(isSelected ? null : { anime, currentTier: null })}
+                        onDoubleClick={() => onOpenDetail(anime)}
+                        className={`group relative h-[96px] w-[68px] shrink-0 cursor-grab overflow-hidden rounded-xl bg-slate-900 active:cursor-grabbing ${
+                          isSelected
+                            ? 'ring-2 ring-violet-400'
+                            : 'ring-1 ring-white/10 hover:ring-white/40'
+                        }`}
+                      >
+                        {anime.poster_url && (
+                          <img
+                            src={anime.poster_url}
+                            alt={anime.title}
+                            loading="lazy"
+                            decoding="async"
+                            draggable={false}
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-1 pb-0.5 pt-4">
+                          <p className="line-clamp-2 text-[9px] font-bold leading-tight text-white">
+                            {anime.title}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                  {!traySearch.trim() && trayItems.length > visibleTrayItems.length && (
+                    <button
+                      type="button"
+                      onClick={() => setTrayLimit((n) => n + TRAY_WINDOW_SIZE)}
+                      className="ac-press flex h-[96px] shrink-0 items-center justify-center rounded-xl border border-dashed border-white/20 px-4 text-xs font-bold text-slate-300 hover:border-violet-400/50 hover:text-white"
+                    >
+                      +{trayItems.length - visibleTrayItems.length} more
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
         </div>
       </section>
 
-      {/* Modals */}
-      <TierExportModal
-        open={exportPngOpen}
-        tiers={data.tiers}
-        board={data.board}
-        username={user.username}
-        displayName={user.display_name}
-        onClose={() => setExportPngOpen(false)}
-      />
+      {/* Modals (Mounted ONLY when open so idle Tier List interactions pay zero modal overhead) */}
+      {exportPngOpen && (
+        <TierExportModal
+          open={exportPngOpen}
+          tiers={data.tiers}
+          board={data.board}
+          username={user.username}
+          displayName={user.display_name}
+          onClose={() => setExportPngOpen(false)}
+        />
+      )}
 
-      <HeadToHeadModal
-        open={duelOpen}
-        tiers={data.tiers}
-        board={data.board}
-        onClose={() => setDuelOpen(false)}
-        onUpdated={() => {
-          onTierChanged('Tie settled — tier order updated!');
-          load();
-        }}
-      />
+      {duelOpen && (
+        <HeadToHeadModal
+          open={duelOpen}
+          tiers={data.tiers}
+          board={data.board}
+          onClose={() => setDuelOpen(false)}
+          onUpdated={() => {
+            onTierChanged('Tie settled — tier order updated!');
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

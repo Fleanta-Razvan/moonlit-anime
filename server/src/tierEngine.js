@@ -705,6 +705,49 @@ export async function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride
   };
 }
 
+/**
+ * Lightweight tier-board builder for /api/tiers, /api/tiers/move, and /api/tiers/reorder.
+ * Skips embedding loads, hybrid semantic scoring, and MMR diversity so tier drags return in milliseconds.
+ */
+export async function buildTierBoardFast(allAnime, dealbreakers, userId = null) {
+  const mood = dealbreakers?.active_mood || 'any';
+  const signalContext = await getSignalContext(userId);
+  const model = buildTierAnchorModel(allAnime, signalContext);
+  const scoredAll = allAnime.map((a) => scoreCandidateWithTierAnchors(a, model, dealbreakers, mood, null));
+
+  const sortByPos = (arr) =>
+    [...arr].sort((a, b) => {
+      const pa = a.tier_position ?? 0;
+      const pb = b.tier_position ?? 0;
+      if (pa !== pb) return pa - pb;
+      return a.title.localeCompare(b.title);
+    });
+
+  const tierBoard = {
+    S: sortByPos(scoredAll.filter((a) => a.tier === 'S')),
+    'A+': sortByPos(scoredAll.filter((a) => a.tier === 'A+')),
+    A: sortByPos(scoredAll.filter((a) => a.tier === 'A')),
+    B: sortByPos(scoredAll.filter((a) => a.tier === 'B')),
+    C: sortByPos(scoredAll.filter((a) => a.tier === 'C')),
+    DROPPED: sortByPos(scoredAll.filter((a) => a.tier === 'DROPPED' || a.watch_status === 'dropped')),
+    UNRANKED_WATCHED: scoredAll.filter((a) => a.watch_status === 'completed' && !a.tier),
+    UNRANKED_WATCHLIST: scoredAll
+      .filter((a) => a.watch_status !== 'completed' && a.watch_status !== 'dropped' && !a.tier)
+      .sort((a, b) => b.match_score - a.match_score),
+    UNRANKED_COMPLETED: scoredAll.filter((a) => a.watch_status === 'completed' && !a.tier),
+  };
+
+  return {
+    tierBoard,
+    tierSummary: {
+      counts: model.tierCounts,
+      idealDimsByGenre: model.idealDimsByGenre,
+      dropReasonCounts: model.dropReasonCounts,
+      signalSummary: model.signalSummary,
+    },
+  };
+}
+
 export async function buildLivePrediction(anime, allAnime, dealbreakers, userId, mood = 'any', precomputed = null) {
   const signalContext = precomputed?.signalContext || (await getSignalContext(userId));
   const hybridCtx = precomputed?.hybridCtx || (userId ? await buildHybridRecommendationContext(userId, allAnime) : null);

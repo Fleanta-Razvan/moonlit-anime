@@ -18,6 +18,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { api } from '../../api';
+import { getCachedValue, setCachedValue } from '../../hooks/useSwrCache';
 import type {
   ArrAnimeDetails,
   ArrReleaseItem,
@@ -26,17 +27,30 @@ import type {
 } from '../../types';
 import { AcquisitionBadge } from '../SeasonalChartsView';
 
+interface ArrPanelCache {
+  arr: ArrAnimeDetails | null;
+  availability: UnifiedAnimeAvailability | null;
+  mapping: CanonicalMappingResponse | null;
+}
+
 interface Props {
   animeId: number;
   format: string;
   onUpdated: () => void;
 }
 
-export function ArrAcquisitionPanel({ animeId, format, onUpdated }: Props) {
-  const [arr, setArr] = useState<ArrAnimeDetails | null>(null);
-  const [availability, setAvailability] = useState<UnifiedAnimeAvailability | null>(null);
-  const [mapping, setMapping] = useState<CanonicalMappingResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+export const ArrAcquisitionPanel = React.memo(function ArrAcquisitionPanel({
+  animeId,
+  format,
+  onUpdated,
+}: Props) {
+  const initCache = getCachedValue<ArrPanelCache>(`arr-panel:${animeId}`);
+  const [arr, setArr] = useState<ArrAnimeDetails | null>(() => initCache?.arr ?? null);
+  const [availability, setAvailability] = useState<UnifiedAnimeAvailability | null>(
+    () => initCache?.availability ?? null
+  );
+  const [mapping, setMapping] = useState<CanonicalMappingResponse | null>(() => initCache?.mapping ?? null);
+  const [loading, setLoading] = useState(() => !initCache);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,22 +84,37 @@ export function ArrAcquisitionPanel({ animeId, format, onUpdated }: Props) {
   const [epType, setEpType] = useState('regular');
 
   async function loadAll() {
-    setLoading(true);
+    const cacheKey = `arr-panel:${animeId}`;
+    const cached = getCachedValue<ArrPanelCache>(cacheKey);
+    if (cached) {
+      setArr(cached.arr);
+      setAvailability(cached.availability);
+      setMapping(cached.mapping);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const [availRes, arrFallback, mapRes] = await Promise.all([
+      // Avoid redundant duplicate Sonarr/Radarr fetch — /availability already returns `arr`!
+      const [availRes, mapRes] = await Promise.all([
         api.getAnimeAvailability(animeId).catch(() => null),
-        api.getArrDetails(animeId).catch((e) => ({
-          configured: false,
-          service: (format === 'MOVIE' ? 'radarr' : 'sonarr') as 'sonarr' | 'radarr',
-          error: e instanceof Error ? e.message : String(e),
-        })),
         api.getAnimeMapping(animeId).catch(() => null),
       ]);
 
-      const mergedArr = (arrFallback || availRes?.arr) as ArrAnimeDetails;
+      let mergedArr = (availRes?.arr || null) as ArrAnimeDetails | null;
+      if (!mergedArr) {
+        mergedArr = await api.getArrDetails(animeId).catch((e) => ({
+          configured: false,
+          service: (format === 'MOVIE' ? 'radarr' : 'sonarr') as 'sonarr' | 'radarr',
+          error: e instanceof Error ? e.message : String(e),
+        }));
+      }
+
+      const nextAvail = availRes?.availability || null;
+      setCachedValue(cacheKey, { arr: mergedArr, availability: nextAvail, mapping: mapRes });
       setArr(mergedArr);
-      setAvailability(availRes?.availability || null);
+      setAvailability(nextAvail);
       if (mergedArr?.qualityProfileId) setSelectedProfileId(String(mergedArr.qualityProfileId));
       if (mergedArr?.rootFolderPath) setSelectedRootFolder(mergedArr.rootFolderPath);
 
@@ -1030,4 +1059,4 @@ export function ArrAcquisitionPanel({ animeId, format, onUpdated }: Props) {
       )}
     </div>
   );
-}
+});

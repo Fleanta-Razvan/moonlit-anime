@@ -243,6 +243,7 @@ export function DiscoverPage({
           <div
             role="tablist"
             aria-label="Discover sections"
+            data-tour="discover-subtabs"
             className="ac-glass grid w-full grid-cols-4 gap-1 rounded-full border border-white/[0.11] p-1 shadow-glass sm:inline-flex sm:w-auto sm:items-center"
           >
             {(
@@ -290,13 +291,252 @@ export function DiscoverPage({
           </div>
 
           {isValidating && subView === 'for_you' && (
-            <span className="hidden text-xs font-medium text-slate-400 sm:inline">Updating picks…</span>
+            <span className="hidden text-xs font-medium text-slate-300/90 sm:inline">Updating picks…</span>
           )}
         </div>
       </div>
 
+      {/* ==================== PRIORITY 1 (TOP): FULL-BLEED CINEMA HERO — YOUR #1 BEST RECOMMENDATION ==================== */}
+      {subView === 'for_you' && data && (
+        <section
+          aria-label="Top recommendation"
+          data-tour="hero-recommendation"
+          className="ac-under-subnav ac-hero-dark relative w-full overflow-hidden"
+        >
+          {pick ? (
+            <div className="relative min-h-[540px] w-full sm:min-h-[610px] lg:min-h-[660px]">
+              {/* Edge-to-Edge Website-Filling Artwork Layer (pulls behind FloatingNav & sub-tabs) */}
+              <AnimatePresence mode="popLayout" initial={false}>
+                <m.div
+                  key={`hero-art-${pick.id}`}
+                  initial={{ opacity: 0, scale: reduce ? 1 : 1.03 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.45, ease: EASE_OUT }}
+                  className="pointer-events-none absolute inset-0"
+                >
+                  {(pick.banner_url || pick.poster_url) && (
+                    <img
+                      src={pick.banner_url || pick.poster_url || ''}
+                      alt=""
+                      decoding="async"
+                      className="h-full w-full object-cover object-center opacity-55 sm:object-[center_22%] sm:opacity-65"
+                    />
+                  )}
+                  {/* Seamless Cinematic Vignette Melting Into Active Surface Theme */}
+                  <div className="ac-hero-scrim absolute inset-0" />
+                  <div className="absolute inset-x-0 top-0 h-52 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/30" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/72 to-transparent sm:via-canvas/52" />
+                  <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-canvas to-transparent" />
+                </m.div>
+              </AnimatePresence>
+
+              {/* Hero Foreground (Guaranteed Clearance Below Sub-View Bar + Swipeable on mobile) */}
+              <div className="pt-hero-safe relative z-10 mx-auto flex min-h-[540px] max-w-6xl flex-col justify-end px-4 pb-10 sm:min-h-[610px] sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:px-6 sm:pb-14 lg:min-h-[660px]">
+                <m.div
+                  key={`hero-copy-${pick.id}`}
+                  drag={reduce || !isTouch ? false : 'x'}
+                  dragDirectionLock
+                  dragConstraints={{ left: 0, right: 0 }}
+                  dragElastic={0.22}
+                  onDragEnd={(_, info) => {
+                    if (info.offset.x > 85 || info.velocity.x > 500) onWatchNow(pick);
+                    else if (info.offset.x < -85 || info.velocity.x < -500) onSkip(pick);
+                  }}
+                  style={{ touchAction: 'pan-y' }}
+                  className="min-w-0 max-w-2xl space-y-3.5"
+                >
+                  {/* Kicker + Match + Media Server Badges */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white shadow-sm">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Your #1 Best Recommendation
+                    </span>
+                    <span className="rounded-full bg-white/[0.14] px-3 py-1 text-white backdrop-blur-md tabular-nums">
+                      {pick.match_score}% Match · {pick.predicted_tier}
+                    </span>
+                    {exp?.confidence_label && (
+                      <span className="rounded-full bg-violet-500/22 px-2.5 py-1 text-[11px] font-semibold text-violet-100 ring-1 ring-inset ring-violet-400/35">
+                        {exp.confidence_label}
+                      </span>
+                    )}
+                    {pick.plex_available && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-amber-200 ring-1 ring-inset ring-amber-400/35">
+                        <Tv className="h-3 w-3" /> Plex
+                      </span>
+                    )}
+                    {pick.jellyfin_available && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/20 px-2.5 py-1 text-violet-200 ring-1 ring-inset ring-violet-400/35">
+                        <Tv className="h-3 w-3" /> Jellyfin
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Hero Title */}
+                  <h1 className="font-display text-3xl font-extrabold leading-[1.08] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:text-5xl lg:text-[52px]">
+                    {pick.title}
+                  </h1>
+
+                  {/* Metadata Line */}
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-slate-200/95 tabular-nums sm:text-sm">
+                    {metadataParts.map((part, idx) => (
+                      <React.Fragment key={`${part}-${idx}`}>
+                        {idx > 0 && <span className="text-white/35">·</span>}
+                        <span className={part?.startsWith('★') ? 'text-amber-300' : ''}>{part}</span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+
+                  {/* Grounded "Why this pick?" Explanation Callout */}
+                  <div className="max-w-xl rounded-2xl border border-white/[0.14] bg-black/40 p-3.5 backdrop-blur-md">
+                    <p className="text-xs leading-relaxed text-slate-200 sm:text-sm">
+                      {exp?.narrative || exp?.why_selected || pick.why_it_fits}
+                    </p>
+                    {exp && (exp.matched_preferences?.length > 0 || exp.resembles?.length > 0) && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {exp.resembles.slice(0, 2).map((r) => (
+                          <span
+                            key={`anc-${r.id}`}
+                            className="rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-medium text-violet-100 ring-1 ring-inset ring-violet-400/30"
+                          >
+                            Like {r.title}
+                          </span>
+                        ))}
+                        {exp.matched_preferences.slice(0, 2).map((pref) => (
+                          <span
+                            key={pref}
+                            className="rounded-full bg-white/[0.12] px-2.5 py-0.5 text-[11px] font-medium text-slate-200"
+                          >
+                            {pref}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Primary Action Row */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5 sm:gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWatchPulse(true);
+                        window.setTimeout(() => setWatchPulse(false), 300);
+                        onWatchNow(pick);
+                      }}
+                      className={`ac-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-bold text-[#060711] shadow-[0_14px_34px_rgba(255,255,255,0.16)] hover:bg-slate-100 sm:min-h-[48px] sm:px-7 ${
+                        watchPulse ? 'ac-pulse-confirm' : ''
+                      }`}
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      {pick.watch_status === 'watching' ? 'Continue' : 'Watch now'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSkip(pick)}
+                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border border-white/[0.18] px-4 text-sm font-semibold text-white hover:bg-white/[0.14] sm:min-h-[48px] sm:px-5"
+                    >
+                      <SkipForward className="h-4 w-4" />
+                      Next
+                    </button>
+
+                    <button
+                      type="button"
+                      data-tour="hero-why-tune"
+                      onClick={() => setWhyOpen(true)}
+                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/[0.16] px-4 text-sm font-semibold text-violet-200 hover:bg-white/[0.14] hover:text-white sm:min-h-[48px]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Why &amp; Tune</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(pick)}
+                      aria-label={`Details for ${pick.title}`}
+                      title="Full details"
+                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.15] text-slate-200 hover:bg-white/[0.14] hover:text-white sm:h-[48px] sm:w-[48px]"
+                    >
+                      <Info className="h-4 w-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenDrop(pick)}
+                      aria-label={`Drop ${pick.title}`}
+                      title="Drop & teach engine (D)"
+                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.14] text-slate-200 hover:border-rose-400/45 hover:bg-rose-500/25 hover:text-rose-200 sm:h-[48px] sm:w-[48px]"
+                    >
+                      <ThumbsDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                </m.div>
+
+                {/* Desktop Crisp Poster Thumbnail Beside Feature Copy */}
+                {pick.poster_url && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDetail(pick)}
+                    className="ac-press hidden aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-3xl shadow-floating ring-1 ring-white/20 transition-transform hover:scale-[1.03] md:block lg:w-44"
+                  >
+                    <img
+                      src={pick.poster_url}
+                      alt={pick.title}
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="pt-hero-safe mx-auto max-w-6xl px-4 pb-6 sm:px-6">
+              <div className="ac-surface-card p-8 text-center sm:p-12">
+                <Sparkles className="mx-auto h-9 w-9 text-violet-400/80" />
+                <h1 className="mt-4 font-display text-2xl font-bold text-white">
+                  Your watchable queue is clear
+                </h1>
+                <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
+                  Add new shows from AniList, reset skipped picks, or adjust your Genre &amp; Dub filters.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('add')}
+                    className="ac-press inline-flex min-h-[44px] items-center rounded-full bg-violet-500 px-6 text-xs font-bold text-white hover:bg-violet-400"
+                  >
+                    Add New Anime
+                  </button>
+                  {hasSkipped && (
+                    <button
+                      type="button"
+                      onClick={onResetSkips}
+                      className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white/[0.08] px-5 text-xs font-semibold text-white ring-1 ring-inset ring-white/12 hover:bg-white/[0.14]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" /> Reset Skips
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenFilters}
+                    className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-violet-500/20 px-5 text-xs font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/30"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" /> Adjust Filters
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Main Content Container */}
-      <div className="mx-auto max-w-6xl space-y-8 px-4 pb-28 pt-5 sm:space-y-10 sm:px-6 sm:pb-20">
+      <div
+        className={`mx-auto max-w-6xl space-y-8 px-4 pb-28 sm:space-y-10 sm:px-6 sm:pb-20 ${
+          subView === 'for_you' ? 'pt-2 sm:pt-4' : 'pt-5'
+        }`}
+      >
         {/* Active Filter Chips */}
         {subView === 'for_you' && (activeGenreLabel || activeMoodLabel || hasSkipped) && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -340,7 +580,7 @@ export function DiscoverPage({
         )}
         {subView === 'calendar' && <CalendarView onOpenAnimeById={onOpenAnimeById} />}
 
-        {/* ==================== FOR YOU HOME (#1 BEST RECOMMENDATION → CONTINUE WATCHING → STATS) ==================== */}
+        {/* ==================== FOR YOU HOME SECTIONS BELOW FULL-BLEED HERO ==================== */}
         {subView === 'for_you' && data && (
           <div className="space-y-9 sm:space-y-11">
             {/* Slim Contextual Airing Banner */}
@@ -380,235 +620,6 @@ export function DiscoverPage({
                 </div>
               </div>
             )}
-
-            {/* ==================== PRIORITY 1 (TOP): YOUR #1 BEST RECOMMENDATION ==================== */}
-            <section aria-label="Top recommendation" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 shrink-0 text-violet-400" />
-                  <h2 className="font-display text-sm font-bold uppercase tracking-wider text-slate-300">
-                    Your #1 Best Recommendation
-                  </h2>
-                </div>
-                {pick && exp?.confidence_label && (
-                  <span className="rounded-full bg-violet-500/18 px-3 py-1 text-[11px] font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/30">
-                    {exp.confidence_label}
-                  </span>
-                )}
-              </div>
-
-              {pick ? (
-                <div className="ac-hero-dark relative overflow-hidden rounded-[30px] border border-white/[0.13] bg-[#0B0D1C] shadow-floating">
-                  {/* Full-Bleed Artwork Layer */}
-                  <AnimatePresence mode="popLayout" initial={false}>
-                    <m.div
-                      key={`hero-art-${pick.id}`}
-                      initial={{ opacity: 0, scale: reduce ? 1 : 1.03 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.45, ease: EASE_OUT }}
-                      className="pointer-events-none absolute inset-0"
-                    >
-                      {(pick.banner_url || pick.poster_url) && (
-                        <img
-                          src={pick.banner_url || pick.poster_url || ''}
-                          alt=""
-                          className="h-full w-full object-cover object-center opacity-55 sm:object-[center_24%] sm:opacity-65"
-                        />
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#070812] via-[#070812]/72 to-[#070812]/25" />
-                      <div className="absolute inset-0 bg-gradient-to-r from-[#070812]/95 via-[#070812]/65 to-transparent" />
-                    </m.div>
-                  </AnimatePresence>
-
-                  {/* Hero Foreground (Swipeable on mobile) */}
-                  <m.div
-                    key={`hero-copy-${pick.id}`}
-                    drag={reduce || !isTouch ? false : 'x'}
-                    dragDirectionLock
-                    dragConstraints={{ left: 0, right: 0 }}
-                    dragElastic={0.22}
-                    onDragEnd={(_, info) => {
-                      if (info.offset.x > 85 || info.velocity.x > 500) onWatchNow(pick);
-                      else if (info.offset.x < -85 || info.velocity.x < -500) onSkip(pick);
-                    }}
-                    style={{ touchAction: 'pan-y' }}
-                    className="relative z-10 flex flex-col justify-between gap-6 p-5 pt-16 sm:min-h-[390px] sm:flex-row sm:items-end sm:p-8 sm:pt-24"
-                  >
-                    <div className="min-w-0 max-w-xl space-y-3.5">
-                      {/* Match + Media Server Badges */}
-                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-white shadow-sm tabular-nums">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          {pick.match_score}% Match
-                        </span>
-                        <span className="rounded-full bg-white/[0.12] px-3 py-1 text-slate-100 backdrop-blur-md">
-                          Predicted {pick.predicted_tier}
-                        </span>
-                        {pick.plex_available && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-amber-200 ring-1 ring-inset ring-amber-400/35">
-                            <Tv className="h-3 w-3" /> Plex
-                          </span>
-                        )}
-                        {pick.jellyfin_available && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/20 px-2.5 py-1 text-violet-200 ring-1 ring-inset ring-violet-400/35">
-                            <Tv className="h-3 w-3" /> Jellyfin
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Title */}
-                      <h1 className="font-display text-2xl font-extrabold leading-[1.12] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)] sm:text-4xl lg:text-[42px]">
-                        {pick.title}
-                      </h1>
-
-                      {/* Metadata Line */}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-200 tabular-nums sm:text-sm">
-                        {metadataParts.map((part, idx) => (
-                          <React.Fragment key={`${part}-${idx}`}>
-                            {idx > 0 && <span className="text-white/35">·</span>}
-                            <span className={part?.startsWith('★') ? 'text-amber-300' : ''}>{part}</span>
-                          </React.Fragment>
-                        ))}
-                      </div>
-
-                      {/* Grounded "Why this pick?" Explanation Callout */}
-                      <div className="rounded-2xl border border-white/[0.14] bg-black/35 p-3.5 backdrop-blur-md">
-                        <p className="text-xs leading-relaxed text-slate-200 sm:text-sm">
-                          {exp?.narrative || exp?.why_selected || pick.why_it_fits}
-                        </p>
-                        {exp && (exp.matched_preferences?.length > 0 || exp.resembles?.length > 0) && (
-                          <div className="mt-2.5 flex flex-wrap gap-1.5">
-                            {exp.resembles.slice(0, 2).map((r) => (
-                              <span
-                                key={`anc-${r.id}`}
-                                className="rounded-full bg-violet-500/22 px-2.5 py-0.5 text-[11px] font-medium text-violet-100 ring-1 ring-inset ring-violet-400/30"
-                              >
-                                Like {r.title}
-                              </span>
-                            ))}
-                            {exp.matched_preferences.slice(0, 2).map((pref) => (
-                              <span
-                                key={pref}
-                                className="rounded-full bg-white/[0.10] px-2.5 py-0.5 text-[11px] font-medium text-slate-200"
-                              >
-                                {pref}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Primary Action Row */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1 sm:gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setWatchPulse(true);
-                            window.setTimeout(() => setWatchPulse(false), 300);
-                            onWatchNow(pick);
-                          }}
-                          className={`ac-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-bold text-[#060711] shadow-lg hover:bg-slate-100 sm:min-h-[46px] sm:px-6 ${
-                            watchPulse ? 'ac-pulse-confirm' : ''
-                          }`}
-                        >
-                          <Play className="h-4 w-4 fill-current" />
-                          {pick.watch_status === 'watching' ? 'Continue' : 'Watch now'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onSkip(pick)}
-                          className="ac-press ac-glass inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/[0.18] px-4 text-sm font-semibold text-white hover:bg-white/[0.14] sm:min-h-[46px] sm:px-5"
-                        >
-                          <SkipForward className="h-4 w-4" />
-                          Next
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setWhyOpen(true)}
-                          className="ac-press ac-glass inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/[0.16] px-4 text-sm font-semibold text-violet-200 hover:bg-white/[0.14] hover:text-white sm:min-h-[46px]"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>Why &amp; Tune</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenDetail(pick)}
-                          aria-label={`Details for ${pick.title}`}
-                          title="Full details"
-                          className="ac-press ac-glass inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-white/[0.15] text-slate-200 hover:bg-white/[0.14] hover:text-white sm:h-[46px] sm:w-[46px]"
-                        >
-                          <Info className="h-4 w-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenDrop(pick)}
-                          aria-label={`Drop ${pick.title}`}
-                          title="Drop & teach engine (D)"
-                          className="ac-press ac-glass inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-white/[0.14] text-slate-200 hover:border-rose-400/45 hover:bg-rose-500/25 hover:text-rose-200 sm:h-[46px] sm:w-[46px]"
-                        >
-                          <ThumbsDown className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Desktop Crisp Poster Thumbnail Beside Feature Copy */}
-                    {pick.poster_url && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenDetail(pick)}
-                        className="ac-press hidden aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-3xl shadow-floating ring-1 ring-white/20 transition-transform hover:scale-[1.03] md:block lg:w-44"
-                      >
-                        <img
-                          src={pick.poster_url}
-                          alt={pick.title}
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    )}
-                  </m.div>
-                </div>
-              ) : (
-                <div className="ac-surface-card p-8 text-center sm:p-12">
-                  <Sparkles className="mx-auto h-9 w-9 text-violet-400/80" />
-                  <h1 className="mt-4 font-display text-2xl font-bold text-white">
-                    Your watchable queue is clear
-                  </h1>
-                  <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
-                    Add new shows from AniList, reset skipped picks, or adjust your Genre &amp; Dub filters.
-                  </p>
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('add')}
-                      className="ac-press inline-flex min-h-[44px] items-center rounded-full bg-violet-500 px-6 text-xs font-bold text-white hover:bg-violet-400"
-                    >
-                      Add New Anime
-                    </button>
-                    {hasSkipped && (
-                      <button
-                        type="button"
-                        onClick={onResetSkips}
-                        className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white/[0.08] px-5 text-xs font-semibold text-white ring-1 ring-inset ring-white/12 hover:bg-white/[0.14]"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" /> Reset Skips
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onOpenFilters}
-                      className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-violet-500/20 px-5 text-xs font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/30"
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" /> Adjust Filters
-                    </button>
-                  </div>
-                </div>
-              )}
-            </section>
 
             {/* Episode 1–3 Check-in Gate */}
             {pick && pick.episodes_watched >= 1 && pick.episodes_watched <= 3 && !pick.ep_feedback && (

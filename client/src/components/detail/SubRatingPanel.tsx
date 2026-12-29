@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sliders, Save, Check, RotateCcw, Sparkles, Scale } from 'lucide-react';
 import { api } from '../../api';
+import { getCachedValue, setCachedValue } from '../../hooks/useSwrCache';
 import type { AnimeSubRatingsResponse, TierKey } from '../../types';
 
 interface Props {
@@ -10,21 +11,44 @@ interface Props {
   onApplySuggestedTier: (tier: TierKey) => void;
 }
 
-export function SubRatingPanel({ animeId, currentTier, onSaved, onApplySuggestedTier }: Props) {
-  const [data, setData] = useState<AnimeSubRatingsResponse | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<number | undefined>(undefined);
-  const [draftScores, setDraftScores] = useState<Record<number, number | null>>({});
-  const [draftNotes, setDraftNotes] = useState<Record<number, string>>({});
-  const [loading, setLoading] = useState(true);
+export const SubRatingPanel = React.memo(function SubRatingPanel({
+  animeId,
+  currentTier,
+  onSaved,
+  onApplySuggestedTier,
+}: Props) {
+  const initCache = getCachedValue<AnimeSubRatingsResponse>(`subratings:${animeId}`);
+  const [data, setData] = useState<AnimeSubRatingsResponse | null>(() => initCache ?? null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | undefined>(() => initCache?.template?.id);
+  const [draftScores, setDraftScores] = useState<Record<number, number | null>>(() => {
+    const sMap: Record<number, number | null> = {};
+    for (const b of initCache?.breakdown || []) sMap[b.criterion_id] = b.score;
+    return sMap;
+  });
+  const [draftNotes, setDraftNotes] = useState<Record<number, string>>(() => {
+    const nMap: Record<number, string> = {};
+    for (const b of initCache?.breakdown || []) nMap[b.criterion_id] = b.note || '';
+    return nMap;
+  });
+  const [loading, setLoading] = useState(() => !initCache);
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function load(tmplId?: number) {
-    setLoading(true);
+    const key = tmplId ? `subratings:${animeId}:${tmplId}` : `subratings:${animeId}`;
+    const cached = getCachedValue<AnimeSubRatingsResponse>(key);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await api.getAnimeSubRatings(animeId, tmplId);
+      setCachedValue(key, res);
+      if (!tmplId) setCachedValue(`subratings:${animeId}`, res);
       setData(res);
       setSelectedTemplateId(res.template.id);
       const sMap: Record<number, number | null> = {};
@@ -36,7 +60,7 @@ export function SubRatingPanel({ animeId, currentTier, onSaved, onApplySuggested
       setDraftScores(sMap);
       setDraftNotes(nMap);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load sub-ratings');
+      if (!cached) setError(e instanceof Error ? e.message : 'Could not load sub-ratings');
     } finally {
       setLoading(false);
     }
@@ -326,4 +350,4 @@ export function SubRatingPanel({ animeId, currentTier, onSaved, onApplySuggested
       </div>
     </div>
   );
-}
+});

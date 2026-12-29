@@ -282,7 +282,7 @@ export function AccountCenterPage({
         </div>
 
         {/* Mobile Section Switcher */}
-        <div className="w-full md:hidden">
+        <div data-tour="account-nav" className="w-full md:hidden">
           <MoonlitSelect
             value={section}
             onChange={(v) => setSection(v as AccountSectionId)}
@@ -306,7 +306,7 @@ export function AccountCenterPage({
               </div>
             </div>
 
-            <nav aria-label="Account settings navigation" className="space-y-1">
+            <nav aria-label="Account settings navigation" data-tour="account-nav" className="space-y-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = section === item.id;

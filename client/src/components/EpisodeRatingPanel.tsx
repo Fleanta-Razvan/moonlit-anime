@@ -159,7 +159,13 @@ function EpisodeCurveChart({
   );
 }
 
-export function EpisodeRatingPanel({ anime, episodes, prediction, onRatingChanged, onSignalDismissed }: Props) {
+export const EpisodeRatingPanel = React.memo(function EpisodeRatingPanel({
+  anime,
+  episodes,
+  prediction,
+  onRatingChanged,
+  onSignalDismissed,
+}: Props) {
   const [open, setOpen] = useState(true);
   const [selectedEp, setSelectedEp] = useState<number | null>(null);
   const [showAllChips, setShowAllChips] = useState(false);
@@ -527,4 +533,4 @@ export function EpisodeRatingPanel({ anime, episodes, prediction, onRatingChange
       )}
     </div>
   );
-}
+});

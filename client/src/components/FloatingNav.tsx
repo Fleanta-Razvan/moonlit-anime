@@ -153,6 +153,7 @@ export function FloatingNav({
           <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
+              data-tour="nav-search"
               onClick={onOpenCommand}
               aria-label="Search library and commands"
               className="ac-press flex h-9 w-9 items-center justify-center rounded-full text-slate-300 active:bg-white/[0.08]"
@@ -162,6 +163,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-filters"
               onClick={onToggleFilters}
               aria-label="Toggle genre, mood, and dub filters"
               aria-expanded={filtersOpen}
@@ -181,6 +183,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-add"
               onClick={() => {
                 setMobileHubOpen(false);
                 onSelectTab('add');
@@ -197,6 +200,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-account"
               onClick={() => {
                 setMobileHubOpen(false);
                 onOpenAccount();
@@ -247,6 +251,7 @@ export function FloatingNav({
                 <button
                   key={t.id}
                   type="button"
+                  data-tour={`nav-${t.id}`}
                   onClick={() => {
                     setDesktopHubOpen(false);
                     onSelectTab(t.id);
@@ -273,6 +278,7 @@ export function FloatingNav({
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              data-tour="nav-add"
               onClick={() => {
                 setDesktopHubOpen(false);
                 onSelectTab('add');
@@ -290,6 +296,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-search"
               onClick={onOpenCommand}
               aria-label="Open command search (Ctrl+K)"
               className="ac-press inline-flex h-9 items-center gap-2 rounded-full bg-white/[0.06] px-3 text-xs font-medium text-slate-300 ring-1 ring-inset ring-white/[0.10] hover:bg-white/[0.12] hover:text-white"
@@ -303,6 +310,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-filters"
               onClick={onToggleFilters}
               aria-label="Toggle genre, mood, and dub filters"
               aria-expanded={filtersOpen}
@@ -324,6 +332,7 @@ export function FloatingNav({
             <div ref={desktopHubRef} className="relative">
               <button
                 type="button"
+                data-tour="nav-hub"
                 onClick={() => setDesktopHubOpen((v) => !v)}
                 aria-label="Open workspaces menu"
                 aria-expanded={desktopHubOpen}
@@ -406,6 +415,7 @@ export function FloatingNav({
 
             <button
               type="button"
+              data-tour="nav-account"
               onClick={() => {
                 setDesktopHubOpen(false);
                 onOpenAccount();
@@ -525,6 +535,7 @@ export function FloatingNav({
               <button
                 key={t.id}
                 type="button"
+                data-tour={`nav-${t.id}`}
                 onClick={() => {
                   setMobileHubOpen(false);
                   onSelectTab(t.id);
@@ -549,6 +560,7 @@ export function FloatingNav({
 
           <button
             type="button"
+            data-tour="nav-hub"
             onClick={() => setMobileHubOpen((v) => !v)}
             aria-expanded={mobileHubOpen}
             className={`ac-press relative isolate flex h-full flex-col items-center justify-center gap-0.5 rounded-full transition-colors duration-150 ${

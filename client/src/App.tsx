@@ -1175,9 +1175,11 @@ export default function App() {
         {tutorialOpen && (
           <FeatureTutorialModal
             open={tutorialOpen}
+            activeTab={activeTab}
             onClose={() => setTutorialOpen(false)}
             onComplete={markTutorialCompleted}
             onNavigate={(tab) => setActiveTab(tab)}
+            onChangeDiscoverSubView={(sv) => setDiscoverSubView(sv)}
           />
         )}
 
