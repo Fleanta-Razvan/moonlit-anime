@@ -798,7 +798,7 @@ export function AccountCenterPage({
 
               <SettingsSection
                 title="Delete Account"
-                description="Permanently delete your account, watchlist, ratings, notes, journal entries, and backups. This cannot be undone."
+                description="Permanently delete your account, watchlist, ratings, personal notes, and backups. This cannot be undone."
                 icon={Trash2}
               >
                 <div className="flex flex-wrap items-center gap-2.5">

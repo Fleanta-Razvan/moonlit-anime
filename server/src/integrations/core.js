@@ -352,8 +352,11 @@ export async function logMediaActivity({
   }
 }
 
-export async function getMediaActivityLog(userId, { limit = 50, eventType = null, provider = null } = {}) {
-  const clauses = ['(user_id = ? OR user_id IS NULL)'];
+export async function getMediaActivityLog(
+  userId,
+  { limit = 50, eventType = null, provider = null, includeGlobal = false } = {}
+) {
+  const clauses = [includeGlobal ? '(user_id = ? OR user_id IS NULL)' : 'user_id = ?'];
   const params = [Number(userId)];
   if (eventType && eventType !== 'all') {
     clauses.push('event_type = ?');

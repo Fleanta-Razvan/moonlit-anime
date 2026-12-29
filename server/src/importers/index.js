@@ -744,6 +744,7 @@ export async function fetchAniListPublicList(username) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query, variables: { userName: cleanUser } }),
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {
     if (res.status === 404) throw new Error(`AniList user "${cleanUser}" was not found or their list is private.`);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   X,
   Play,
@@ -20,13 +20,10 @@ import {
   BrainCircuit,
   BookOpen,
   ChevronDown,
-  Eye,
-  EyeOff,
   Clock,
 } from 'lucide-react';
 import type {
   EpisodeProgress,
-  JournalEntryItem,
   LivePrediction,
   RecommendationFeedbackType,
   ScoredAnime,
@@ -105,17 +102,6 @@ export function AnimeDetailModal({
   const [storyNotes, setStoryNotes] = useState('');
   const [currentSeason, setCurrentSeason] = useState(1);
 
-  // Episode-specific Journal Notes for this anime
-  const [episodeNotes, setEpisodeNotes] = useState<JournalEntryItem[]>([]);
-  const [loadingEpNotes, setLoadingEpNotes] = useState(false);
-  const [epNoteEp, setEpNoteEp] = useState<string>('');
-  const [epNoteTitle, setEpNoteTitle] = useState('');
-  const [epNoteBody, setEpNoteBody] = useState('');
-  const [epNoteSpoiler, setEpNoteSpoiler] = useState(false);
-  const [savingEpNote, setSavingEpNote] = useState(false);
-  const [revealedSpoilers, setRevealedSpoilers] = useState<Set<number>>(new Set());
-  const [noteFilter, setNoteFilter] = useState<'all' | 'episodes' | 'general'>('all');
-
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
@@ -128,64 +114,46 @@ export function AnimeDetailModal({
   const [episodes, setEpisodes] = useState<EpisodeProgress[]>([]);
   const [prediction, setPrediction] = useState<LivePrediction | null>(null);
 
-  const epNoteBodyRef = useRef<HTMLTextAreaElement>(null);
-
-  const loadEpisodeNotes = useCallback(async (id: number) => {
-    setLoadingEpNotes(true);
-    try {
-      const res = await api.getJournal({ animeId: id });
-      setEpisodeNotes(res.entries || []);
-    } catch {
-      setEpisodeNotes([]);
-    } finally {
-      setLoadingEpNotes(false);
-    }
+  const loadDetails = useCallback((id: number) => {
+    setLoading(true);
+    setLoadError(null);
+    setSaveError(null);
+    api
+      .getAnimeDetails(id)
+      .then((data) => {
+        setAnime(data);
+        setEpisodes(data.episodes || []);
+        setPrediction(data.prediction || null);
+        setNotes(data.personal_notes || '');
+        setLikedSummary(data.liked_summary || '');
+        setDislikedSummary(data.disliked_summary || '');
+        setWishDifferent(data.wish_different || '');
+        setFavoriteCharacters(data.favorite_characters || '');
+        setFavoriteMoments(data.favorite_moments || '');
+        setRelationshipNotes(data.relationship_notes || '');
+        setStoryNotes(data.story_notes || '');
+        setCurrentSeason(Number(data.current_season || 1));
+        setFeedbackSaved(
+          data.recommendation_explanation?.user_feedback ||
+            data.prediction?.recommendation_explanation?.user_feedback ||
+            null
+        );
+        if (data.plex_available) {
+          api.getPlexLink(data.id).then((r) => setPlexLink(r.link)).catch(() => setPlexLink(null));
+        } else {
+          setPlexLink(null);
+        }
+        if (data.jellyfin_available) {
+          api.getJellyfinLink(data.id).then((r) => setJellyfinLink(r.link)).catch(() => setJellyfinLink(null));
+        } else {
+          setJellyfinLink(null);
+        }
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Failed to load anime details');
+      })
+      .finally(() => setLoading(false));
   }, []);
-
-  const loadDetails = useCallback(
-    (id: number) => {
-      setLoading(true);
-      setLoadError(null);
-      setSaveError(null);
-      api
-        .getAnimeDetails(id)
-        .then((data) => {
-          setAnime(data);
-          setEpisodes(data.episodes || []);
-          setPrediction(data.prediction || null);
-          setNotes(data.personal_notes || '');
-          setLikedSummary(data.liked_summary || '');
-          setDislikedSummary(data.disliked_summary || '');
-          setWishDifferent(data.wish_different || '');
-          setFavoriteCharacters(data.favorite_characters || '');
-          setFavoriteMoments(data.favorite_moments || '');
-          setRelationshipNotes(data.relationship_notes || '');
-          setStoryNotes(data.story_notes || '');
-          setCurrentSeason(Number(data.current_season || 1));
-          setFeedbackSaved(
-            data.recommendation_explanation?.user_feedback ||
-              data.prediction?.recommendation_explanation?.user_feedback ||
-              null
-          );
-          if (data.plex_available) {
-            api.getPlexLink(data.id).then((r) => setPlexLink(r.link)).catch(() => setPlexLink(null));
-          } else {
-            setPlexLink(null);
-          }
-          if (data.jellyfin_available) {
-            api.getJellyfinLink(data.id).then((r) => setJellyfinLink(r.link)).catch(() => setJellyfinLink(null));
-          } else {
-            setJellyfinLink(null);
-          }
-        })
-        .catch((err) => {
-          setLoadError(err instanceof Error ? err.message : 'Failed to load anime details');
-        })
-        .finally(() => setLoading(false));
-      loadEpisodeNotes(id);
-    },
-    [loadEpisodeNotes]
-  );
 
   useEffect(() => {
     if (!animeId) return;
@@ -193,7 +161,6 @@ export function AnimeDetailModal({
     setSynopsisExpanded(false);
     setFitExpanded(false);
     setLastSavedAt(null);
-    setRevealedSpoilers(new Set());
     loadDetails(animeId);
   }, [animeId, loadDetails]);
 
@@ -314,32 +281,6 @@ export function AnimeDetailModal({
     onClose();
   }
 
-  async function handleCreateEpisodeNote(e: React.FormEvent) {
-    e.preventDefault();
-    if (!anime || (!epNoteBody.trim() && !epNoteTitle.trim())) return;
-    setSavingEpNote(true);
-    setSaveError(null);
-    try {
-      await api.createJournalEntry({
-        anime_id: anime.id,
-        episode_number: epNoteEp ? Number(epNoteEp) : null,
-        title: epNoteTitle.trim(),
-        body: epNoteBody.trim(),
-        has_spoiler: epNoteSpoiler,
-        entry_type: epNoteEp ? 'episode_note' : 'reflection',
-      });
-      setEpNoteTitle('');
-      setEpNoteBody('');
-      setEpNoteEp('');
-      setEpNoteSpoiler(false);
-      await loadEpisodeNotes(anime.id);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Could not save episode note');
-    } finally {
-      setSavingEpNote(false);
-    }
-  }
-
   async function setTier(tier: TierKey | null) {
     if (!anime) return;
     const prevTier = anime.tier;
@@ -407,17 +348,14 @@ export function AnimeDetailModal({
   const altTitleSubtitle = (anime?.alt_titles || []).find(
     (t) => t && t.toLowerCase() !== (anime?.title || '').toLowerCase()
   );
-  const notesCount =
-    episodeNotes.length +
-    [likedSummary, dislikedSummary, notes, wishDifferent, relationshipNotes, storyNotes].filter((s) =>
-      s.trim()
-    ).length;
-
-  const filteredJournal = useMemo(() => {
-    if (noteFilter === 'episodes') return episodeNotes.filter((e) => e.episode_number !== null);
-    if (noteFilter === 'general') return episodeNotes.filter((e) => e.episode_number === null);
-    return episodeNotes;
-  }, [episodeNotes, noteFilter]);
+  const notesCount = [
+    likedSummary,
+    dislikedSummary,
+    notes,
+    wishDifferent,
+    relationshipNotes,
+    storyNotes,
+  ].filter((s) => s.trim()).length;
 
   return (
     <SheetModal
@@ -453,26 +391,26 @@ export function AnimeDetailModal({
         </div>
       ) : (
         <div className="ac-scroll-contain flex-1 overflow-y-auto">
-          {/* Editorial Cinema Header */}
-          <div className="relative min-h-[224px] overflow-hidden bg-[#060711]">
+          {/* Cinematic Compact Hero Header (space-efficient on mobile, lush on desktop) */}
+          <div className="ac-hero-dark relative min-h-[168px] overflow-hidden bg-[#070812] sm:min-h-[228px]">
             {(anime.banner_url || anime.poster_url) && (
               <img
                 src={anime.banner_url || anime.poster_url || ''}
                 alt=""
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-45"
               />
             )}
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B0D1C] via-[#0B0D1C]/70 to-[#060711]/35" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0C0E1E] via-[#0C0E1E]/72 to-[#070812]/35" />
 
-            <div className="relative flex flex-col gap-4 p-5 pt-10 sm:flex-row sm:items-end sm:gap-5 sm:p-7 sm:pt-12">
+            <div className="relative flex items-end gap-3.5 p-4 pt-9 sm:gap-5 sm:p-7 sm:pt-12">
               {anime.poster_url && (
                 <img
                   src={anime.poster_url}
                   alt={anime.title}
-                  className="aspect-[2/3] w-24 shrink-0 rounded-2xl object-cover shadow-2xl ring-1 ring-white/15 sm:w-28"
+                  className="aspect-[2/3] w-[76px] shrink-0 rounded-2xl object-cover shadow-2xl ring-1 ring-white/20 sm:w-28"
                 />
               )}
-              <div className="min-w-0 flex-1 space-y-2">
+              <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {anime.tier ? (
                     <TierPill tier={anime.tier} label={`Tier ${anime.tier}`} />
@@ -485,33 +423,33 @@ export function AnimeDetailModal({
                   <DubPill status={anime.effective_dub_status || anime.dub_status} />
                   {(anime.weighted_score !== null && anime.weighted_score !== undefined) ||
                   anime.personal_rating !== null ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200 tabular-nums ring-1 ring-inset ring-violet-400/30">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/25 px-2.5 py-0.5 text-[11px] font-bold text-violet-100 tabular-nums ring-1 ring-inset ring-violet-400/35">
                       My Score: {anime.weighted_score ?? anime.personal_rating}/{anime.weighted_score_scale || 10}
                     </span>
                   ) : null}
                   {anime.community_rating && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tabular-nums">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.12] px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 tabular-nums">
                       <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
                       {anime.community_rating}
                     </span>
                   )}
                   {(anime.rewatch_count || 0) > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200 tabular-nums">
                       <Repeat className="h-3 w-3" /> {anime.rewatch_count}x
                     </span>
                   )}
                 </div>
 
                 <div>
-                  <h2 className="font-display text-2xl font-extrabold leading-tight text-white sm:text-3xl">
+                  <h2 className="line-clamp-2 font-display text-lg font-extrabold leading-tight text-white sm:text-3xl">
                     {anime.title}
                   </h2>
                   {altTitleSubtitle && (
-                    <p className="mt-0.5 truncate text-xs text-slate-400">{altTitleSubtitle}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-300/80 sm:text-xs">{altTitleSubtitle}</p>
                   )}
                 </div>
 
-                <p className="text-xs font-medium text-slate-300/85 tabular-nums">
+                <p className="text-[11px] font-medium text-slate-300/90 tabular-nums sm:text-xs">
                   {anime.format} · {anime.release_year || 'TBA'} ·{' '}
                   {anime.episodes_total ? `${anime.episodes_total} eps` : 'Eps Unknown'}
                   {anime.airing_status && anime.airing_status !== 'UNKNOWN'
@@ -520,15 +458,15 @@ export function AnimeDetailModal({
                 </p>
 
                 {/* Primary Actions */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {anime.plex_available && plexLink?.webUrl && (
                     <a
                       href={plexLink.webUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-amber-400 px-4 text-xs font-bold text-[#060711] hover:bg-amber-300"
+                      className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-amber-400 px-3.5 text-xs font-bold text-[#060711] hover:bg-amber-300 sm:min-h-[38px] sm:px-4"
                     >
-                      <Play className="h-3.5 w-3.5 fill-current" /> Watch on Plex
+                      <Play className="h-3.5 w-3.5 fill-current" /> Plex
                     </a>
                   )}
                   {anime.jellyfin_available && jellyfinLink?.webUrl && (
@@ -536,9 +474,9 @@ export function AnimeDetailModal({
                       href={jellyfinLink.webUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-purple-400 px-4 text-xs font-bold text-[#060711] hover:bg-purple-300"
+                      className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-violet-400 px-3.5 text-xs font-bold text-[#060711] hover:bg-violet-300 sm:min-h-[38px] sm:px-4"
                     >
-                      <Play className="h-3.5 w-3.5 fill-current" /> Watch on Jellyfin
+                      <Play className="h-3.5 w-3.5 fill-current" /> Jellyfin
                     </a>
                   )}
                   {anime.watch_status === 'wishlist' && (
@@ -546,7 +484,7 @@ export function AnimeDetailModal({
                       type="button"
                       disabled={saving}
                       onClick={() => patch({ watch_status: 'watching', episodes_watched: 1 })}
-                      className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-bold text-[#060711] hover:bg-slate-200 disabled:opacity-50"
+                      className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-bold text-[#060711] hover:bg-slate-200 disabled:opacity-50 sm:min-h-[38px] sm:px-4"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" /> Start Watching
                     </button>
@@ -558,7 +496,7 @@ export function AnimeDetailModal({
                         onClose();
                         onOpenDrop(anime);
                       }}
-                      className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-rose-500/12 px-3.5 text-xs font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/25 hover:bg-rose-500/22"
+                      className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-rose-500/20 px-3.5 text-xs font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/35 hover:bg-rose-500/30 sm:min-h-[38px]"
                     >
                       <ThumbsDown className="h-3.5 w-3.5" /> Drop
                     </button>
@@ -568,8 +506,8 @@ export function AnimeDetailModal({
             </div>
           </div>
 
-          {/* Sticky Sub-Tab Navigation */}
-          <div className="sticky top-0 z-20 border-b border-white/[0.08] bg-[#0B0D1C]/95 py-2.5 pl-5 pr-16 backdrop-blur-md sm:pl-7 sm:pr-20">
+          {/* Sticky Rounded Sub-Tab Navigation */}
+          <div className="ac-glass-heavy sticky top-0 z-20 border-b border-white/[0.08] py-2.5 pl-4 pr-14 sm:pl-7 sm:pr-20">
             <div role="tablist" aria-label="Anime detail sections" className="no-scrollbar flex gap-1.5 overflow-x-auto">
               {(
                 [
@@ -578,7 +516,7 @@ export function AnimeDetailModal({
                   { id: 'subratings' as const, label: 'Ratings', icon: Sliders },
                   { id: 'rewatches' as const, label: 'Episodes & Rewatches', icon: Repeat },
                   { id: 'acquisition' as const, label: 'Acquisition', icon: HardDrive },
-                  { id: 'relations' as const, label: 'Franchise', icon: BrainCircuit },
+                  { id: 'relations' as const, label: 'Related', icon: BrainCircuit },
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -698,11 +636,6 @@ export function AnimeDetailModal({
                     seasonNumber={currentSeason}
                     episodes={episodes}
                     onRatingChanged={handleEpisodeRatingUpdate}
-                    onAddEpisodeNote={(epNum) => {
-                      setEpNoteEp(String(epNum));
-                      setActiveTab('notes');
-                      requestAnimationFrame(() => epNoteBodyRef.current?.focus());
-                    }}
                   />
 
                   {/* Tier Anchor Bar */}
@@ -859,7 +792,7 @@ export function AnimeDetailModal({
                     className="ac-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-3.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    {notesCount > 0 ? 'Open Notes & Journal' : 'Write a Note'}
+                    {notesCount > 0 ? 'Open Personal Notes' : 'Write a Note'}
                   </button>
                 </section>
 
@@ -1181,175 +1114,6 @@ export function AnimeDetailModal({
                       </div>
                     </div>
                   </details>
-                </section>
-
-                {/* Part B: Episode-Specific Notes & Journal Entries */}
-                <section className="space-y-4 rounded-[22px] border border-white/[0.08] bg-white/[0.025] p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-display text-sm font-bold text-white">Episode Notes &amp; Watch Log</h3>
-                      <p className="text-[11px] text-slate-400">
-                        Keep episode-by-episode reactions separate from your overall anime review.
-                      </p>
-                    </div>
-                    {episodeNotes.length > 0 && (
-                      <div className="inline-flex rounded-full bg-white/[0.04] p-0.5 text-[11px]">
-                        {(
-                          [
-                            { id: 'all' as const, label: 'All' },
-                            { id: 'episodes' as const, label: 'Episodes' },
-                            { id: 'general' as const, label: 'Reflections' },
-                          ] as const
-                        ).map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setNoteFilter(f.id)}
-                            className={`rounded-full px-2.5 py-1 font-semibold transition-colors ${
-                              noteFilter === f.id ? 'bg-violet-500 text-white' : 'text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {f.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <form onSubmit={handleCreateEpisodeNote} className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-[#060711]/70 p-3.5">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_1fr]">
-                      <input
-                        type="number"
-                        min={1}
-                        value={epNoteEp}
-                        onChange={(e) => setEpNoteEp(e.target.value)}
-                        placeholder="Ep # (opt)"
-                        className="h-9 rounded-xl border border-white/[0.10] bg-white/[0.04] px-3 text-xs text-white placeholder-slate-500 tabular-nums focus:border-violet-400 focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={epNoteTitle}
-                        onChange={(e) => setEpNoteTitle(e.target.value)}
-                        placeholder="Short headline (optional)..."
-                        className="h-9 rounded-xl border border-white/[0.10] bg-white/[0.04] px-3 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
-                      />
-                    </div>
-                    <textarea
-                      ref={epNoteBodyRef}
-                      rows={2}
-                      value={epNoteBody}
-                      onChange={(e) => setEpNoteBody(e.target.value)}
-                      placeholder={
-                        epNoteEp
-                          ? `Write your reaction to Episode ${epNoteEp}...`
-                          : 'Log an episode reaction, scene highlight, or dated reflection...'
-                      }
-                      className="w-full rounded-xl border border-white/[0.10] bg-white/[0.04] p-2.5 text-sm leading-relaxed text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={epNoteSpoiler}
-                          onChange={(e) => setEpNoteSpoiler(e.target.checked)}
-                          className="rounded border-white/20 bg-white/10 accent-violet-500"
-                        />
-                        Mark as spoiler
-                      </label>
-                      <button
-                        type="submit"
-                        disabled={savingEpNote || (!epNoteBody.trim() && !epNoteTitle.trim())}
-                        className="ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-violet-500 px-4 text-xs font-bold text-white hover:bg-violet-400 disabled:opacity-45"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        {savingEpNote ? 'Adding…' : epNoteEp ? `Add Ep ${epNoteEp} Note` : 'Add Entry'}
-                      </button>
-                    </div>
-                  </form>
-
-                  {loadingEpNotes ? (
-                    <p className="text-xs text-slate-500">Loading episode notes…</p>
-                  ) : filteredJournal.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-white/[0.09] px-4 py-6 text-center text-xs text-slate-400">
-                      No episode notes logged for this anime yet. Click any episode in Overview or use the composer above.
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {filteredJournal.map((entry) => {
-                        const blurred = entry.has_spoiler && !revealedSpoilers.has(entry.id);
-                        return (
-                          <article
-                            key={entry.id}
-                            className="rounded-2xl border border-white/[0.07] bg-black/25 p-3.5"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {entry.episode_number !== null && (
-                                  <span className="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-bold text-violet-200 tabular-nums">
-                                    Episode {entry.episode_number}
-                                  </span>
-                                )}
-                                {entry.has_spoiler && (
-                                  <span className="rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-200">
-                                    Spoiler
-                                  </span>
-                                )}
-                                <span className="text-[10px] text-slate-500">
-                                  {new Date(entry.created_at).toLocaleDateString()}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {entry.has_spoiler && (
-                                  <button
-                                    type="button"
-                                    aria-label={blurred ? 'Reveal spoiler' : 'Hide spoiler'}
-                                    onClick={() =>
-                                      setRevealedSpoilers((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(entry.id)) next.delete(entry.id);
-                                        else next.add(entry.id);
-                                        return next;
-                                      })
-                                    }
-                                    className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                                  >
-                                    {blurred ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label="Delete episode note"
-                                  onClick={async () => {
-                                    await api.deleteJournalEntry(entry.id);
-                                    loadEpisodeNotes(anime.id);
-                                  }}
-                                  className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                            {entry.title && (
-                              <h4 className="mt-1.5 text-xs font-bold text-white">{entry.title}</h4>
-                            )}
-                            {blurred ? (
-                              <button
-                                type="button"
-                                onClick={() => setRevealedSpoilers((prev) => new Set([...prev, entry.id]))}
-                                className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200"
-                              >
-                                <Eye className="h-3.5 w-3.5" /> Reveal spoiler note
-                              </button>
-                            ) : (
-                              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
-                                {entry.body}
-                              </p>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
                 </section>
               </div>
             )}

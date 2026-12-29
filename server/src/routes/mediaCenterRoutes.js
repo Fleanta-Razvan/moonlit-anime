@@ -7,7 +7,12 @@ import db, {
   safeJsonParse,
 } from '../db.js';
 import { requireAuth, requireAdmin } from '../auth.js';
-import { canUseArrDownloads, sanitizeServiceForUser, scopeQueueForUser } from '../visibility.js';
+import {
+  canUseArrDownloads,
+  sanitizeServiceForUser,
+  sanitizeArrDetailsForUser,
+  scopeQueueForUser,
+} from '../visibility.js';
 import { listJobs, retryJobById } from '../jobs/queue.js';
 import { triggerWorkerNow } from '../jobs/worker.js';
 import { listUncertainMatches } from '../mapping/relations.js';
@@ -167,6 +172,24 @@ export function registerMediaCenterRoutes(app) {
     try {
       const liveProbe = req.query.probe !== 'false';
       const userId = req.user.id;
+      const isAdmin = req.user.role === 'admin';
+      const sharesDownloads = await canUseArrDownloads(req.user);
+
+      const cachedOptionalSummary = async (svcType) => {
+        const insts = await resolveInstancesForService(svcType).catch(() => []);
+        if (!insts.length) return { configured: false, instances: [] };
+        return {
+          configured: true,
+          instances: insts.map((i) => ({
+            instanceId: i.id,
+            name: i.name,
+            ok: i.last_status !== 'error',
+            version: i.server_version || '',
+            latencyMs: i.last_latency_ms ?? null,
+            error: i.last_error ? 'Service unavailable. An administrator can see the details.' : null,
+          })),
+        };
+      };
 
       const [
         services,
@@ -201,10 +224,18 @@ export function registerMediaCenterRoutes(app) {
           .then((q) => scopeQueueForUser(q, req.user)),
         getSyncRunsForUser(userId, 10),
         listJobs({ userId, limit: 30 }),
-        liveProbe ? getProwlarrOverview().catch(() => ({ configured: false, instances: [] })) : Promise.resolve({ configured: false, instances: [] }),
-        liveProbe ? getBazarrOverview().catch(() => ({ configured: false, instances: [] })) : Promise.resolve({ configured: false, instances: [] }),
-        liveProbe ? getSeerrOverview().catch(() => ({ configured: false, instances: [] })) : Promise.resolve({ configured: false, instances: [] }),
-        liveProbe ? getQbittorrentOverview().catch(() => ({ configured: false, instances: [], torrents: [] })) : Promise.resolve({ configured: false, instances: [], torrents: [] }),
+        liveProbe && isAdmin
+          ? getProwlarrOverview().catch(() => ({ configured: false, instances: [] }))
+          : cachedOptionalSummary('prowlarr'),
+        liveProbe && isAdmin
+          ? getBazarrOverview().catch(() => ({ configured: false, instances: [] }))
+          : cachedOptionalSummary('bazarr'),
+        liveProbe && isAdmin
+          ? getSeerrOverview().catch(() => ({ configured: false, instances: [] }))
+          : cachedOptionalSummary('seerr'),
+        liveProbe && sharesDownloads
+          ? getQbittorrentOverview().catch(() => ({ configured: false, instances: [], torrents: [] }))
+          : cachedOptionalSummary('qbittorrent').then((s) => ({ ...s, torrents: [] })),
         detectUnindexedImports(userId).catch(() => []),
       ]);
 
@@ -232,9 +263,7 @@ export function registerMediaCenterRoutes(app) {
       const deadLetterJobs = jobs.filter((j) => j.status === 'dead_letter').length;
 
       // Non-admins never receive internal topology or other users' activity
-      const isAdmin = req.user.role === 'admin';
       const sanitizeList = (list) => list.map((item) => sanitizeServiceForUser(item, req.user));
-      const sharesDownloads = await canUseArrDownloads(req.user);
       // Torrent activity totals follow the same rule as the torrent list itself
       const qbitInstances = sanitizeList(qbittorrent.instances || []).map((q) =>
         sharesDownloads
@@ -467,7 +496,7 @@ export function registerMediaCenterRoutes(app) {
       res.json({
         ok: true,
         availability,
-        arr: arrDetails,
+        arr: sanitizeArrDetailsForUser(arrDetails, req.user),
       });
     } catch (err) {
       next(err);
@@ -523,7 +552,7 @@ export function registerMediaCenterRoutes(app) {
           .catch(() => ({ items: [] }))
           .then((q) => scopeQueueForUser(q, req.user)),
         detectUnindexedImports(userId).catch(() => []),
-        detectQualityUpgrades(userId).catch(() => []),
+        detectQualityUpgrades(userId, { isAdmin: req.user.role === 'admin' }).catch(() => []),
         db.all(
           `SELECT anime_id, media_type, COUNT(DISTINCT season_number || ':' || episode_number) AS playable_cnt
            FROM media_availability
@@ -769,6 +798,7 @@ export function registerMediaCenterRoutes(app) {
         limit: Number(req.query.limit || 60),
         eventType: req.query.eventType ? String(req.query.eventType) : null,
         provider: req.query.provider ? String(req.query.provider) : null,
+        includeGlobal: req.user.role === 'admin',
       });
       res.json({ items });
     } catch (err) {
@@ -779,6 +809,7 @@ export function registerMediaCenterRoutes(app) {
   app.get('/api/media-center/diagnostics', requireAuth, async (req, res, next) => {
     try {
       const userId = req.user.id;
+      const isAdmin = req.user.role === 'admin';
       const [services, userAnime, unindexedImports, uncertainMatches, cursors, recentErrors, settings] =
         await Promise.all([
           collectAllServiceHealth({ includeLiveProbe: true }),
@@ -787,9 +818,13 @@ export function registerMediaCenterRoutes(app) {
           listUncertainMatches(userId, 'pending'),
           listSyncCursors(userId),
           db.all(
-            `SELECT * FROM media_activity_log
-             WHERE (user_id = ? OR user_id IS NULL) AND severity IN ('error', 'warning')
-             ORDER BY id DESC LIMIT 30`,
+            isAdmin
+              ? `SELECT * FROM media_activity_log
+                 WHERE (user_id = ? OR user_id IS NULL) AND severity IN ('error', 'warning')
+                 ORDER BY id DESC LIMIT 30`
+              : `SELECT * FROM media_activity_log
+                 WHERE user_id = ? AND severity IN ('error', 'warning')
+                 ORDER BY id DESC LIMIT 30`,
             userId
           ),
           getIntegrationSettings(),
@@ -833,7 +868,7 @@ export function registerMediaCenterRoutes(app) {
       const [services, cursors, activity, unindexedImports, userAnime] = await Promise.all([
         collectAllServiceHealth({ includeLiveProbe: true }),
         listSyncCursors(userId),
-        getMediaActivityLog(userId, { limit: 150 }),
+        getMediaActivityLog(userId, { limit: 150, includeGlobal: true }),
         detectUnindexedImports(userId).catch(() => []),
         getAllAnimeForUser(userId),
       ]);

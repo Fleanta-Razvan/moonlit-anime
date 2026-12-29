@@ -42,18 +42,6 @@ import {
   getPluginLogs,
   runPluginWidget,
 } from '../plugins/manager.js';
-import {
-  AUTOMATION_TRIGGERS,
-  AUTOMATION_CONDITIONS,
-  AUTOMATION_ACTIONS,
-  STARTER_TEMPLATES,
-  listWorkflows,
-  createWorkflow,
-  updateWorkflow,
-  deleteWorkflow,
-  listExecutions,
-  testWorkflowDryRun,
-} from '../automations/engine.js';
 
 function sendErr(res, err, fallbackStatus = 400) {
   const status = Number(err?.statusCode || err?.status) || fallbackStatus;
@@ -384,80 +372,6 @@ export function registerExpansionRoutes(app) {
   app.get('/api/plugins/:pluginId/widget', requireAuth, async (req, res) => {
     try {
       res.json(await runPluginWidget(req.params.pluginId, req.user.id));
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  // =========================================================================
-  // 5. VISUAL AUTOMATION BUILDER
-  // =========================================================================
-
-  app.get('/api/automations/meta', requireAuth, (_req, res) => {
-    res.json({
-      triggers: AUTOMATION_TRIGGERS,
-      conditions: AUTOMATION_CONDITIONS,
-      actions: AUTOMATION_ACTIONS,
-      templates: STARTER_TEMPLATES,
-    });
-  });
-
-  app.get('/api/automations', requireAuth, async (req, res) => {
-    try {
-      const [workflows, executions] = await Promise.all([
-        listWorkflows(req.user.id),
-        listExecutions(req.user.id, { limit: 40 }),
-      ]);
-      res.json({ workflows, executions });
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  app.post('/api/automations', requireAuth, async (req, res) => {
-    try {
-      const workflow = await createWorkflow(req.user.id, req.body || {});
-      res.status(201).json({ ok: true, workflow });
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  app.patch('/api/automations/:id', requireAuth, async (req, res) => {
-    try {
-      const workflow = await updateWorkflow(req.user.id, Number(req.params.id), req.body || {});
-      if (!workflow) return res.status(404).json({ error: 'Automation workflow not found.' });
-      res.json({ ok: true, workflow });
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  app.delete('/api/automations/:id', requireAuth, async (req, res) => {
-    try {
-      const ok = await deleteWorkflow(req.user.id, Number(req.params.id));
-      res.json({ ok });
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  app.post('/api/automations/:id/test', requireAuth, async (req, res) => {
-    try {
-      const result = await testWorkflowDryRun(req.user.id, Number(req.params.id), req.body?.samplePayload || {});
-      res.json(result);
-    } catch (err) {
-      sendErr(res, err);
-    }
-  });
-
-  app.get('/api/automations/executions', requireAuth, async (req, res) => {
-    try {
-      const executions = await listExecutions(req.user.id, {
-        workflowId: req.query.workflowId ? Number(req.query.workflowId) : null,
-        limit: Number(req.query.limit || 50),
-      });
-      res.json({ executions });
     } catch (err) {
       sendErr(res, err);
     }

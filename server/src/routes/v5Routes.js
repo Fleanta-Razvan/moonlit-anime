@@ -22,7 +22,7 @@ import {
   revokeOtherUserSessions,
 } from '../auth.js';
 import { enqueueJob, listJobs, getJobById, retryJobById, cancelJobById } from '../jobs/queue.js';
-import { validateOutboundUrl, checkAndRecordWebhookReplay } from '../security.js';
+import { validateOutboundUrl, checkAndRecordWebhookReplay, timingSafeCompare } from '../security.js';
 import { triggerWorkerNow } from '../jobs/worker.js';
 import { getMetadataCacheHealth } from '../metadata/cache.js';
 import {
@@ -81,7 +81,7 @@ import {
 import { previewImport, executeImport, fetchAniListPublicList } from '../importers/index.js';
 import { emitAppEvent } from '../events/bus.js';
 import { buildLosslessExportJson, buildLosslessCsvZip } from '../exporters.js';
-import { canUseArrDownloads, scopeQueueForUser } from '../visibility.js';
+import { canUseArrDownloads, scopeQueueForUser, sanitizeArrDetailsForUser } from '../visibility.js';
 
 const AVATARS_DIR = path.join(DATA_DIR, 'avatars');
 if (!fs.existsSync(AVATARS_DIR)) {
@@ -128,13 +128,6 @@ function detectSafeImageFormat(buf) {
     return { ext: 'webp', mime: 'image/webp' };
   }
   return null;
-}
-
-function timingSafeCompare(a, b) {
-  const ba = Buffer.from(String(a || ''), 'utf-8');
-  const bb = Buffer.from(String(b || ''), 'utf-8');
-  if (ba.length === 0 || ba.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ba, bb);
 }
 
 export function registerV5Routes(app) {
@@ -320,7 +313,23 @@ export function registerV5Routes(app) {
     try {
       const targetId = Number(req.params.userId);
       if (targetId !== req.user.id && req.user.role !== 'admin') {
-        return res.status(403).json({ error: 'Access denied' });
+        const friendOrPublic = await db
+          .get(
+            `SELECT u.id FROM users u
+             LEFT JOIN user_friendships f ON (
+               ((f.requester_id = ? AND f.addressee_id = u.id) OR (f.requester_id = u.id AND f.addressee_id = ?))
+               AND f.status = 'accepted'
+             )
+             WHERE u.id = ? AND (u.profile_visibility = 'public' OR f.id IS NOT NULL)
+             LIMIT 1`,
+            req.user.id,
+            req.user.id,
+            targetId
+          )
+          .catch(() => null);
+        if (!friendOrPublic) {
+          return res.status(403).json({ error: 'Access denied' });
+        }
       }
       const row = await db.get('SELECT avatar_path FROM users WHERE id = ?', targetId);
       if (!row?.avatar_path) return res.status(404).send('Avatar not found');
@@ -688,7 +697,10 @@ export function registerV5Routes(app) {
       const anime = await getAnimeByIdForUser(Number(req.params.id), req.user.id);
       if (!anime) return res.status(404).json({ error: 'Anime not found' });
       const details = await getArrDetailsForAnime(anime);
-      res.json({ ...details, canManageDownloads: await canUseArrDownloads(req.user) });
+      res.json({
+        ...sanitizeArrDetailsForUser(details, req.user),
+        canManageDownloads: await canUseArrDownloads(req.user),
+      });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

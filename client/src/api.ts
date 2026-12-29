@@ -39,16 +39,12 @@ import type {
   ImportBatchItem,
   BackupSnapshotItem,
   AnalyticsResponse,
-  JournalEntryItem,
-  YearlyRetrospectiveResponse,
   CompareAnimeResponse,
   UnifiedAnimeAvailability,
   MediaCenterOverviewResponse,
   MediaActivityItem,
   QbittorrentItem,
   BackgroundJobItem,
-  AnimeRelationNode,
-  PersonalMemoriesResponse,
   OnboardingStateResponse,
   OnboardingRecItem,
   RecommendationFeedbackRecord,
@@ -62,9 +58,6 @@ import type {
   DiscoveredPluginItem,
   PluginPermissionDef,
   PluginLogItem,
-  AutomationWorkflowItem,
-  AutomationExecutionItem,
-  AutomationMetaResponse,
 } from './types';
 import { enqueueOfflineMutation } from './utils/offlineQueue';
 
@@ -804,7 +797,7 @@ export const api = {
   },
   deleteBackup: (id: number) => request<{ ok: boolean }>(`/api/backups/${id}`, { method: 'DELETE' }),
 
-  // Analytics, Personal Journal & Side-by-Side Comparison
+  // Analytics & Side-by-Side Comparison
   getAnalytics: (params?: { year?: number | null; from?: string; to?: string; preset?: string; tzOffsetMin?: number; refresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.year) qs.set('year', String(params.year));
@@ -815,81 +808,8 @@ export const api = {
     if (params?.refresh) qs.set('refresh', '1');
     return request<AnalyticsResponse>(`/api/analytics${qs.toString() ? `?${qs.toString()}` : ''}`);
   },
-  getJournal: (params?: {
-    animeId?: number;
-    search?: string;
-    year?: number;
-    mood?: string;
-    tag?: string;
-    entryType?: string;
-    from?: string;
-    to?: string;
-    milestonesOnly?: boolean;
-    includeSpoilers?: boolean;
-  }) => {
-    const qs = new URLSearchParams();
-    if (params?.animeId) qs.set('animeId', String(params.animeId));
-    if (params?.search) qs.set('search', params.search);
-    if (params?.year) qs.set('year', String(params.year));
-    if (params?.mood) qs.set('mood', params.mood);
-    if (params?.tag) qs.set('tag', params.tag);
-    if (params?.entryType) qs.set('entryType', params.entryType);
-    if (params?.from) qs.set('from', params.from);
-    if (params?.to) qs.set('to', params.to);
-    if (params?.milestonesOnly) qs.set('milestonesOnly', 'true');
-    if (params?.includeSpoilers === false) qs.set('includeSpoilers', 'false');
-    return request<{
-      entries: JournalEntryItem[];
-      totalCount?: number;
-      allTags?: string[];
-      allMoods?: string[];
-      noteHits?: { anime_id: number; anime_title: string; anime_poster_url: string | null; field: string; snippet: string }[];
-    }>(`/api/journal${qs.toString() ? `?${qs.toString()}` : ''}`);
-  },
-  createJournalEntry: (payload: {
-    anime_id?: number | null;
-    episode_number?: number | null;
-    session_id?: number | null;
-    title?: string;
-    body: string;
-    mood_tag?: string;
-    rating?: number | null;
-    tags?: string[];
-    has_spoiler?: boolean;
-    is_milestone?: boolean;
-    is_private?: boolean;
-    favorite_scene?: string;
-    favorite_character?: string;
-    entry_type?: string;
-    watched_date?: string;
-  }) =>
-    request<{ ok: boolean; entry: JournalEntryItem }>('/api/journal', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateJournalEntry: (id: number, patch: Record<string, unknown>) =>
-    request<{ ok: boolean; entry: JournalEntryItem }>(`/api/journal/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-  deleteJournalEntry: (id: number) => request<{ ok: boolean }>(`/api/journal/${id}`, { method: 'DELETE' }),
-  getJournalMemories: () => request<PersonalMemoriesResponse>('/api/journal/memories'),
-  getJournalExportUrl: (format: 'json' | 'markdown' = 'json') => `/api/journal/export?format=${format}`,
-  getRetrospective: (year?: number) =>
-    request<YearlyRetrospectiveResponse>(`/api/journal/retrospective${year ? `?year=${year}` : ''}`),
   compareAnime: (a: number, b: number) =>
     request<CompareAnimeResponse>(`/api/compare?a=${a}&b=${b}`),
-
-  // Franchise Graph Expansion & Quick Add
-  expandFranchiseNode: (anilistId: number) =>
-    request<{ anilistId: number; nodes: AnimeRelationNode[]; edges: { id: string; source: number; target: number; relation_type: string; relation_label: string; provider: string }[] }>(
-      `/api/franchise/expand/${anilistId}`
-    ),
-  addFranchiseNode: (node: Partial<AnimeRelationNode>, watchStatus = 'wishlist') =>
-    request<{ ok: boolean; created: boolean; anime: ScoredAnime }>('/api/franchise/add', {
-      method: 'POST',
-      body: JSON.stringify({ node, watchStatus }),
-    }),
 
   // AniList Public Username Fetch for Migration Wizard
   fetchAniListUsername: (username: string) =>
@@ -1016,35 +936,6 @@ export const api = {
     request<{ logs: PluginLogItem[] }>(`/api/plugins/${encodeURIComponent(pluginId)}/logs`),
   getPluginWidget: (pluginId: string) =>
     request<{ supported: boolean; data: Record<string, unknown> | null }>(`/api/plugins/${encodeURIComponent(pluginId)}/widget`),
-
-  // Visual Automation Builder
-  getAutomationMeta: () => request<AutomationMetaResponse>('/api/automations/meta'),
-  getAutomations: () =>
-    request<{ workflows: AutomationWorkflowItem[]; executions: AutomationExecutionItem[] }>('/api/automations'),
-  createAutomation: (payload: Partial<AutomationWorkflowItem>) =>
-    request<{ ok: boolean; workflow: AutomationWorkflowItem }>('/api/automations', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateAutomation: (id: number, patch: Partial<AutomationWorkflowItem>) =>
-    request<{ ok: boolean; workflow: AutomationWorkflowItem }>(`/api/automations/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
-  deleteAutomation: (id: number) => request<{ ok: boolean }>(`/api/automations/${id}`, { method: 'DELETE' }),
-  testAutomation: (id: number, samplePayload?: Record<string, unknown>) =>
-    request<{
-      executed: boolean;
-      status: string;
-      dryRun: boolean;
-      conditions?: { matched: boolean; combinator?: string; trace?: Record<string, unknown>[] };
-      actionsLog: { type: string; ok: boolean; simulated?: boolean; detail?: string; error?: string }[];
-      error?: string | null;
-      durationMs?: number;
-    }>(`/api/automations/${id}/test`, {
-      method: 'POST',
-      body: JSON.stringify({ samplePayload: samplePayload || {} }),
-    }),
 
   // Unified Media Center & 7-State Availability
   getMediaCenterOverview: (probe = true) =>

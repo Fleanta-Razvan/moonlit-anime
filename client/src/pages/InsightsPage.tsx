@@ -1,35 +1,21 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   BarChart3,
-  BookOpen,
   GitCompareArrows,
   Plus,
   Trash2,
-  Eye,
-  EyeOff,
-  Search,
-  Calendar,
   ArrowLeftRight,
-  Lock,
-  Download,
-  Pencil,
-  Star,
-  Flag,
-  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { MoonlitSelect, type MoonlitSelectOption } from '../components/MoonlitSelect';
 import type {
   AnalyticsResponse,
   CompareAnimeResponse,
-  JournalEntryItem,
-  PersonalMemoriesResponse,
   ScoredAnime,
   UserGoalItem,
-  YearlyRetrospectiveResponse,
 } from '../types';
 
-type InsightsTab = 'analytics' | 'journal' | 'compare';
+type InsightsTab = 'analytics' | 'compare';
 
 interface Props {
   libraryItems: ScoredAnime[];
@@ -37,7 +23,7 @@ interface Props {
 }
 
 const INPUT_CLS =
-  'h-10 w-full rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none';
+  'h-10 w-full rounded-2xl border border-white/[0.09] bg-white/[0.03] px-3.5 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none';
 
 export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
   const [tab, setTab] = useState<InsightsTab>('analytics');
@@ -52,38 +38,6 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
   const [goalType, setGoalType] = useState<'anime_completed' | 'episodes_watched' | 'rewatches'>('anime_completed');
   const [goalTarget, setGoalTarget] = useState('24');
   const [creatingGoal, setCreatingGoal] = useState(false);
-
-  // Personal Diary, Memories & Retrospective state
-  const [journalEntries, setJournalEntries] = useState<JournalEntryItem[]>([]);
-  const [diaryTags, setDiaryTags] = useState<string[]>([]);
-  const [diaryMoods, setDiaryMoods] = useState<string[]>([]);
-  const [memories, setMemories] = useState<PersonalMemoriesResponse | null>(null);
-  const [noteMatches, setNoteMatches] = useState<
-    { anime_id: number; title: string; poster_url: string | null; field?: string; snippet?: string }[]
-  >([]);
-  const [journalSearch, setJournalSearch] = useState('');
-  const [filterMood, setFilterMood] = useState('');
-  const [filterTag, setFilterTag] = useState('');
-  const [milestonesOnly, setMilestonesOnly] = useState(false);
-  const [hideSpoilers, setHideSpoilers] = useState(false);
-  const [revealedSpoilers, setRevealedSpoilers] = useState<Set<number>>(new Set());
-  const [retroYear, setRetroYear] = useState(new Date().getFullYear());
-  const [retro, setRetro] = useState<YearlyRetrospectiveResponse | null>(null);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
-  const [newEntryAnimeId, setNewEntryAnimeId] = useState<string>('');
-  const [newEntryEp, setNewEntryEp] = useState<string>('');
-  const [newEntryType, setNewEntryType] = useState<string>('reflection');
-  const [newEntryRating, setNewEntryRating] = useState<string>('');
-  const [newEntryTags, setNewEntryTags] = useState<string>('');
-  const [newEntryMilestone, setNewEntryMilestone] = useState<boolean>(false);
-  const [newEntryTitle, setNewEntryTitle] = useState('');
-  const [newEntryBody, setNewEntryBody] = useState('');
-  const [newEntryMood, setNewEntryMood] = useState('');
-  const [newEntryScene, setNewEntryScene] = useState('');
-  const [newEntryChar, setNewEntryChar] = useState('');
-  const [newEntrySpoiler, setNewEntrySpoiler] = useState(false);
-  const [savingEntry, setSavingEntry] = useState(false);
 
   // Compare state
   const [compareA, setCompareA] = useState<string>('');
@@ -142,45 +96,9 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
     }
   }, [yearFilter, timePreset]);
 
-  const loadJournal = useCallback(async () => {
-    try {
-      const [jRes, rRes, mRes] = await Promise.all([
-        api.getJournal({
-          search: journalSearch.trim() || undefined,
-          mood: filterMood || undefined,
-          tag: filterTag || undefined,
-          milestonesOnly,
-          includeSpoilers: !hideSpoilers,
-        }),
-        api.getRetrospective(retroYear),
-        api.getJournalMemories().catch(() => null),
-      ]);
-      setJournalEntries(jRes.entries || []);
-      setDiaryTags(jRes.allTags || []);
-      setDiaryMoods(jRes.allMoods || []);
-      setNoteMatches(
-        (jRes.noteHits || []).map((n) => ({
-          anime_id: n.anime_id,
-          title: n.anime_title,
-          poster_url: n.anime_poster_url,
-          field: n.field,
-          snippet: n.snippet,
-        }))
-      );
-      setRetro(rRes);
-      setMemories(mRes);
-    } catch {
-      // ignore
-    }
-  }, [journalSearch, filterMood, filterTag, milestonesOnly, hideSpoilers, retroYear]);
-
   useEffect(() => {
     if (tab === 'analytics') loadAnalytics();
   }, [tab, loadAnalytics]);
-
-  useEffect(() => {
-    if (tab === 'journal') loadJournal();
-  }, [tab, loadJournal]);
 
   useEffect(() => {
     if (!compareA && libraryItems.length >= 2) {
@@ -232,81 +150,11 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
     }
   };
 
-  const resetComposer = () => {
-    setEditingEntryId(null);
-    setNewEntryAnimeId('');
-    setNewEntryTitle('');
-    setNewEntryBody('');
-    setNewEntryEp('');
-    setNewEntryRating('');
-    setNewEntryTags('');
-    setNewEntryMilestone(false);
-    setNewEntryType('reflection');
-    setNewEntryMood('');
-    setNewEntryScene('');
-    setNewEntryChar('');
-    setNewEntrySpoiler(false);
-    setComposerOpen(false);
-  };
-
-  const handleCreateJournal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newEntryBody.trim() && !newEntryTitle.trim() && !newEntryScene.trim() && !newEntryChar.trim()) return;
-    setSavingEntry(true);
-    try {
-      const payload = {
-        anime_id: newEntryAnimeId ? Number(newEntryAnimeId) : null,
-        episode_number: newEntryEp ? Number(newEntryEp) : null,
-        entry_type: newEntryType,
-        rating: newEntryRating ? Number(newEntryRating) : null,
-        tags: newEntryTags
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean),
-        is_milestone: newEntryMilestone,
-        is_private: true,
-        title: newEntryTitle.trim(),
-        body: newEntryBody.trim(),
-        mood_tag: newEntryMood.trim(),
-        favorite_scene: newEntryScene.trim(),
-        favorite_character: newEntryChar.trim(),
-        has_spoiler: newEntrySpoiler,
-      };
-      if (editingEntryId) {
-        await api.updateJournalEntry(editingEntryId, payload);
-      } else {
-        await api.createJournalEntry(payload);
-      }
-      resetComposer();
-      await loadJournal();
-    } finally {
-      setSavingEntry(false);
-    }
-  };
-
-  const startEditEntry = (entry: JournalEntryItem) => {
-    setEditingEntryId(entry.id);
-    setNewEntryAnimeId(entry.anime_id ? String(entry.anime_id) : '');
-    setNewEntryEp(entry.episode_number ? String(entry.episode_number) : '');
-    setNewEntryType(entry.entry_type || 'reflection');
-    setNewEntryRating(entry.rating !== null && entry.rating !== undefined ? String(entry.rating) : '');
-    setNewEntryTags((entry.tags || []).join(', '));
-    setNewEntryMilestone(Boolean(entry.is_milestone));
-    setNewEntryTitle(entry.title || '');
-    setNewEntryBody(entry.body || '');
-    setNewEntryMood(entry.mood_tag || '');
-    setNewEntryScene(entry.favorite_scene || '');
-    setNewEntryChar(entry.favorite_character || '');
-    setNewEntrySpoiler(Boolean(entry.has_spoiler));
-    setComposerOpen(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   const currentYear = new Date().getFullYear();
   const yearChoices = [currentYear, currentYear - 1, currentYear - 2, currentYear - 3];
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-24 sm:px-6">
       {/* Editorial Header & Clean Segmented Control */}
       <div className="flex flex-col gap-4 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -314,18 +162,17 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
             Insights
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Viewing stats, private anime diary, and side-by-side comparison
+            Viewing analytics, goals, and side-by-side anime comparison
           </p>
         </div>
 
         <div
           role="tablist"
           aria-label="Insights views"
-          className="grid w-full grid-cols-3 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 sm:inline-flex sm:w-auto sm:rounded-full"
+          className="grid w-full grid-cols-2 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 sm:inline-flex sm:w-auto"
         >
           {[
             { id: 'analytics' as const, label: 'Analytics', icon: BarChart3 },
-            { id: 'journal' as const, label: 'Diary', icon: BookOpen },
             { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows },
           ].map((item) => {
             const Icon = item.icon;
@@ -337,8 +184,8 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(item.id)}
-                className={`ac-press inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors sm:rounded-full ${
-                  active ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
+                className={`ac-press inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold transition-colors ${
+                  active ? 'bg-white text-[#060711] shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -780,464 +627,6 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               </div>
             </>
           ) : null}
-        </div>
-      )}
-
-      {/* ============================ DIARY TAB ============================ */}
-      {tab === 'journal' && (
-        <div className="space-y-6">
-          {/* Calm Yearly Retrospective Strip */}
-          {retro && (
-            <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                    <Calendar className="h-3.5 w-3.5 text-violet-300" />
-                    <span>{retro.year} retrospective</span>
-                  </div>
-                  <div className="mt-1 font-display text-lg font-semibold text-white tabular-nums">
-                    {retro.completedCount} completed · {retro.episodesWatched} episodes · {retro.estimatedHours}h
-                    {retro.topGenre ? ` · Top genre: ${retro.topGenre}` : ''}
-                  </div>
-                </div>
-                <MoonlitSelect
-                  value={String(retroYear)}
-                  onChange={(v) => setRetroYear(Number(v))}
-                  ariaLabel="Retrospective year"
-                  size="sm"
-                  className="w-40"
-                  options={yearChoices.map((y) => ({ value: String(y), label: `${y}` }))}
-                />
-              </div>
-              {retro.topAnime.length > 0 && (
-                <div className="mt-3.5 flex flex-wrap gap-1.5">
-                  {retro.topAnime.slice(0, 5).map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => onOpenAnime(a.id)}
-                      className="ac-press rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-slate-200 hover:border-white/[0.18] hover:text-white"
-                    >
-                      {a.title}{' '}
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {a.tier ? a.tier : a.personal_rating ? `★${a.personal_rating}` : ''}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* Diary Toolbar: New Entry + Search + Filters + Export */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setComposerOpen((v) => !v)}
-                className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200"
-              >
-                {composerOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                {composerOpen ? 'Close editor' : 'New entry'}
-              </button>
-              <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                <Lock className="h-3 w-3" /> Private
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <a
-                href={api.getJournalExportUrl('markdown')}
-                className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.07] hover:text-white"
-              >
-                <Download className="h-3.5 w-3.5" /> Markdown
-              </a>
-              <a
-                href={api.getJournalExportUrl('json')}
-                className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.07] hover:text-white"
-              >
-                <Download className="h-3.5 w-3.5" /> JSON
-              </a>
-            </div>
-          </div>
-
-          {/* Collapsible Personal Diary Composer */}
-          {composerOpen && (
-            <form
-              onSubmit={handleCreateJournal}
-              className="space-y-3 rounded-2xl border border-white/[0.10] bg-[#0B0D1C] p-5"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-white">
-                  {editingEntryId ? 'Edit diary entry' : 'New diary entry'}
-                </h2>
-                <button
-                  type="button"
-                  onClick={resetComposer}
-                  className="text-xs text-slate-400 hover:text-white"
-                >
-                  Cancel
-                </button>
-              </div>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <MoonlitSelect
-                  value={newEntryAnimeId}
-                  onChange={setNewEntryAnimeId}
-                  ariaLabel="Link diary entry to anime"
-                  searchable
-                  clearable
-                  size="sm"
-                  placeholder="General entry"
-                  searchPlaceholder="Filter your library…"
-                  options={[{ value: '', label: 'General entry' }, ...animeSelectOptions]}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={newEntryEp}
-                  onChange={(e) => setNewEntryEp(e.target.value)}
-                  placeholder="Episode # (optional)"
-                  className={INPUT_CLS}
-                />
-                <input
-                  type="text"
-                  value={newEntryMood}
-                  onChange={(e) => setNewEntryMood(e.target.value)}
-                  placeholder="Mood (e.g., cathartic, cozy)"
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <MoonlitSelect
-                  value={newEntryType}
-                  onChange={setNewEntryType}
-                  ariaLabel="Diary entry type"
-                  size="sm"
-                  options={[
-                    { value: 'reflection', label: 'Reflection' },
-                    { value: 'episode', label: 'Episode reaction' },
-                    { value: 'anime', label: 'Anime review' },
-                    { value: 'movie', label: 'Movie note' },
-                    { value: 'rewatch', label: 'Rewatch thought' },
-                    { value: 'milestone', label: 'Personal milestone' },
-                  ]}
-                />
-                <input
-                  type="number"
-                  min={0.5}
-                  max={10}
-                  step={0.5}
-                  value={newEntryRating}
-                  onChange={(e) => setNewEntryRating(e.target.value)}
-                  placeholder="Rating (1–10)"
-                  className={INPUT_CLS}
-                />
-                <input
-                  type="text"
-                  value={newEntryTags}
-                  onChange={(e) => setNewEntryTags(e.target.value)}
-                  placeholder="Tags (comma separated)"
-                  className={INPUT_CLS}
-                />
-              </div>
-              <input
-                type="text"
-                value={newEntryTitle}
-                onChange={(e) => setNewEntryTitle(e.target.value)}
-                placeholder="Headline or reaction title"
-                className={INPUT_CLS}
-              />
-              <textarea
-                rows={4}
-                value={newEntryBody}
-                onChange={(e) => setNewEntryBody(e.target.value)}
-                placeholder="Write your thoughts — characters, pacing, dialogue, or emotional payoff…"
-                className="w-full rounded-xl border border-white/[0.09] bg-white/[0.03] p-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none"
-              />
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={newEntryScene}
-                  onChange={(e) => setNewEntryScene(e.target.value)}
-                  placeholder="Favorite scene (optional)"
-                  className={INPUT_CLS}
-                />
-                <input
-                  type="text"
-                  value={newEntryChar}
-                  onChange={(e) => setNewEntryChar(e.target.value)}
-                  placeholder="Favorite character (optional)"
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-4">
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={newEntrySpoiler}
-                      onChange={(e) => setNewEntrySpoiler(e.target.checked)}
-                      className="rounded border-white/20 accent-violet-500"
-                    />
-                    Contains spoilers
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={newEntryMilestone}
-                      onChange={(e) => setNewEntryMilestone(e.target.checked)}
-                      className="rounded border-white/20 accent-violet-500"
-                    />
-                    Milestone
-                  </label>
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingEntry || (!newEntryBody.trim() && !newEntryTitle.trim())}
-                  className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-40"
-                >
-                  {editingEntryId ? 'Save changes' : 'Save entry'}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Memories Highlights Strip */}
-          {memories &&
-            (memories.highestRatedEpisodes.length > 0 ||
-              memories.favoriteMoments.length > 0 ||
-              memories.favoriteCharacters.length > 0) && (
-              <section className="grid divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0D1C] md:grid-cols-3 md:divide-x md:divide-y-0">
-                {memories.highestRatedEpisodes.length > 0 && (
-                  <div className="space-y-2 p-4">
-                    <div className="text-xs font-medium text-slate-400">Top-rated episodes</div>
-                    {memories.highestRatedEpisodes.slice(0, 4).map((ep, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => onOpenAnime(ep.anime_id)}
-                        className="flex w-full items-center justify-between gap-2 text-left text-xs hover:text-violet-200"
-                      >
-                        <span className="truncate text-slate-200">
-                          {ep.anime_title} · Ep {ep.episode_number}
-                        </span>
-                        <span className="shrink-0 font-mono text-amber-300 tabular-nums">★ {ep.rating}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {memories.favoriteMoments.length > 0 && (
-                  <div className="space-y-2 p-4">
-                    <div className="text-xs font-medium text-slate-400">Favorite moments</div>
-                    {memories.favoriteMoments.slice(0, 3).map((m, idx) => (
-                      <div key={idx} className="text-xs leading-relaxed text-slate-300">
-                        <span className="font-medium text-white">{m.anime_title}:</span> {m.text.slice(0, 90)}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {memories.favoriteCharacters.length > 0 && (
-                  <div className="space-y-2 p-4">
-                    <div className="text-xs font-medium text-slate-400">Favorite characters</div>
-                    {memories.favoriteCharacters.slice(0, 4).map((c, idx) => (
-                      <div key={idx} className="text-xs text-slate-300">
-                        <span className="font-medium text-white">{c.character}</span>{' '}
-                        <span className="text-slate-500">· {c.anime_title}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-
-          {/* Search & Filters */}
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[220px] flex-1">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  value={journalSearch}
-                  onChange={(e) => setJournalSearch(e.target.value)}
-                  placeholder="Search diary entries, tags, and anime notes"
-                  className="h-10 w-full rounded-xl border border-white/[0.09] bg-white/[0.03] pl-10 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setMilestonesOnly((v) => !v)}
-                className={`ac-press inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium ${
-                  milestonesOnly
-                    ? 'border-violet-400/50 bg-violet-500/18 text-white'
-                    : 'border-white/[0.09] bg-white/[0.03] text-slate-300 hover:text-white'
-                }`}
-              >
-                <Flag className="h-3.5 w-3.5" /> Milestones
-              </button>
-              <button
-                type="button"
-                onClick={() => setHideSpoilers((v) => !v)}
-                className={`ac-press inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium ${
-                  hideSpoilers
-                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-100'
-                    : 'border-white/[0.09] bg-white/[0.03] text-slate-300 hover:text-white'
-                }`}
-              >
-                {hideSpoilers ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                {hideSpoilers ? 'Spoilers hidden' : 'Spoilers shown'}
-              </button>
-            </div>
-            {(diaryMoods.length > 0 || diaryTags.length > 0) && (
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
-                {diaryMoods.map((m) => (
-                  <button
-                    key={`mood-${m}`}
-                    type="button"
-                    onClick={() => setFilterMood((cur) => (cur === m ? '' : m))}
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium ${
-                      filterMood === m
-                        ? 'bg-violet-500/25 text-white ring-1 ring-violet-400/50'
-                        : 'bg-white/[0.04] text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
-                {diaryTags.map((t) => (
-                  <button
-                    key={`tag-${t}`}
-                    type="button"
-                    onClick={() => setFilterTag((cur) => (cur === t ? '' : t))}
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium ${
-                      filterTag === t
-                        ? 'bg-white/[0.16] text-white'
-                        : 'bg-white/[0.04] text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    #{t}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Matching Personal Anime Notes */}
-          {noteMatches.length > 0 && (
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-medium text-slate-400">Matching anime notes ({noteMatches.length})</h3>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {noteMatches.map((m, idx) => (
-                  <button
-                    key={`${m.anime_id}-${idx}`}
-                    type="button"
-                    onClick={() => onOpenAnime(m.anime_id)}
-                    className="ac-press rounded-xl border border-white/[0.08] bg-[#0B0D1C] p-3.5 text-left hover:border-white/[0.16]"
-                  >
-                    <div className="text-sm font-medium text-white">{m.title}</div>
-                    {m.field && <div className="text-[11px] text-violet-300">{m.field}</div>}
-                    {m.snippet && <p className="mt-1 line-clamp-2 text-xs text-slate-300">{m.snippet}</p>}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Editorial Journal Timeline */}
-          <div className="divide-y divide-white/[0.07] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0D1C]">
-            {journalEntries.map((entry) => {
-              const blurred = entry.has_spoiler && !revealedSpoilers.has(entry.id);
-              return (
-                <article key={entry.id} className="p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
-                        {entry.anime_title && entry.anime_id && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenAnime(entry.anime_id!)}
-                            className="font-medium text-violet-300 hover:text-violet-200"
-                          >
-                            {entry.anime_title}
-                            {entry.episode_number ? ` · Ep ${entry.episode_number}` : ''}
-                          </button>
-                        )}
-                        {entry.rating !== null && entry.rating !== undefined && (
-                          <span className="inline-flex items-center gap-0.5 font-mono text-amber-300 tabular-nums">
-                            <Star className="h-3 w-3 fill-current" /> {entry.rating}/10
-                          </span>
-                        )}
-                        {entry.is_milestone && <span className="text-violet-200">· Milestone</span>}
-                        {entry.mood_tag && <span>· {entry.mood_tag}</span>}
-                        {(entry.tags || []).map((t) => (
-                          <span key={t} className="text-slate-500">
-                            #{t}
-                          </span>
-                        ))}
-                        {entry.has_spoiler && <span className="text-amber-300">· Spoiler</span>}
-                      </div>
-                      {entry.title && <h3 className="mt-1.5 text-base font-semibold text-white">{entry.title}</h3>}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => startEditEntry(entry)}
-                        aria-label="Edit diary entry"
-                        className="ac-press rounded-lg p-2 text-slate-400 hover:bg-white/[0.06] hover:text-white"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.deleteJournalEntry(entry.id);
-                          loadJournal();
-                        }}
-                        aria-label="Delete diary entry"
-                        className="ac-press rounded-lg p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {blurred ? (
-                    <button
-                      type="button"
-                      onClick={() => setRevealedSpoilers((prev) => new Set([...prev, entry.id]))}
-                      className="ac-press mt-3 inline-flex items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-xs font-medium text-amber-200"
-                    >
-                      <Eye className="h-3.5 w-3.5" /> Reveal spoiler entry
-                    </button>
-                  ) : (
-                    <>
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
-                        {entry.body}
-                      </p>
-                      {(entry.favorite_scene || entry.favorite_character) && (
-                        <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-400">
-                          {entry.favorite_scene && (
-                            <span>
-                              Scene: <span className="text-slate-200">{entry.favorite_scene}</span>
-                            </span>
-                          )}
-                          {entry.favorite_character && (
-                            <span>
-                              Character: <span className="text-slate-200">{entry.favorite_character}</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </article>
-              );
-            })}
-            {journalEntries.length === 0 && (
-              <div className="p-10 text-center text-sm text-slate-400">
-                No diary entries yet. Tap <span className="font-medium text-white">New entry</span> to log thoughts, episode reactions, or milestones.
-              </div>
-            )}
-          </div>
         </div>
       )}
 

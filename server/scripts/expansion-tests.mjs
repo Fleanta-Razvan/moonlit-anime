@@ -92,7 +92,6 @@ async function main() {
   process.env.REGISTRATION_OPEN = 'true';
 
   const { validatePluginManifest, createScopedPluginApi } = await import('../src/plugins/manager.js');
-  const { evaluateConditions, executeWorkflow } = await import('../src/automations/engine.js');
   const { default: db, initDatabase, DB_PATH } = await import('../src/db.js');
 
   await initDatabase();
@@ -123,31 +122,6 @@ async function main() {
     if (String(err.message).includes('PermissionDenied')) permDenied = true;
   }
   assert.strictEqual(permDenied, true, 'Scoped plugin SDK must throw PermissionDenied for undeclared permission');
-
-  // Condition evaluator unit check (AND vs OR)
-  const condAnd = evaluateConditions(
-    {
-      combinator: 'AND',
-      rules: [
-        { type: 'rating', operator: '>=', value: 9 },
-        { type: 'genre', operator: 'includes', value: 'Drama' },
-      ],
-    },
-    { rating: 9.2, status: 'completed', anime: { genres: ['Drama', 'Fantasy'], user_tags: [] }, listIds: new Set(), payload: {} }
-  );
-  assert.strictEqual(condAnd.matched, true);
-
-  const condOr = evaluateConditions(
-    {
-      combinator: 'OR',
-      rules: [
-        { type: 'rating', operator: '>=', value: 10 },
-        { type: 'genre', operator: 'includes', value: 'Romance' },
-      ],
-    },
-    { rating: 7.5, status: 'watching', anime: { genres: ['Romance'], user_tags: [] }, listIds: new Set(), payload: {} }
-  );
-  assert.strictEqual(condOr.matched, true);
 
   // Launch live Express server against TMP_DIR (WAL mode safely supports concurrent handle)
   const serverProc = spawn(process.execPath, ['src/index.js'], {
@@ -539,8 +513,8 @@ async function main() {
 
     const relRes = await alice.req('GET', `/api/anime/${a1.id}/relations`);
     assert.strictEqual(relRes.status, 200, relRes.text);
-    assert.ok(relRes.json.graph.nodes.length >= 4, '2-hop BFS graph must include 2nd-hop Movie');
-    assert.ok(relRes.json.graph.cycleCount >= 1, 'Cycle back-edge must be detected safely');
+    assert.strictEqual(relRes.json.graph, undefined, 'Franchise graph payload must be removed');
+    assert.ok(Array.isArray(relRes.json.relations) && relRes.json.relations.length >= 2, 'Simple related anime list required');
     assert.ok(relRes.json.watchOrders.recommended.length >= 2);
     assert.ok(relRes.json.watchOrders.mainStory.length >= 1);
     assert.ok(relRes.json.watchOrders.release.length >= 2);
@@ -549,72 +523,21 @@ async function main() {
     assert.strictEqual(ovaNode.order_confidence, 'uncertain', 'Undated OVA placement must be flagged uncertain');
     assert.ok(relRes.json.alerts.unwatchedSequels.length >= 1, 'Unwatched sequel alert expected');
 
-    const quickAdd = await alice.req('POST', '/api/franchise/add', {
-      body: { node: { anilist_id: 777002, title: 'Insomniacs Season 2', format: 'TV', year: 2025, episodes: 12 }, watchStatus: 'wishlist' },
-    });
-    assert.strictEqual(quickAdd.status, 201);
-    assert.strictEqual(quickAdd.json.created, true);
-    logPass(5, 'Interactive franchise graph handles cycles, 2-hop BFS, 4 watch orders, uncertain badges & quick-add');
+    const removedExpand = await alice.req('GET', '/api/franchise/expand/143653');
+    assert.strictEqual(removedExpand.status, 404, 'Removed franchise graph expand route must return 404');
+    const removedAdd = await alice.req('POST', '/api/franchise/add', { body: { title: 'X' } });
+    assert.strictEqual(removedAdd.status, 404, 'Removed franchise graph add route must return 404');
+    logPass(5, 'Related anime list verified & franchise graph endpoints cleanly removed (404)');
 
     // =========================================================================
-    // #06 PERSONAL ANIME DIARY & MEMORIES (Private by Default + Edit + Export)
+    // #06 REMOVED PERSONAL ANIME DIARY VERIFIED 404 (Episode Ratings Retained)
     // =========================================================================
     await alice.req('PUT', `/api/anime/${a1.id}/episode-rating`, { body: { episode_number: 13, rating: 10 } });
-
-    const dCreate = await alice.req('POST', '/api/journal', {
-      body: {
-        anime_id: a1.id,
-        episode_number: 13,
-        entry_type: 'milestone',
-        rating: 9.5,
-        tags: ['finale', 'stargazing'],
-        mood_tag: 'cathartic',
-        is_milestone: true,
-        title: 'Unforgettable Finale',
-        body: 'The observatory goodbye hit harder than expected.',
-        favorite_scene: 'Rooftop constellation talk',
-        favorite_character: 'Isaki Magari',
-        has_spoiler: false,
-      },
-    });
-    assert.strictEqual(dCreate.status, 201, dCreate.text);
-    assert.strictEqual(dCreate.json.entry.is_private, true, 'Diary entries MUST be private by default');
-    assert.strictEqual(dCreate.json.entry.rating, 9.5);
-    assert.deepStrictEqual(dCreate.json.entry.tags, ['finale', 'stargazing']);
-
-    const entryId = dCreate.json.entry.id;
-    const dEdit = await alice.req('PATCH', `/api/journal/${entryId}`, {
-      body: { title: 'Unforgettable Finale (Edited)', rating: 10 },
-    });
-    assert.strictEqual(dEdit.status, 200);
-    assert.strictEqual(dEdit.json.entry.title, 'Unforgettable Finale (Edited)');
-    assert.strictEqual(dEdit.json.entry.rating, 10);
-
-    // Bob MUST NOT be able to read or edit Alice's diary
-    const bobDiary = await bob.req('GET', '/api/journal');
-    assert.strictEqual(bobDiary.json.entries.length, 0);
-    const bobEdit = await bob.req('PATCH', `/api/journal/${entryId}`, { body: { title: 'Hacked' } });
-    assert.strictEqual(bobEdit.status, 404);
-
-    // Filter by tag & milestones
-    const dFilter = await alice.req('GET', '/api/journal?tag=stargazing&milestonesOnly=true');
-    assert.strictEqual(dFilter.json.entries.length, 1);
-
-    // Evidence-based memories
-    const memRes = await alice.req('GET', '/api/journal/memories');
-    assert.strictEqual(memRes.status, 200);
-    assert.ok(memRes.json.highestRatedEpisodes.length >= 1, 'Real top-rated episode expected in memories');
-    assert.ok(memRes.json.favoriteMoments.length >= 1);
-    assert.ok(memRes.json.milestones.length >= 1);
-
-    // Export Markdown & JSON
-    const expMd = await alice.req('GET', '/api/journal/export?format=markdown');
-    assert.strictEqual(expMd.status, 200);
-    assert.ok(expMd.text.includes('Unforgettable Finale (Edited)'));
-    const expJson = await alice.req('GET', '/api/journal/export?format=json');
-    assert.strictEqual(expJson.status, 200);
-    assert.strictEqual(expJson.json.schema, 'moonlit-diary-v1');
-    logPass(6, 'Personal diary (private-by-default, edit, tags, filters, memories & MD/JSON export) verified');
+    assert.strictEqual((await alice.req('GET', '/api/journal')).status, 404);
+    assert.strictEqual((await alice.req('POST', '/api/journal', { body: { body: 'test' } })).status, 404);
+    assert.strictEqual((await alice.req('GET', '/api/journal/memories')).status, 404);
+    assert.strictEqual((await alice.req('GET', '/api/journal/retrospective')).status, 404);
+    logPass(6, 'Removed personal anime diary endpoints return 404 cleanly');
 
     // =========================================================================
     // #07 ADVANCED STATISTICS (Heatmap, Tracked vs Estimated, Rewatch Shifts, Sample Guard)
@@ -762,96 +685,16 @@ async function main() {
     logPass(9, 'Controlled plugin architecture (validation, admin-403, scoped SDK, studio-spotlight hook & widget) verified');
 
     // =========================================================================
-    // #10 VISUAL AUTOMATION BUILDER (Dry-Run, Real Trigger, Idempotency, Loop Guard, RBAC)
+    // #10 REMOVED VISUAL AUTOMATION BUILDER VERIFIED 404
     // =========================================================================
-    const wfCreate = await alice.req('POST', '/api/automations', {
-      body: {
-        name: 'Auto-Tag & Diary on 9+ Drama',
-        trigger_type: 'anime.rated',
-        enabled: true,
-        conditions: {
-          combinator: 'AND',
-          rules: [
-            { type: 'rating', operator: '>=', value: 9 },
-            { type: 'genre', operator: 'includes', value: 'Drama' },
-          ],
-        },
-        actions: [
-          { type: 'add_tag', config: { tag: 'auto-masterpiece' } },
-          { type: 'create_diary_entry', config: { title: 'Auto Milestone: {{title}}', body: 'Triggered at rating {{rating}}', isMilestone: true } },
-        ],
-      },
-    });
-    assert.strictEqual(wfCreate.status, 201, wfCreate.text);
-    const wfId = wfCreate.json.workflow.id;
-
-    // Dry-run MUST NOT mutate DB
-    const dryRes = await alice.req('POST', `/api/automations/${wfId}/test`, {
-      body: { samplePayload: { animeId: a4Wishlist.id, rating: 9.5 } },
-    });
-    assert.strictEqual(dryRes.status, 200, dryRes.text);
-    assert.strictEqual(dryRes.json.dryRun, true);
-    assert.strictEqual(dryRes.json.executed, true);
-    assert.strictEqual(dryRes.json.actionsLog.length, 2);
-    const animeBeforeLive = await alice.req('GET', `/api/anime/${a4Wishlist.id}`);
-    assert.ok(!(animeBeforeLive.json.user_tags || []).includes('auto-masterpiece'), 'Dry-run must not write tags');
-
-    // Live trigger via PATCH /api/anime/:id
-    await alice.req('PATCH', `/api/anime/${a4Wishlist.id}`, { body: { personal_rating: 9.5 } });
-    await new Promise((r) => setTimeout(r, 250));
-    const animeAfterLive = await alice.req('GET', `/api/anime/${a4Wishlist.id}`);
-    assert.ok((animeAfterLive.json.user_tags || []).includes('auto-masterpiece'), 'Live automation must apply tag');
-    const diaryAfter = await alice.req('GET', '/api/journal?search=Auto%20Milestone');
-    assert.ok(diaryAfter.json.entries.length >= 1, 'Live automation must create private diary entry');
-
-    // Non-admin permission check on admin-only trigger_media_scan action
-    const bobWf = await bob.req('POST', '/api/automations', {
-      body: {
-        name: 'Non-admin scan attempt',
-        trigger_type: 'anime.rated',
-        enabled: true,
-        conditions: { combinator: 'AND', rules: [] },
-        actions: [{ type: 'trigger_media_scan', config: {} }],
-      },
-    });
-    const bobDry = await bob.req('POST', `/api/automations/${bobWf.json.workflow.id}/test`, { body: {} });
-    assert.strictEqual(bobDry.json.actionsLog[0].ok, false);
-    assert.ok(bobDry.json.actionsLog[0].error.includes('PermissionDenied'), 'Admin-only action must reject regular users');
-
-    // Loop prevention & idempotency direct engine check on live DB
-    const wfRow = await alice.req('GET', '/api/automations');
-    const targetWf = wfRow.json.workflows.find((w) => w.id === wfId);
-    const loopRes = await executeWorkflow(targetWf, {
-      eventId: 'evt_loop_check',
-      type: 'anime.rated',
-      userId: rAlice.json.user.id,
-      depth: 2,
-      originWorkflowId: wfId,
-      payload: { animeId: a4Wishlist.id, rating: 9.5 },
-    });
-    assert.strictEqual(loopRes.status, 'loop_blocked', 'Self/deep recursion must be loop_blocked');
-
-    const dupe1 = await executeWorkflow(targetWf, {
-      eventId: 'evt_idem_001',
-      type: 'anime.rated',
-      userId: rAlice.json.user.id,
-      depth: 0,
-      payload: { animeId: a4Wishlist.id, rating: 9.5 },
-    });
-    const dupe2 = await executeWorkflow(targetWf, {
-      eventId: 'evt_idem_001',
-      type: 'anime.rated',
-      userId: rAlice.json.user.id,
-      depth: 0,
-      payload: { animeId: a4Wishlist.id, rating: 9.5 },
-    });
-    assert.strictEqual(dupe1.executed, true);
-    assert.strictEqual(dupe2.status, 'duplicate_event_skipped', 'Duplicate eventId must be skipped idempotently');
+    assert.strictEqual((await alice.req('GET', '/api/automations')).status, 404);
+    assert.strictEqual((await alice.req('GET', '/api/automations/meta')).status, 404);
+    assert.strictEqual((await alice.req('POST', '/api/automations', { body: { name: 'x' } })).status, 404);
 
     rawDb.close();
     await db.close();
 
-    logPass(10, 'Visual automations (dry-run, live trigger, AND/OR, RBAC, idempotency & loop_blocked guard) verified');
+    logPass(10, 'Removed visual automation builder endpoints return 404 cleanly');
     console.log('\nALL 10/10 V9 EXPANSION VERIFICATION CHECKS PASSED!\n');
   } finally {
     serverProc.kill('SIGTERM');

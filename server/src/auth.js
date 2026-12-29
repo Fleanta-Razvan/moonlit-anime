@@ -218,7 +218,12 @@ export async function clearSessionCookie(res, req) {
   if (rawToken) {
     await db.run('DELETE FROM auth_sessions WHERE token_hash = ?', hashToken(rawToken));
   }
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  const isSecure =
+    process.env.COOKIE_SECURE === 'true' ||
+    req.headers['x-forwarded-proto'] === 'https';
+  const flags = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isSecure) flags.push('Secure');
+  res.setHeader('Set-Cookie', flags.join('; '));
 }
 
 export async function getUserFromRequest(req) {

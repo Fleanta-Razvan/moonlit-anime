@@ -356,6 +356,19 @@ export interface DiscoverResponse {
   tonightsPick: ScoredAnime | null;
   alternatives: ScoredAnime[];
   continueWatching?: ScoredAnime[];
+  quickStats?: {
+    totalLibrary: number;
+    watching: number;
+    completed: number;
+    wishlist: number;
+    onHold: number;
+    dropped: number;
+    episodesWatched: number;
+    watchHours: number;
+    avgRating: number | null;
+    rankedCount: number;
+    sTierCount: number;
+  };
   tierSummary: {
     counts: Record<TierKey, number>;
     idealDimsByGenre: Record<string, Record<string, number>>;
@@ -881,15 +894,6 @@ export interface AnimeRelationNode {
   provider?: string;
 }
 
-export interface FranchiseGraphEdge {
-  id: string;
-  source: number;
-  target: number;
-  relation_type: string;
-  relation_label: string;
-  provider: string;
-}
-
 export interface AnimeRelationsGraph {
   anilistId: number | null;
   studio: string | null;
@@ -901,19 +905,17 @@ export interface AnimeRelationsGraph {
     release: AnimeRelationNode[];
     chronological: AnimeRelationNode[];
   };
-  graph?: {
-    rootId: number | null;
-    nodes: AnimeRelationNode[];
-    edges: FranchiseGraphEdge[];
-    truncated: boolean;
-    maxNodes: number;
-    cycleCount: number;
+  groups?: {
+    prequels: AnimeRelationNode[];
+    sequels: AnimeRelationNode[];
+    sideStories: AnimeRelationNode[];
+    adaptations: AnimeRelationNode[];
   };
   alerts?: {
     missingPredecessors: AnimeRelationNode[];
     unwatchedSequels: AnimeRelationNode[];
   };
-  counts: Record<string, number>;
+  counts?: Record<string, number>;
 }
 
 export interface RatingHistoryItem {
@@ -1104,84 +1106,6 @@ export interface AnalyticsResponse {
     rejected: number;
     hitRatePct: number | null;
   };
-}
-
-export interface JournalEntryItem {
-  id: number;
-  anime_id: number | null;
-  anime_title: string | null;
-  anime_poster?: string | null;
-  anime_poster_url?: string | null;
-  episode_number: number | null;
-  session_id?: number | null;
-  title: string;
-  body: string;
-  mood_tag: string;
-  rating?: number | null;
-  tags?: string[];
-  has_spoiler: boolean;
-  is_milestone?: boolean;
-  is_private?: boolean;
-  favorite_scene: string;
-  favorite_character: string;
-  entry_type: string;
-  watched_date: string | null;
-  created_at: string;
-}
-
-export interface PersonalMemoriesResponse {
-  highestRatedEpisodes: {
-    anime_id: number;
-    anime_title: string;
-    poster_url: string | null;
-    episode_number: number;
-    rating: number;
-    notes: string;
-    date: string;
-  }[];
-  favoriteMoments: {
-    source: string;
-    entry_id: number | null;
-    anime_id: number | null;
-    anime_title: string;
-    poster_url: string | null;
-    episode_number: number | null;
-    text: string;
-    date: string;
-  }[];
-  favoriteCharacters: {
-    source: string;
-    entry_id: number | null;
-    anime_id: number | null;
-    anime_title: string;
-    poster_url: string | null;
-    character: string;
-    date: string;
-  }[];
-  milestones: {
-    id: number;
-    title: string;
-    anime_id: number | null;
-    anime_title: string | null;
-    poster_url: string | null;
-    entry_type: string;
-    rating: number | null;
-    date: string;
-    snippet: string;
-  }[];
-  moodHighlights: { mood: string; count: number }[];
-  totalDiaryEntries: number;
-}
-
-export interface YearlyRetrospectiveResponse {
-  year: number;
-  completedCount: number;
-  episodesWatched: number;
-  estimatedHours: number;
-  topGenre: string | null;
-  topAnime: { id: number; title: string; poster_url: string | null; personal_rating: number | null; tier: TierKey | null }[];
-  journalCount: number;
-  highlights: { id: number; anime_title: string | null; title: string; favorite_scene: string; favorite_character: string; mood_tag: string; has_spoiler: boolean }[];
 }
 
 export interface CompareAnimeResponse {
@@ -1619,66 +1543,6 @@ export interface PluginLogItem {
   message: string;
   meta: Record<string, unknown>;
   created_at: string;
-}
-
-export interface AutomationRule {
-  type: string;
-  operator: string;
-  value: unknown;
-}
-
-export interface AutomationAction {
-  type: string;
-  config: Record<string, unknown>;
-}
-
-export interface AutomationWorkflowItem {
-  id: number;
-  user_id: number;
-  name: string;
-  description: string;
-  enabled: boolean;
-  is_draft: boolean;
-  trigger_type: string;
-  trigger_config: Record<string, unknown>;
-  conditions: { combinator: 'AND' | 'OR'; rules: AutomationRule[] };
-  actions: AutomationAction[];
-  graph: Record<string, unknown>;
-  cooldown_sec: number;
-  run_count: number;
-  last_run_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface AutomationExecutionItem {
-  id: number;
-  workflow_id: number;
-  workflow_name: string;
-  trigger_event: string;
-  event_id: string;
-  status: string;
-  depth: number;
-  matched_conditions: boolean;
-  actions_log: { type: string; ok: boolean; simulated?: boolean; detail?: string; error?: string }[];
-  error: string | null;
-  duration_ms: number;
-  created_at: string;
-}
-
-export interface AutomationMetaResponse {
-  triggers: { id: string; label: string; category: string; description: string }[];
-  conditions: { id: string; label: string; operators: string[]; valueType: string; options?: string[] }[];
-  actions: { id: string; label: string; requiresPermission: string; params: string[] }[];
-  templates: {
-    key: string;
-    name: string;
-    description: string;
-    trigger_type: string;
-    conditions: { combinator: 'AND' | 'OR'; rules: AutomationRule[] };
-    actions: AutomationAction[];
-    cooldown_sec: number;
-  }[];
 }
 
 

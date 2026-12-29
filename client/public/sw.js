@@ -1,7 +1,8 @@
-const CACHE_NAME = 'moonlit-anime-shell-v21-cinema-pwa';
+const CACHE_NAME = 'moonlit-anime-shell-v22-cinema-glass';
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  // Never call self.skipWaiting() unconditionally here — wait for explicit user consent via SKIP_WAITING
+  // so an active session with unsaved notes or tier edits is never disrupted silently.
   event.waitUntil(
     caches
       .open(CACHE_NAME)
@@ -21,6 +22,12 @@ self.addEventListener('install', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
@@ -28,6 +35,18 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'moonlit-offline-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: false }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'SYNC_OFFLINE_QUEUE' });
+        }
+      })
+    );
+  }
 });
 
 self.addEventListener('fetch', (event) => {

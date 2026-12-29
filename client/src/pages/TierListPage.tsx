@@ -95,8 +95,9 @@ export function TierListPage({
   const [trayCollapsed, setTrayCollapsed] = useState(false);
   const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
 
-  // Undo history
+  // Undo history & persistence feedback
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Modals
   const [exportPngOpen, setExportPngOpen] = useState(false);
@@ -196,6 +197,7 @@ export function TierListPage({
       const normalizedBeforeId = beforeAnimeId && beforeAnimeId !== anime.id ? beforeAnimeId : null;
       const send = async () => {
         try {
+          setSaveError(null);
           const res = await api.moveTier(anime.id, targetTier, normalizedBeforeId);
           if (seq === moveSeqRef.current) {
             updateData((prev) => (prev ? { ...prev, board: res.board, summary: res.summary } : prev));
@@ -215,8 +217,13 @@ export function TierListPage({
               undoMove
             );
           }
-        } catch {
+        } catch (err) {
           if (seq === moveSeqRef.current) {
+            setSaveError(
+              err instanceof Error
+                ? `Could not save tier change: ${err.message}. Board restored.`
+                : 'Could not save tier change. Board restored.'
+            );
             await load();
             onTierChanged();
           }
@@ -526,8 +533,26 @@ export function TierListPage({
         </div>
       </div>
 
+      {/* Persistence Error Alert */}
+      {saveError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-3xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-xs text-rose-200"
+        >
+          <span>{saveError}</span>
+          <button
+            type="button"
+            onClick={() => setSaveError(null)}
+            aria-label="Dismiss error"
+            className="rounded-full p-1 hover:bg-white/10"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Collapsible S-Tier Taste DNA */}
-      <details className="group rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] px-4 py-3.5 sm:px-5">
+      <details className="ac-surface-card group px-4 py-3.5 sm:px-5">
         <summary className="flex min-h-[40px] cursor-pointer list-none items-center justify-between text-xs font-bold text-white">
           <span className="inline-flex items-center gap-2">
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
@@ -631,10 +656,10 @@ export function TierListPage({
                   setDragItem(null);
                 }
               }}
-              className={`flex flex-col overflow-hidden rounded-[22px] border transition-colors duration-100 sm:min-h-[118px] sm:flex-row ${
+              className={`flex flex-col overflow-hidden rounded-3xl border transition-colors duration-100 sm:min-h-[118px] sm:flex-row ${
                 isDropTarget
                   ? `border-violet-400 bg-violet-500/15 ring-2 ${meta.ring}`
-                  : 'border-white/[0.08] bg-[#0B0D1C]'
+                  : 'border-white/[0.09] bg-surface/90 shadow-glass'
               }`}
             >
               {/* Tier Header */}
@@ -797,7 +822,7 @@ export function TierListPage({
           <button
             type="button"
             onClick={() => setMobileTrayOpen(true)}
-            className="ac-press inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#121726]/96 px-5 py-3 text-xs font-bold text-white shadow-2xl shadow-black/70"
+            className="ac-floating-dock ac-press inline-flex items-center gap-2 rounded-full border border-white/15 px-5 py-3 text-xs font-bold text-white"
           >
             <Layers className="h-4 w-4 text-violet-400" />
             <span>Unranked Tray</span>

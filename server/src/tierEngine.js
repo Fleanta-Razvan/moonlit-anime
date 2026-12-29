@@ -621,8 +621,15 @@ export async function buildDiscoverAndQueue(allAnime, dealbreakers, moodOverride
   );
 
   const hiddenNoDub = queueAll.filter((a) => a.hidden_by_dub_rule);
+  const DISMISSED_FEEDBACK = new Set(['hide', 'already_watched', 'not_interested', 'not_my_taste']);
   const eligibleRaw = queueAll
-    .filter((a) => !a.hidden_by_dub_rule)
+    .filter((a) => {
+      if (a.hidden_by_dub_rule) return false;
+      const exp = a.recommendation_explanation;
+      if (exp?.hidden) return false;
+      if (exp?.user_feedback && DISMISSED_FEEDBACK.has(exp.user_feedback)) return false;
+      return true;
+    })
     .sort((a, b) => {
       const aSkip = a.skipped_at ? new Date(a.skipped_at).getTime() : 0;
       const bSkip = b.skipped_at ? new Date(b.skipped_at).getTime() : 0;

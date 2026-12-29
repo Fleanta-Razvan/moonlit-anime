@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { WifiOff, RefreshCw } from 'lucide-react';
+import { WifiOff, RefreshCw, Download, Sparkles, X } from 'lucide-react';
 import { api, updateAnimeOfflineSafe } from './api';
 import type { AuthStatus, DiscoverResponse, ScoredAnime, TierKey, WatchStatus, WatchlistResponse } from './types';
 import { useSwrCache, invalidateCache } from './hooks/useSwrCache';
+import { usePwa } from './hooks/usePwa';
 import {
   flushOfflineQueue,
   listOfflineMutations,
@@ -23,7 +24,6 @@ const AccountCenterPage = lazy(() => import('./pages/AccountCenterPage').then((m
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 const MediaCenterPage = lazy(() => import('./pages/MediaCenterPage').then((m) => ({ default: m.MediaCenterPage })));
 const SocialPage = lazy(() => import('./pages/SocialPage').then((m) => ({ default: m.SocialPage })));
-const AutomationsPage = lazy(() => import('./pages/AutomationsPage').then((m) => ({ default: m.AutomationsPage })));
 const CommandMenu = lazy(() => import('./components/CommandMenu').then((m) => ({ default: m.CommandMenu })));
 const DropModal = lazy(() => import('./components/DropModal').then((m) => ({ default: m.DropModal })));
 const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then((m) => ({ default: m.AnimeDetailModal })));
@@ -54,7 +54,6 @@ function readInitialTab(): NavTab {
     hash === 'media' ||
     hash === 'insights' ||
     hash === 'social' ||
-    hash === 'automations' ||
     hash === 'add' ||
     hash === 'discover' ||
     hash === 'account'
@@ -131,15 +130,15 @@ export default function App() {
 
     // Sync native iOS/Android PWA status bar color to match the active surface theme
     const themeColorMap: Record<string, string> = {
-      midnight: '#060711',
-      obsidian: '#000000',
-      aurora: '#04141A',
-      slate: '#10151F',
-      light: '#F5F7FC',
+      midnight: '#070812',
+      obsidian: '#020205',
+      aurora: '#04131A',
+      slate: '#0F141E',
+      light: '#F4F6FC',
     };
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', themeColorMap[theme] || '#060711');
+      metaTheme.setAttribute('content', themeColorMap[theme] || '#070812');
     }
   }, [appearance, showLiveDownloads]);
 
@@ -308,12 +307,20 @@ export default function App() {
     }
   }, [syncingOffline, activeUid, triggerRefresh, pushToast, checkAuth]);
 
+  const pwa = usePwa({
+    onBackgroundSync: () => {
+      if (activeUid) syncOfflineQueueNow();
+    },
+  });
+
   useEffect(() => {
     setActiveOfflineUser(activeUid);
     setPendingOfflineCount(activeUid ? listOfflineMutations(activeUid).length : 0);
 
     const unsub = subscribeOfflineState(() => {
-      setPendingOfflineCount(activeUid ? listOfflineMutations(activeUid).length : 0);
+      const cnt = activeUid ? listOfflineMutations(activeUid).length : 0;
+      setPendingOfflineCount(cnt);
+      if (cnt > 0) pwa.requestBackgroundSync();
     });
     const onOnline = () => {
       setIsOnline(true);
@@ -788,28 +795,76 @@ export default function App() {
         }}
       />
 
-      {/* Offline PWA & Pending Sync Banner (fixed overlay so it never breaks Discover hero flow) */}
-      {(!isOnline || pendingOfflineCount > 0) && (
-        <div className="top-filter-drawer pointer-events-none fixed inset-x-3 z-[32] mx-auto max-w-5xl sm:inset-x-6">
-          <div className="ac-glass-heavy pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/25 px-4 py-2 text-xs text-amber-100 shadow-lg">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <WifiOff className="h-3.5 w-3.5 text-amber-300" />
-              {!isOnline
-                ? `Offline mode — cached library${pendingOfflineCount > 0 ? ` · ${pendingOfflineCount} queued` : ''}`
-                : `${pendingOfflineCount} offline change(s) ready to sync`}
-            </span>
-            {isOnline && pendingOfflineCount > 0 && (
+      {/* Offline PWA, Safe Service Worker Update & Install Banners (fixed overlays, zero layout shift) */}
+      {(!isOnline || pendingOfflineCount > 0 || pwa.updateAvailable || pwa.showInstallPrompt) && (
+        <div className="top-filter-drawer pointer-events-none fixed inset-x-3 z-[32] mx-auto max-w-5xl space-y-2 sm:inset-x-6">
+          {(!isOnline || pendingOfflineCount > 0) && (
+            <div className="ac-glass-heavy pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-full border border-amber-400/30 px-4 py-2 text-xs text-amber-100 shadow-floating">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <WifiOff className="h-3.5 w-3.5 text-amber-300" />
+                {!isOnline
+                  ? `Offline mode — cached library${pendingOfflineCount > 0 ? ` · ${pendingOfflineCount} queued` : ''}`
+                  : `${pendingOfflineCount} offline change(s) ready to sync`}
+              </span>
+              {isOnline && pendingOfflineCount > 0 && (
+                <button
+                  type="button"
+                  onClick={syncOfflineQueueNow}
+                  disabled={syncingOffline}
+                  className="ac-press inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-400/30"
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncingOffline ? 'animate-spin' : ''}`} />
+                  {syncingOffline ? 'Syncing…' : 'Sync now'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {pwa.updateAvailable && (
+            <div className="ac-glass-heavy pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-full border border-violet-400/35 px-4 py-2 text-xs text-violet-100 shadow-floating">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                A new version of Moonlit Anime is ready. Reload when your edits are saved.
+              </span>
               <button
                 type="button"
-                onClick={syncOfflineQueueNow}
-                disabled={syncingOffline}
-                className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 font-medium text-amber-100 hover:bg-amber-400/30"
+                onClick={pwa.applyUpdate}
+                className="ac-press inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3.5 py-1 text-xs font-bold text-white hover:bg-violet-400"
               >
-                <RefreshCw className={`h-3 w-3 ${syncingOffline ? 'animate-spin' : ''}`} />
-                {syncingOffline ? 'Syncing…' : 'Sync now'}
+                <RefreshCw className="h-3 w-3" /> Reload now
               </button>
-            )}
-          </div>
+            </div>
+          )}
+
+          {!pwa.updateAvailable && pwa.showInstallPrompt && isOnline && pendingOfflineCount === 0 && (
+            <div className="ac-glass-heavy pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-full border border-white/[0.14] px-4 py-2 text-xs text-slate-200 shadow-floating">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Download className="h-3.5 w-3.5 text-violet-300" />
+                {pwa.canInstall
+                  ? 'Install Moonlit Anime for a full-screen app experience.'
+                  : 'Install on iOS: tap Share → Add to Home Screen.'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {pwa.canInstall && (
+                  <button
+                    type="button"
+                    onClick={pwa.triggerInstall}
+                    className="ac-press rounded-full bg-violet-500 px-3.5 py-1 text-xs font-bold text-white hover:bg-violet-400"
+                  >
+                    Install
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={pwa.dismissInstallBanner}
+                  aria-label="Dismiss install banner"
+                  className="ac-press flex h-7 w-7 items-center justify-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -887,10 +942,6 @@ export default function App() {
               libraryItems={fullLibraryItems}
               onRefreshLibrary={triggerRefresh}
             />
-          )}
-
-          {activeTab === 'automations' && (
-            <AutomationsPage libraryItems={fullLibraryItems} />
           )}
 
           {activeTab === 'add' && (

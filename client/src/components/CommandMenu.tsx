@@ -333,8 +333,8 @@ export function CommandMenu({
       {
         id: 'nav-insights',
         section: 'Navigate',
-        label: 'Insights, Journal & Compare',
-        subtitle: 'Viewing analytics, goals, spoiler-aware journal & side-by-side compare',
+        label: 'Insights & Compare',
+        subtitle: 'Viewing analytics, goals & side-by-side anime comparison',
         shortcut: '5',
         icon: BarChart3,
         run: () => {

@@ -141,17 +141,21 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
 
   const handleSaveRec = async (rec: OnboardingRecItem, status: 'wishlist' | 'completed') => {
     try {
-      await api.addFranchiseNode(
-        {
+      try {
+        await api.addAnime({
           anilist_id: rec.anilist_id,
           title: rec.title,
-          format: rec.format,
-          year: rec.release_year,
-          episodes: rec.episodes_total,
+          format: rec.format || 'TV',
+          release_year: rec.release_year,
+          episodes_total: rec.episodes_total,
           poster_url: rec.poster_url,
-        },
-        status
-      );
+          watch_status: status,
+        });
+      } catch (addErr) {
+        // Ignore duplicate (already in library)
+        const msg = addErr instanceof Error ? addErr.message : '';
+        if (!/already in your library/i.test(msg)) throw addErr;
+      }
       setSavedRecIds((prev) => new Set(prev).add(rec.anilist_id));
       await api.submitRecommendationFeedback({
         anilist_id: rec.anilist_id,

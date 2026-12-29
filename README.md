@@ -19,7 +19,7 @@
 
 ![Tonight's Pick on the Discover screen](docs/screenshots/discover.png)
 
-Moonlit Anime is an all-in-one self-hosted anime platform built for enthusiasts and homelab owners. It runs out of the box with **zero external API keys required** (SQLite default, optional PostgreSQL 16) and unifies **local ONNX semantic recommendations that actually read your positive & negative notes**, a **9-tab Media Center** for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr, Prowlarr, Bazarr, Seerr & qBittorrent**, canonical split-cour/OVA episode mapping, direct inline episode ratings, custom weighted rubrics, a spoiler-aware anime journal, side-by-side comparisons, lossless `v7.0` data portability, and an account-isolated offline-capable PWA.
+Moonlit Anime is an all-in-one self-hosted anime platform built for enthusiasts and homelab owners. It runs out of the box with **zero external API keys required** (SQLite default, optional PostgreSQL 16) and unifies **local ONNX semantic recommendations that actually read your positive & negative notes**, a **9-tab Media Center** for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr, Prowlarr, Bazarr, Seerr & qBittorrent**, canonical split-cour/OVA episode mapping, direct inline episode ratings, custom weighted rubrics, autosaved personal anime notes, side-by-side comparisons, lossless `v7.0` data portability, and an account-isolated offline-capable Cinematic Glass PWA.
 
 <sub>Anime metadata and artwork in screenshots come from AniList/Jikan and belong to their respective owners. Media server & download screenshots use local synthetic mock services — no personal homelab data is shown.</sub>
 
@@ -32,7 +32,7 @@ Moonlit Anime is an all-in-one self-hosted anime platform built for enthusiasts 
 | **Local AI Recommendations** | Local 384-dim ONNX (`all-MiniLM-L6-v2`) + note-aware positive/negative signal extraction, negation detection, natural-language mood search & learning feedback loop | Genre/popularity filters or paid external LLM keys |
 | **Unified Homelab Media Center** | Dedicated 9-tab control plane for multi-instance **Plex, Jellyfin, Emby, Sonarr, Radarr** + optional **Prowlarr, Bazarr, Seerr & qBittorrent** with **10-state canonical availability** | Separate tools or basic single-server scrobbling |
 | **Anime-Aware Acquisition** | Split-cour/OVA/Season 0 TVDB mapping, fansub/Dual-Audio/HDR release scoring, auto-select grab, live Watchlist download progress & cutoff upgrades | Generic TV episode numbers that break on split cours |
-| **Ratings, Notes & Rewatches** | Direct inline 1–10 episode rating on Overview, custom weighted rubrics (missing criteria never count as 0), autosaved General + Episode-linked spoiler journal, independent rewatch sessions | Single overall score and one flat comment box |
+| **Ratings, Notes & Rewatches** | Direct inline 1–10 episode rating on Overview, custom weighted rubrics (missing criteria never count as 0), autosaved personal anime notes that directly feed recommendations, independent rewatch sessions | Single overall score and one flat comment box |
 | **Data Portability & Backups** | Lossless `v7.0` JSON round-trip (zero secrets exported), 10-file CSV ZIP, 7+ tracker importers, **Custom CSV Column Mapper** with per-conflict overrides, atomic rollback & AES-256-GCM snapshots | Basic CSV/MAL import with silent overwrites |
 | **Security & Multi-User Isolation** | Pinned-DNS SSRF (`safeRequest.js`), cross-account visibility policies, personal vs admin global mappings, DB-backed auth rate limits, crash-safe AES-256-GCM key rotation & account-isolated PWA offline queues | Single-user assumptions or unpinned outbound fetches |
 
@@ -47,12 +47,12 @@ Monitor all connected homelab servers, live API latency, active Plex/Jellyfin pl
 
 ![Media Center Downloads — Live Sonarr/Radarr Queue, qBittorrent Torrents & Import History](docs/screenshots/media-downloads.png)
 
-### Redesigned Editorial Overview, Direct Inline Episode Rating & Unified Notes
-Rate episodes 1–10 directly from the Overview progress card without switching tabs (optimistic updates with rollback and quick *"Note Ep X"* jump), and keep General Anime Notes (with autosave & unsaved-change protection) cleanly separated from your episode-linked spoiler-aware watch log.
+### Redesigned Cinematic Overview, Direct Inline Episode Rating & Autosaved Personal Notes
+Rate episodes 1–10 directly from the Overview progress card without switching tabs (optimistic updates with rollback), and capture structured personal anime notes (with autosave & unsaved-change protection) that directly train your local taste profile.
 
-| Editorial Overview & Direct Inline Episode Rating | Unified Notes & Episode Journal |
+| Editorial Overview & Direct Inline Episode Rating | Autosaved Personal Notes |
 | :---: | :---: |
-| ![Anime Detail Overview with Direct Inline Episode Rating Popover](docs/screenshots/details-overview.png) | ![Anime Detail Notes Tab with General Notes and Episode Log](docs/screenshots/details-notes.png) |
+| ![Anime Detail Overview with Direct Inline Episode Rating Popover](docs/screenshots/details-overview.png) | ![Anime Detail Notes Tab with Personal Notes](docs/screenshots/details-notes.png) |
 
 ### Insights Hub — Real Viewing Analytics, Completion Goals & Side-by-Side Compare
 Explore real watch hours, streaks, genre/tier breakdowns, and progress-tracked yearly goals — or compare any two anime from your full library using searchable poster dropdowns (`MoonlitSelect`) across weighted sub-rating deltas, shared DNA, and personal notes.

@@ -30,6 +30,7 @@ import {
   createOriginGuardMiddleware,
   recoverPendingKeyRotation,
 } from './security.js';
+import { safeRequest } from './safeRequest.js';
 import {
   hashPassword,
   verifyPassword,
@@ -93,7 +94,6 @@ import { registerV5Routes } from './routes/v5Routes.js';
 import { registerV6Routes } from './routes/v6Routes.js';
 import { registerMediaCenterRoutes } from './routes/mediaCenterRoutes.js';
 import { registerExpansionRoutes } from './routes/expansionRoutes.js';
-import { initAutomationEngine } from './automations/engine.js';
 import { initPluginRuntime } from './plugins/manager.js';
 import { emitAppEvent, APP_EVENTS } from './events/bus.js';
 import { invalidateAnalyticsCache } from './analytics.js';
@@ -156,7 +156,7 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
   );
   next();
 });
@@ -411,7 +411,48 @@ app.get('/api/discover', requireAuth, async (req, res, next) => {
       genreParam,
       req.user.id
     );
-    const continueWatching = data.rankedQueue.filter((a) => a.watch_status === 'watching').slice(0, 6);
+
+    // Priority 1: Continue Watching directly from all actively watching shows, sorted by most recently updated
+    const scoredById = new Map((data.scoredAll || []).map((a) => [a.id, a]));
+    const continueWatching = allAnime
+      .filter((a) => a.watch_status === 'watching')
+      .sort((a, b) => Date.parse(b.updated_at || b.date_added || 0) - Date.parse(a.updated_at || a.date_added || 0))
+      .slice(0, 10)
+      .map((a) => scoredById.get(a.id) || a);
+
+    // Priority 2: Fast O(N) Anime Statistics summary for Home screen without an extra waterfall request
+    let episodesWatched = 0;
+    let totalMinutes = 0;
+    let ratingSum = 0;
+    let ratingCount = 0;
+    let completedCount = 0;
+    let watchingCount = 0;
+    let wishlistCount = 0;
+    let onHoldCount = 0;
+    let droppedCount = 0;
+    let rankedCount = 0;
+    for (const a of allAnime) {
+      const eps = Number(a.episodes_watched || 0);
+      episodesWatched += eps;
+      totalMinutes += eps * (Number(a.runtime_min) > 0 ? Number(a.runtime_min) : 24);
+      const effScore =
+        a.weighted_score !== null && a.weighted_score !== undefined
+          ? (Number(a.weighted_score) / Math.max(1, Number(a.weighted_score_scale || 10))) * 10
+          : a.personal_rating !== null && a.personal_rating !== undefined
+          ? Number(a.personal_rating)
+          : null;
+      if (effScore !== null && Number.isFinite(effScore) && effScore > 0) {
+        ratingSum += effScore;
+        ratingCount += 1;
+      }
+      if (a.tier) rankedCount += 1;
+      if (a.watch_status === 'completed') completedCount += 1;
+      else if (a.watch_status === 'watching') watchingCount += 1;
+      else if (a.watch_status === 'wishlist') wishlistCount += 1;
+      else if (a.watch_status === 'on_hold') onHoldCount += 1;
+      else if (a.watch_status === 'dropped') droppedCount += 1;
+    }
+
     res.json({
       mood: data.mood,
       activeGenre: data.activeGenre,
@@ -423,6 +464,19 @@ app.get('/api/discover', requireAuth, async (req, res, next) => {
       tonightsPick: data.tonightsPick,
       alternatives: data.alternatives,
       continueWatching,
+      quickStats: {
+        totalLibrary: allAnime.length,
+        watching: watchingCount,
+        completed: completedCount,
+        wishlist: wishlistCount,
+        onHold: onHoldCount,
+        dropped: droppedCount,
+        episodesWatched,
+        watchHours: Number((totalMinutes / 60).toFixed(1)),
+        avgRating: ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(1)) : null,
+        rankedCount,
+        sTierCount: Number(data.tierSummary?.counts?.S || 0),
+      },
       tierSummary: data.tierSummary,
       counts: data.counts,
     });
@@ -1703,19 +1757,22 @@ app.get('/api/image-proxy', requireAuth, async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(rawUrl, {
-      headers: { 'User-Agent': 'MoonlitAnime/5.0' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
+    const upstream = await safeRequest(parsed.toString(), {
+      fieldName: 'image_proxy_url',
+      method: 'GET',
+      headers: { 'User-Agent': 'MoonlitAnime/5.0', Accept: 'image/*,*/*;q=0.8' },
+      timeoutMs: 10000,
+      maxRedirects: 0,
+      maxBytes: IMAGE_PROXY_MAX_BYTES,
+      ssrfOptions: { allowPrivate: false },
+      rawBuffer: true,
     });
-    if (!upstream.ok) return res.status(502).send('Upstream error');
-    const contentType = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (upstream.status < 200 || upstream.status >= 300) return res.status(502).send('Upstream error');
+    const contentType = String(upstream.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!contentType.startsWith('image/')) {
       return res.status(415).send('Upstream response is not an image');
     }
-    const contentLength = Number(upstream.headers.get('content-length') || 0);
-    if (contentLength > IMAGE_PROXY_MAX_BYTES) return res.status(413).send('Image too large');
-    const buf = Buffer.from(await upstream.arrayBuffer());
+    const buf = upstream.buffer || Buffer.alloc(0);
     if (buf.length > IMAGE_PROXY_MAX_BYTES) return res.status(413).send('Image too large');
     if (imageMemCache.size >= IMAGE_PROXY_CACHE_LIMIT) {
       const oldestKey = imageMemCache.keys().next().value;
@@ -1725,7 +1782,11 @@ app.get('/api/image-proxy', requireAuth, async (req, res) => {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.send(buf);
-  } catch {
+  } catch (err) {
+    if (/exceeds/i.test(String(err?.message || ''))) return res.status(413).send('Image too large');
+    if (/private|blocked|not allowed/i.test(String(err?.message || ''))) {
+      return res.status(403).send('Blocked upstream address');
+    }
     return res.status(502).send('Proxy fetch failed');
   }
 });
@@ -2395,14 +2456,13 @@ app.post('/api/notifications/test', requireAdmin, async (_req, res, next) => {
 // Register all v5 platform routes (Profile, Avatars, Jobs, Mapping, Jellyfin, Sonarr/Radarr Acquisition, Sub-Ratings, Rewatches, AI Taste Profile, Feedback, Importers, Lossless Export)
 registerV5Routes(app);
 
-// Register all v6 evolution routes (Emby, Multi-Instance, Security, Backups, Lists, Bulk, Goals, Relations, NL Discovery, Analytics, Journal, Comparison)
+// Register all v6 evolution routes (Emby, Multi-Instance, Security, Backups, Lists, Bulk, Goals, Relations, NL Discovery, Analytics, Comparison)
 registerV6Routes(app);
 
 // Register Media Center & Unified Media Integration routes (7-State Availability, Multi-Instance Health, Bulk/Franchise Arr, Quality Upgrades, Optional Extras)
 registerMediaCenterRoutes(app);
 
-// Initialize Event-Driven Automation Engine & Controlled Plugin Runtime + Register Expansion Routes (Onboarding, Social, Shared Lists, Plugins, Automations)
-initAutomationEngine();
+// Initialize Controlled Plugin Runtime + Register Expansion Routes (Onboarding, Social, Shared Lists, Plugins)
 initPluginRuntime();
 registerExpansionRoutes(app);
 

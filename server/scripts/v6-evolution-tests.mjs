@@ -821,46 +821,20 @@ async function main() {
     assert.strictEqual(integRes.json.foreignKeyViolations, 0);
     logPass(13, 'AES-256-GCM encrypted backup, SHA-256 verify, passphrase check, restore & DB integrity verified');
 
-    // #14 Analytics, Spoiler-Aware Journal, Retrospective & Side-by-Side Comparison
+    // #14 Analytics, Side-by-Side Comparison & Removed Diary Endpoints Verified 404
     const anRes = await admin.req('GET', '/api/analytics');
     assert.strictEqual(anRes.status, 200);
     assert.ok(anRes.json.overview.totalAnime >= 4);
     assert.ok(anRes.json.overview.totalEpisodesWatched > 0);
 
-    await admin.req('POST', '/api/journal', {
-      body: {
-        anime_id: horimiyaId,
-        episode_number: 7,
-        title: 'Heartwarming moment',
-        body: 'Loved how natural their dialogue felt in this episode.',
-        mood_tag: 'cozy',
-        has_spoiler: false,
-      },
-    });
-    await admin.req('POST', '/api/journal', {
-      body: {
-        anime_id: horimiyaId,
-        episode_number: 13,
-        title: 'Graduation finale spoiler',
-        body: 'The final graduation rooftop reflection wrapped everything up.',
-        has_spoiler: true,
-      },
-    });
-
-    const jNoSpoiler = await admin.req('GET', '/api/journal?includeSpoilers=false');
-    assert.strictEqual(jNoSpoiler.json.entries.length, 1, 'Spoiler filter did not exclude spoiler entry');
-    const jSearch = await admin.req('GET', '/api/journal?search=dialogue');
-    assert.strictEqual(jSearch.json.entries.length, 1);
-
-    const retroRes = await admin.req('GET', `/api/journal/retrospective?year=${new Date().getFullYear()}`);
-    assert.strictEqual(retroRes.status, 200);
-    assert.ok(retroRes.json.journalCount >= 2);
+    const removedJournal = await admin.req('GET', '/api/journal');
+    assert.strictEqual(removedJournal.status, 404, 'Removed personal diary endpoint must return 404');
 
     const cmpRes = await admin.req('GET', `/api/compare?a=${horimiyaId}&b=${frierenId}`);
     assert.strictEqual(cmpRes.status, 200);
     assert.ok(typeof cmpRes.json.compatibilityPct === 'number');
     assert.ok(cmpRes.json.verdict.length > 0);
-    logPass(14, 'Analytics, spoiler-aware journal, yearly retrospective & side-by-side comparison verified');
+    logPass(14, 'Analytics, side-by-side comparison & removed diary 404 verified');
 
     // #15 Job Manual Retry & Cancel + Account Deletion & Last-Admin Guard
     const jobRow = rawDb

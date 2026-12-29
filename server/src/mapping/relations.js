@@ -405,14 +405,6 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
         watch_status: s.watch_status || 'not_in_library',
       })),
     },
-    graph: {
-      rootId: rootKey,
-      nodes: [...nodesMap.values()],
-      edges: edgesList,
-      truncated,
-      maxNodes: MAX_GRAPH_NODES,
-      cycleCount,
-    },
     groups: {
       prequels,
       sequels,
@@ -421,95 +413,6 @@ export async function buildAnimeRelationshipGraph(userId, anime, { forceRefresh 
     },
     relations: annotated,
   };
-}
-
-/**
- * Expands relations for any AniList node inside the interactive graph (cached via AniList SWR).
- */
-export async function expandFranchiseNode(userId, anilistId, { forceRefresh = false } = {}) {
-  const idNum = Number(anilistId);
-  if (!Number.isFinite(idNum) || idNum <= 0) throw new Error('Valid AniList ID is required.');
-  const { relations } = await fetchAndStoreAnimeRelations(idNum, { forceRefresh });
-  const userLibrary = await getAllAnimeForUser(userId);
-  const byAniList = new Map(userLibrary.filter((a) => a.anilist_id).map((a) => [Number(a.anilist_id), a]));
-
-  const nodes = [];
-  const edges = [];
-  for (const e of relations || []) {
-    const tid = Number(e.target_anilist_id);
-    if (!tid) continue;
-    const inLib = byAniList.get(tid) || null;
-    nodes.push({
-      id: `al:${tid}`,
-      anilist_id: tid,
-      title: e.target_title,
-      format: e.target_format || 'TV',
-      year: e.target_year ? Number(e.target_year) : null,
-      episodes: e.target_episodes ? Number(e.target_episodes) : null,
-      poster_url: e.target_poster_url || null,
-      status: e.target_status || 'UNKNOWN',
-      in_library: Boolean(inLib),
-      local_anime_id: inLib?.id || null,
-      watch_status: inLib?.watch_status || null,
-      tier: inLib?.tier || null,
-      is_root: false,
-      provider: 'anilist',
-    });
-    edges.push({
-      id: `al:${idNum}->al:${tid}:${e.relation_type}`,
-      source: `al:${idNum}`,
-      target: `al:${tid}`,
-      relation_type: e.relation_type,
-      relation_label: RELATION_LABELS[e.relation_type] || e.relation_type,
-      provider: 'anilist',
-    });
-  }
-  return { sourceId: `al:${idNum}`, nodes, edges };
-}
-
-/**
- * Adds a related franchise node directly to the user's watchlist (idempotent — returns existing if already present).
- */
-export async function addRelatedNodeToLibrary(userId, node, { watchStatus = 'wishlist' } = {}) {
-  const title = String(node?.title || '').trim();
-  const alId = node?.anilist_id ? Number(node.anilist_id) : null;
-  if (!title) throw new Error('Anime title is required.');
-
-  if (alId) {
-    const existing = await db.get('SELECT id, title, watch_status FROM anime WHERE user_id = ? AND anilist_id = ? LIMIT 1', userId, alId);
-    if (existing) {
-      if (watchStatus === 'completed' && existing.watch_status !== 'completed') {
-        await db.run(
-          `UPDATE anime SET watch_status = 'completed', date_completed = COALESCE(date_completed, datetime('now')), updated_at = datetime('now') WHERE id = ?`,
-          existing.id
-        );
-      }
-      return { ok: true, alreadyExisted: true, animeId: Number(existing.id) };
-    }
-  }
-
-  const allowedStatus = ['wishlist', 'watching', 'completed', 'on_hold'].includes(watchStatus) ? watchStatus : 'wishlist';
-  const epsTotal = node?.episodes ? Number(node.episodes) : null;
-  const epsWatched = allowedStatus === 'completed' && epsTotal ? epsTotal : 0;
-  const newId = await db.insertReturningId(
-    `INSERT INTO anime (
-       user_id, anilist_id, title, format, release_year, episodes_total, episodes_watched,
-       watch_status, poster_url, airing_status, date_added, date_completed
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)`,
-    userId,
-    alId,
-    title,
-    String(node?.format || 'TV').slice(0, 24),
-    node?.year ? Number(node.year) : null,
-    epsTotal,
-    epsWatched,
-    allowedStatus,
-    node?.poster_url || null,
-    String(node?.status || 'UNKNOWN').slice(0, 32),
-    allowedStatus === 'completed' ? new Date().toISOString() : null
-  );
-  const anime = await getAnimeByIdForUser(Number(newId), userId);
-  return { ok: true, created: true, alreadyExisted: false, animeId: Number(newId), anime };
 }
 
 /**

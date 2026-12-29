@@ -2,14 +2,13 @@
   "id": "/",
   "name": "Moonlit Anime",
   "short_name": "Moonlit",
-  "description": "Streaming-First Anime Watchlist Intelligence & Taste Engine",
+  "description": "Cinematic Anime Discovery, Taste Intelligence & Personal Media Tracking",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
-  "background_color": "#060711",
-  "theme_color": "#060711",
-  "orientation": "portrait-primary",
+  "background_color": "#070812",
+  "theme_color": "#070812",
   "icons": [
     {
       "src": "/icon-192.png",

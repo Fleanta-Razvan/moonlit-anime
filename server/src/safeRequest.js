@@ -81,7 +81,7 @@ function prepareBody(method, headers, body) {
   return { headers: out, payload };
 }
 
-function sendOnce(target, { method, headers, body, timeoutMs, allowInsecureTls, fieldName, ssrfOptions, maxBytes }) {
+function sendOnce(target, { method, headers, body, timeoutMs, allowInsecureTls, fieldName, ssrfOptions, maxBytes, rawBuffer = false }) {
   const prepared = prepareBody(method, headers, body);
   const transport = target.protocol === 'https:' ? https : http;
 
@@ -132,7 +132,12 @@ function sendOnce(target, { method, headers, body, timeoutMs, allowInsecureTls, 
               let buffer = Buffer.concat(chunks);
               const decode = decoders[String(res.headers['content-encoding'] || '').trim().toLowerCase()];
               if (decode && buffer.length) buffer = await decode(buffer, { maxOutputLength: maxBytes });
-              finish(resolve, { status: res.statusCode || 0, headers: res.headers, text: buffer.toString('utf8') });
+              finish(resolve, {
+                status: res.statusCode || 0,
+                headers: res.headers,
+                text: rawBuffer ? '' : buffer.toString('utf8'),
+                ...(rawBuffer ? { buffer } : {}),
+              });
             } catch (err) {
               fail(err.code === 'ERR_BUFFER_TOO_LARGE' ? tooLarge() : err);
             }
@@ -175,6 +180,7 @@ export async function safeRequest(
     maxRedirects = 3,
     maxBytes = DEFAULT_MAX_BYTES,
     ssrfOptions = {},
+    rawBuffer = false,
   } = {}
 ) {
   let target = new URL(validateOutboundUrl(url, fieldName, ssrfOptions));
@@ -192,6 +198,7 @@ export async function safeRequest(
       fieldName: hop ? `${fieldName} redirect` : fieldName,
       ssrfOptions,
       maxBytes,
+      rawBuffer,
     });
     const location = res.headers.location;
     if (!REDIRECT_STATUSES.has(res.status) || !location) return res;

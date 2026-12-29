@@ -38,7 +38,7 @@ interface Props {
  * - Desktop hover: gentle poster lift + bottom title/meta reveal + subtle `···` menu with Amazon Safe-Triangle Tier Submenu
  * - Mobile: pure 2:3 artwork + clean single-line title below
  */
-export function PosterCard({
+export const PosterCard = React.memo(function PosterCard({
   anime,
   activeDownload = null,
   onOpenDetail,
@@ -87,7 +87,7 @@ export function PosterCard({
       className={`ac-offscreen group relative flex flex-col ${menuOpen ? 'z-30' : 'z-0'} ${className}`}
     >
       {/* Pure 2:3 Poster Frame */}
-      <div className="ac-poster-card ac-squircle relative aspect-[2/3] w-full overflow-hidden rounded-[18px] bg-[#0D1022] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.48)]">
+      <div className="ac-poster-card ac-squircle ac-hero-dark relative aspect-[2/3] w-full overflow-hidden rounded-[22px] bg-[#0D1022] ring-1 ring-white/[0.09] shadow-glass">
         <button
           type="button"
           onClick={() => onOpenDetail(anime)}
@@ -361,4 +361,4 @@ export function PosterCard({
       </button>
     </article>
   );
-}
+});

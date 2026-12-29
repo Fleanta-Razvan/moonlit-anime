@@ -1831,7 +1831,7 @@ export async function getArrDownloadHistory({ service = 'all', instanceId = null
  * Detects quality upgrade candidates from Sonarr & Radarr cutoff-unmet endpoints
  * AND compares existing indexed media_availability resolution/codec against user preferences.
  */
-export async function detectQualityUpgrades(userId, { instanceId = null } = {}) {
+export async function detectQualityUpgrades(userId, { instanceId = null, isAdmin = false } = {}) {
   const settings = await getIntegrationSettings();
   const prefs = safeJsonParse(settings.arr_release_prefs, {});
   const userAnime = await getAllAnimeForUser(userId);
@@ -1857,10 +1857,11 @@ export async function detectQualityUpgrades(userId, { instanceId = null } = {}) 
             (rec.seriesId && Number(a.sonarr_series_id) === Number(rec.seriesId)) ||
             (rec.series?.tvdbId && Number(a.tvdb_id) === Number(rec.series.tvdbId))
         );
+        if (!isAdmin && !anime) continue;
         recommendations.push({
           service: 'sonarr',
           instanceId: inst.id,
-          instanceName: inst.name,
+          instanceName: isAdmin ? inst.name : '',
           animeId: anime?.id || null,
           animeTitle: anime?.title || rec.series?.title || 'Unknown Series',
           seasonNumber: rec.seasonNumber ?? 1,
@@ -1891,10 +1892,11 @@ export async function detectQualityUpgrades(userId, { instanceId = null } = {}) 
             Number(a.radarr_movie_id) === Number(rec.id) ||
             (rec.tmdbId && String(a.tmdb_id) === String(rec.tmdbId))
         );
+        if (!isAdmin && !anime) continue;
         recommendations.push({
           service: 'radarr',
           instanceId: inst.id,
-          instanceName: inst.name,
+          instanceName: isAdmin ? inst.name : '',
           animeId: anime?.id || null,
           animeTitle: anime?.title || rec.title || 'Unknown Movie',
           movieId: rec.id,

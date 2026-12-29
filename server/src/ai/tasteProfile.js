@@ -486,20 +486,27 @@ export function buildNuancedNoteProfile(
       .join('. ');
     if (!fbText) continue;
 
-    if (fb.feedback_type === 'excellent') {
+    if (fb.feedback_type === 'excellent' || fb.feedback_type === 'watched_enjoyed' || fb.feedback_type === 'more_like_this') {
       positiveNotes.push({
         animeId: fb.anime_id || null,
         title: `Liked Rec: ${fb.title}`,
         text: fbText,
-        weight: 1.35,
+        weight: fb.feedback_type === 'watched_enjoyed' ? 1.45 : 1.35,
         vector: computeDeterministicSemanticVector(fbText),
       });
-    } else if (fb.feedback_type === 'not_my_taste' || fb.feedback_type === 'wrong_reasons') {
+    } else if (
+      fb.feedback_type === 'not_my_taste' ||
+      fb.feedback_type === 'wrong_reasons' ||
+      fb.feedback_type === 'watched_disliked' ||
+      fb.feedback_type === 'not_interested' ||
+      fb.feedback_type === 'not_relevant' ||
+      fb.feedback_type === 'hide'
+    ) {
       negativeNotes.push({
         animeId: fb.anime_id || null,
         title: `Rejected Rec: ${fb.title}`,
         text: fbText,
-        weight: fb.feedback_type === 'not_my_taste' ? 1.45 : 1.2,
+        weight: fb.feedback_type === 'not_my_taste' || fb.feedback_type === 'watched_disliked' ? 1.45 : 1.2,
         vector: computeDeterministicSemanticVector(fbText),
       });
     }

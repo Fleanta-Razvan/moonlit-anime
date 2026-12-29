@@ -23,7 +23,7 @@ import { LiveDownloadsBar, useArrDownloadQueue } from '../components/LiveDownloa
 import { MoonlitSelect } from '../components/MoonlitSelect';
 
 type SortKey = 'match' | 'rating' | 'shortest' | 'plex' | 'alpha';
-type SegmentFilter = 'all' | 'watching' | 'wishlist' | 'on_hold' | 'completed' | 'hidden';
+type SegmentFilter = 'all' | 'watching' | 'completed' | 'wishlist' | 'on_hold' | 'dropped' | 'hidden';
 
 const PAGE_CHUNK_SIZE = 60;
 
@@ -295,14 +295,15 @@ export function WatchlistPage({
 
       {/* Segment Switcher + Bulk Select Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:gap-1">
+        <div className="no-scrollbar ac-glass inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-1 ring-1 ring-inset ring-white/[0.10] sm:gap-1">
           {(
             [
               { id: 'all' as const, label: 'All', count: data?.counts.eligibleQueue },
               { id: 'watching' as const, label: 'Watching', count: data?.counts.watching },
-              { id: 'wishlist' as const, label: 'Unwatched' },
+              { id: 'completed' as const, label: 'Completed', count: (data?.counts as Record<string, number | undefined>)?.completed },
+              { id: 'wishlist' as const, label: 'Planned', count: (data?.counts as Record<string, number | undefined>)?.wishlist },
               { id: 'on_hold' as const, label: 'Paused' },
-              { id: 'completed' as const, label: 'Completed' },
+              { id: 'dropped' as const, label: 'Dropped', count: (data?.counts as Record<string, number | undefined>)?.dropped },
               { id: 'hidden' as const, label: 'Hidden', count: data?.hiddenNoDubCount },
             ] as const
           ).map((seg) => {

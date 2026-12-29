@@ -138,7 +138,7 @@ export function SheetModal({
                   }
             }
             style={{ y: dragY }}
-            className={`modal-max-h relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[24px] border-t border-white/[0.12] bg-[#0B0D1C] shadow-[0_32px_90px_rgba(0,0,0,0.78)] outline-none sm:max-h-[88dvh] sm:rounded-[24px] sm:border sm:border-white/[0.10] ${panelClassName}`}
+            className={`modal-max-h ac-glass-heavy relative z-10 flex w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-[32px] border-t border-white/[0.14] shadow-floating outline-none sm:max-h-[88dvh] sm:rounded-[32px] sm:border sm:border-white/[0.12] ${panelClassName}`}
           >
             {/* Mobile Swipe Grab Handle — owns vertical drag without fighting inner scroll */}
             {showGrabHandle && (
