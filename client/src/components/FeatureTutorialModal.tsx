@@ -593,16 +593,17 @@ export function FeatureTutorialModal({
           />
         )}
 
-        {/* Top Progress Bar (transform scaleX = 100% GPU composited) */}
-        <div className="h-1 w-full overflow-hidden rounded-t-[24px] bg-white/[0.08]">
-          <div
-            className="h-full w-full origin-left bg-gradient-to-r from-violet-500 to-sky-400 transition-transform duration-150 ease-out"
-            style={{ transform: `scaleX(${pct / 100})` }}
-          />
-        </div>
+        <div className="overflow-hidden rounded-[23px] p-4 sm:p-5">
+          <div className="space-y-3">
+            {/* Inset Pill Progress Bar (fits cleanly inside the rounded card, never collides with corners or caret) */}
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full w-full origin-left rounded-full bg-gradient-to-r from-violet-500 to-sky-400 transition-transform duration-150 ease-out"
+                style={{ transform: `scaleX(${pct / 100})` }}
+              />
+            </div>
 
-        <div className="space-y-3 p-4 sm:p-5">
-          {/* Header Row */}
+            {/* Header Row */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-violet-500/20 text-violet-300 ring-1 ring-inset ring-violet-400/35">
@@ -702,6 +703,7 @@ export function FeatureTutorialModal({
                 </button>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>
