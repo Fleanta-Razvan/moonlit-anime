@@ -436,6 +436,32 @@
   --accent-900: 120 53 15;
   --accent-950: 69 26 3;
 }
+:root[data-accent='crimson'] {
+  --accent-50: 254 242 242;
+  --accent-100: 254 226 226;
+  --accent-200: 254 202 202;
+  --accent-300: 252 165 165;
+  --accent-400: 248 113 113;
+  --accent-500: 239 68 68;
+  --accent-600: 220 38 38;
+  --accent-700: 185 28 28;
+  --accent-800: 153 27 27;
+  --accent-900: 127 29 29;
+  --accent-950: 69 10 10;
+}
+:root[data-accent='indigo'] {
+  --accent-50: 238 242 255;
+  --accent-100: 224 231 255;
+  --accent-200: 199 210 254;
+  --accent-300: 165 180 252;
+  --accent-400: 129 140 248;
+  --accent-500: 99 102 241;
+  --accent-600: 79 70 229;
+  --accent-700: 67 56 202;
+  --accent-800: 55 48 163;
+  --accent-900: 49 46 129;
+  --accent-950: 30 27 75;
+}
 
 /* === Dark Surface Theme Variants === */
 :root[data-theme='obsidian'] {
@@ -461,6 +487,67 @@
   --bg-glass: rgba(23, 30, 45, 0.78);
   --bg-glass-heavy: rgba(20, 26, 39, 0.92);
   --bg-dock: rgba(24, 32, 48, 0.86);
+}
+:root[data-theme='sakura'] {
+  --bg-canvas-rgb: 19 9 22;
+  --bg-surface-rgb: 31 15 36;
+  --bg-elevated-rgb: 44 22 50;
+  --bg-glass: rgba(31, 15, 36, 0.78);
+  --bg-glass-heavy: rgba(25, 12, 30, 0.92);
+  --bg-dock: rgba(34, 16, 40, 0.86);
+}
+
+/* === Appearance Studio: Glass Blur, Corner Roundness, Ambient Glow & Motion Controls === */
+:root[data-glass='subtle'] .ac-glass,
+:root[data-glass='subtle'] .ac-glass-heavy,
+:root[data-glass='subtle'] .ac-floating-dock {
+  backdrop-filter: blur(8px) saturate(120%);
+  -webkit-backdrop-filter: blur(8px) saturate(120%);
+}
+:root[data-glass='frosted'] .ac-glass,
+:root[data-glass='frosted'] .ac-floating-dock {
+  backdrop-filter: blur(30px) saturate(195%);
+  -webkit-backdrop-filter: blur(30px) saturate(195%);
+}
+:root[data-glass='frosted'] .ac-glass-heavy {
+  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+}
+
+:root[data-corners='pill'] {
+  --radius-control: 1.25rem;
+  --radius-input: 1.375rem;
+  --radius-card: 1.85rem;
+  --radius-panel: 2.25rem;
+  --radius-modal: 2.375rem;
+}
+:root[data-corners='sleek'] {
+  --radius-control: 0.75rem;
+  --radius-input: 0.875rem;
+  --radius-card: 1.125rem;
+  --radius-panel: 1.375rem;
+  --radius-modal: 1.5rem;
+}
+
+:root[data-ambient='off'] .ac-ambient-layer {
+  display: none !important;
+}
+
+:root[data-motion='reduced'] .ac-view-enter,
+:root[data-motion='reduced'] .ac-bar-fill,
+:root[data-motion='reduced'] .ac-pulse-confirm,
+:root[data-motion='reduced'] .ac-skeleton::after {
+  animation: none !important;
+}
+:root[data-motion='reduced'] .ac-press:active:not(:disabled),
+:root[data-motion='reduced'] .ac-poster-card:hover,
+:root[data-motion='reduced'] .ac-poster-card:hover .ac-poster-img {
+  transform: none !important;
+  transition-duration: 1ms !important;
+}
+
+:root[data-match-badges='off'] .ac-match-badge {
+  display: none !important;
 }
 
 /* === Genuine Full Light Theme Support === */
@@ -560,16 +647,46 @@
 :root[data-theme='light'] [class*="bg-[#0B0E1E]"],
 :root[data-theme='light'] [class*="bg-[#0B0D1C]"],
 :root[data-theme='light'] [class*="bg-[#0C0E1D]"],
+:root[data-theme='light'] [class*="bg-[#0C0F20]"],
 :root[data-theme='light'] [class*="bg-[#0D1021]"],
 :root[data-theme='light'] [class*="bg-[#0D1124]"],
+:root[data-theme='light'] [class*="bg-[#0D111A]"],
 :root[data-theme='light'] [class*="bg-[#0A0D1E]"],
+:root[data-theme='light'] [class*="bg-[#0A0C1A]"],
 :root[data-theme='light'] [class*="bg-[#090B17]"],
 :root[data-theme='light'] [class*="bg-[#080A16]"],
+:root[data-theme='light'] [class*="bg-[#080A17]"],
+:root[data-theme='light'] [class*="bg-[#101324]"],
 :root[data-theme='light'] [class*="bg-[#11152B]"],
 :root[data-theme='light'] [class*="bg-[#121528]"],
+:root[data-theme='light'] [class*="bg-[#13172C]"],
 :root[data-theme='light'] [class*="bg-[#060711]"] {
   background-color: #FFFFFF;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+}
+:root[data-theme='light'] .bg-violet-500,
+:root[data-theme='light'] .bg-violet-600,
+:root[data-theme='light'] .bg-emerald-500,
+:root[data-theme='light'] .bg-emerald-600,
+:root[data-theme='light'] .bg-rose-500,
+:root[data-theme='light'] .bg-rose-600,
+:root[data-theme='light'] .bg-sky-500,
+:root[data-theme='light'] .bg-sky-600,
+:root[data-theme='light'] .bg-indigo-600,
+:root[data-theme='light'] .bg-gradient-to-br.from-violet-500 {
+  color: #FFFFFF !important;
+}
+:root[data-theme='light'] .bg-violet-500 .text-white,
+:root[data-theme='light'] .bg-violet-600 .text-white,
+:root[data-theme='light'] .bg-emerald-500 .text-white,
+:root[data-theme='light'] .bg-emerald-600 .text-white,
+:root[data-theme='light'] .bg-rose-500 .text-white,
+:root[data-theme='light'] .bg-rose-600 .text-white,
+:root[data-theme='light'] .bg-black\/65,
+:root[data-theme='light'] .bg-black\/70,
+:root[data-theme='light'] .bg-black\/75,
+:root[data-theme='light'] .bg-black\/80 {
+  color: #FFFFFF !important;
 }
 :root[data-theme='light'] .bg-white\/\[0\.02\],
 :root[data-theme='light'] .bg-white\/\[0\.025\],

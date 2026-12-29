@@ -35,7 +35,12 @@ import {
   saveUserCanonicalOverride,
   saveUserEpisodeMappingOverride,
 } from '../mapping/canonical.js';
-import { handlePlexWebhook } from '../integrations/plex.js';
+import {
+  handlePlexWebhook,
+  getLivePlexWatchlist,
+  pushAllWatchProgressToPlex,
+  syncPlexForUser,
+} from '../integrations/plex.js';
 import {
   testJellyfinConnection,
   syncJellyfinForUser,
@@ -91,7 +96,7 @@ if (!fs.existsSync(AVATARS_DIR)) {
 
 const avatarUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 },
+  limits: { fileSize: 5 * 1024 * 1024 },
 });
 
 const importUpload = multer({
@@ -189,9 +194,9 @@ export function registerV5Routes(app) {
           ? String(b.display_name).trim().slice(0, 48) || nextUsername
           : existing.display_name;
       const nextBio = b.bio !== undefined ? String(b.bio).trim().slice(0, 400) : existing.bio || '';
-      const allowedThemes = ['midnight', 'obsidian', 'aurora', 'slate', 'light'];
+      const allowedThemes = ['midnight', 'obsidian', 'aurora', 'slate', 'sakura', 'light'];
       const nextTheme = allowedThemes.includes(b.profile_theme) ? b.profile_theme : existing.profile_theme || 'midnight';
-      const allowedAccents = ['violet', 'sky', 'emerald', 'rose', 'amber'];
+      const allowedAccents = ['violet', 'sky', 'emerald', 'rose', 'amber', 'crimson', 'indigo'];
       const nextAccent = allowedAccents.includes(b.accent_color) ? b.accent_color : existing.accent_color || 'violet';
       const nextLang = b.language !== undefined ? String(b.language).trim().slice(0, 16) || 'en' : existing.language || 'en';
       const nextTz = b.timezone !== undefined ? String(b.timezone).trim().slice(0, 64) || 'UTC' : existing.timezone || 'UTC';
@@ -276,14 +281,28 @@ export function registerV5Routes(app) {
     }
   });
 
-  app.post('/api/profile/avatar', requireAuth, avatarUpload.single('avatar'), async (req, res, next) => {
+  app.post(
+    '/api/profile/avatar',
+    requireAuth,
+    (req, res, next) => {
+      avatarUpload.single('avatar')(req, res, (err) => {
+        if (!err) return next();
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            error: 'Image exceeds the 5 MB upload limit even after compression. Try a smaller photo.',
+          });
+        }
+        return res.status(400).json({ error: err.message || 'Avatar upload failed.' });
+      });
+    },
+    async (req, res, next) => {
     try {
       if (!req.file?.buffer) {
         return res.status(400).json({ error: 'No image file provided.' });
       }
       const detected = detectSafeImageFormat(req.file.buffer);
       if (!detected) {
-        return res.status(400).json({ error: 'Unsupported or invalid image file. Use PNG, JPEG, WebP, or GIF (max 2 MB).' });
+        return res.status(400).json({ error: 'Unsupported or invalid image file. Use PNG, JPEG, WebP, or GIF (max 5 MB).' });
       }
 
       const existing = await db.get('SELECT avatar_path FROM users WHERE id = ?', req.user.id);
@@ -563,6 +582,53 @@ export function registerV5Routes(app) {
   // =========================================================================
   // 4. PLEX & JELLYFIN SYNC STATUS, USER MAPPING, JELLYFIN & WEBHOOKS
   // =========================================================================
+
+  app.get('/api/plex/live-watchlist', requireAuth, async (req, res, next) => {
+    try {
+      res.json(await getLivePlexWatchlist(req.user.id));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/plex/push-progress', requireAuth, async (req, res, next) => {
+    try {
+      const b = req.body || {};
+      const animeIds = b.animeId
+        ? [Number(b.animeId)]
+        : Array.isArray(b.animeIds)
+        ? b.animeIds.map(Number).filter(Boolean)
+        : null;
+      const result = await pushAllWatchProgressToPlex(req.user.id, {
+        animeIds,
+        allowUnscrobble: Boolean(b.allowUnscrobble),
+        dryRun: Boolean(b.dryRun),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not push watch progress to Plex.' });
+    }
+  });
+
+  app.post('/api/plex/live-sync', requireAuth, async (req, res, next) => {
+    try {
+      const b = req.body || {};
+      const pull = await syncPlexForUser(req.user.id, { triggerType: 'live_watchlist' }).catch((err) => ({
+        ok: false,
+        error: err.message,
+      }));
+      const push = await pushAllWatchProgressToPlex(req.user.id, {
+        allowUnscrobble: Boolean(b.allowUnscrobble),
+      }).catch((err) => ({
+        ok: false,
+        error: err.message,
+      }));
+      const watchlist = await getLivePlexWatchlist(req.user.id);
+      res.json({ ok: true, pull, push, watchlist });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Live Plex sync failed.' });
+    }
+  });
 
   app.get('/api/integrations/sync-status', requireAuth, async (req, res, next) => {
     try {

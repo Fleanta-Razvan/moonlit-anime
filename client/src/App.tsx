@@ -125,15 +125,16 @@ export default function App() {
 
   // Apply the appearance settings saved on the account
   const appearance = auth?.user;
-  const showLiveDownloads = (() => {
+  const parsedDisplayPrefs = (() => {
     const prefs: unknown = appearance?.display_prefs;
     try {
-      const parsed = typeof prefs === 'string' ? JSON.parse(prefs || '{}') : prefs || {};
-      return (parsed as { show_live_downloads?: boolean }).show_live_downloads !== false;
+      return (typeof prefs === 'string' ? JSON.parse(prefs || '{}') : prefs || {}) as Record<string, unknown>;
     } catch {
-      return true;
+      return {} as Record<string, unknown>;
     }
   })();
+  const showLiveDownloads = parsedDisplayPrefs.show_live_downloads !== false;
+  const showLivePlex = parsedDisplayPrefs.show_live_plex !== false;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -141,6 +142,12 @@ export default function App() {
     root.dataset.theme = theme;
     root.dataset.accent = appearance?.accent_color || 'violet';
     root.dataset.downloads = showLiveDownloads ? 'on' : 'off';
+    root.dataset.glass = String(parsedDisplayPrefs.glass_intensity || 'balanced');
+    root.dataset.corners = String(parsedDisplayPrefs.corner_style || 'soft');
+    root.dataset.density = String(parsedDisplayPrefs.card_density || 'comfortable');
+    root.dataset.ambient = parsedDisplayPrefs.ambient_glow === false ? 'off' : 'on';
+    root.dataset.motion = parsedDisplayPrefs.reduce_motion === true ? 'reduced' : 'normal';
+    root.dataset.matchBadges = parsedDisplayPrefs.show_match_badges === false ? 'off' : 'on';
 
     // Sync native iOS/Android PWA status bar color to match the active surface theme
     const themeColorMap: Record<string, string> = {
@@ -148,13 +155,14 @@ export default function App() {
       obsidian: '#020205',
       aurora: '#04131A',
       slate: '#0F141E',
+      sakura: '#130916',
       light: '#F4F6FC',
     };
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', themeColorMap[theme] || '#070812');
     }
-  }, [appearance, showLiveDownloads]);
+  }, [appearance, showLiveDownloads, parsedDisplayPrefs]);
 
   // Launch adaptive onboarding automatically once for brand-new users who have not completed it
   useEffect(() => {
@@ -970,6 +978,10 @@ export default function App() {
               refreshKey={refreshKey}
               activeGenre={genreFocus}
               showLiveDownloads={showLiveDownloads}
+              showLivePlex={showLivePlex}
+              cardDensity={
+                (parsedDisplayPrefs.card_density as 'cozy' | 'comfortable' | 'compact') || 'comfortable'
+              }
               onOpenFilters={() => setFiltersOpen(true)}
               onOpenDetail={(a) => setDetailId(a.id)}
               onOpenDrop={(a) => setDropTarget(a)}

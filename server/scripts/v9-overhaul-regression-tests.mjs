@@ -81,10 +81,107 @@ async function waitForServer(timeoutMs = 15000) {
 }
 
 function startMockHomelabServer() {
+  const plexWatchedKeys = new Set();
+  const scrobbleLog = [];
+  const unscrobbleLog = [];
+
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
       const u = req.url || '/';
+      const parsed = new URL(u, 'http://127.0.0.1');
+      const pathname = parsed.pathname;
+
+      // Stateful Mock Plex Server endpoints for Live Plex Watchlist & exact episode sync tests
+      if (pathname === '/identity') {
+        return res.end(
+          JSON.stringify({
+            MediaContainer: { machineIdentifier: 'mock-plex-machine-01', version: '1.40.2' },
+          })
+        );
+      }
+      if (pathname === '/library/sections') {
+        return res.end(
+          JSON.stringify({
+            MediaContainer: {
+              Directory: [{ key: '1', title: 'Anime', type: 'show', refreshing: false }],
+            },
+          })
+        );
+      }
+      if (pathname === '/library/sections/1/all') {
+        return res.end(
+          JSON.stringify({
+            MediaContainer: {
+              Metadata: [
+                {
+                  ratingKey: 'plex-show-501',
+                  type: 'show',
+                  title: 'Bob Watching Show',
+                  year: 2024,
+                  leafCount: 12,
+                  viewedLeafCount: plexWatchedKeys.size,
+                  Guid: [{ id: 'tvdb://90501' }],
+                },
+              ],
+            },
+          })
+        );
+      }
+      if (pathname === '/library/metadata/plex-show-501/allLeaves') {
+        const eps = Array.from({ length: 12 }, (_, idx) => {
+          const epNum = idx + 1;
+          const rk = `plex-ep-${epNum}`;
+          return {
+            ratingKey: rk,
+            parentIndex: 1,
+            index: epNum,
+            title: `Episode ${epNum}`,
+            viewCount: plexWatchedKeys.has(rk) ? 1 : 0,
+          };
+        });
+        return res.end(JSON.stringify({ MediaContainer: { Metadata: eps } }));
+      }
+      if (pathname === '/:/scrobble') {
+        const key = parsed.searchParams.get('key') || '';
+        if (key) {
+          plexWatchedKeys.add(key);
+          scrobbleLog.push(key);
+        }
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      if (pathname === '/:/unscrobble') {
+        const key = parsed.searchParams.get('key') || '';
+        if (key) {
+          plexWatchedKeys.delete(key);
+          unscrobbleLog.push(key);
+        }
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      if (pathname === '/status/sessions') {
+        return res.end(
+          JSON.stringify({
+            MediaContainer: {
+              Metadata: [
+                {
+                  sessionKey: 'sess-live-1',
+                  ratingKey: 'plex-ep-5',
+                  type: 'episode',
+                  grandparentTitle: 'Bob Watching Show',
+                  title: 'Episode 5',
+                  parentIndex: 1,
+                  index: 5,
+                  duration: 1440000,
+                  viewOffset: 648000,
+                  User: { title: 'v9member' },
+                  Player: { state: 'playing', product: 'Plex Web' },
+                },
+              ],
+            },
+          })
+        );
+      }
+
       if (u.startsWith('/api/v1/system/status')) {
         return res.end(JSON.stringify({ version: '1.20.0' }));
       }
@@ -144,7 +241,7 @@ function startMockHomelabServer() {
       res.end(JSON.stringify({ error: 'not found' }));
     });
     srv.listen(0, '127.0.0.1', () => {
-      resolve({ srv, port: srv.address().port });
+      resolve({ srv, port: srv.address().port, plexWatchedKeys, scrobbleLog, unscrobbleLog });
     });
   });
 }
@@ -152,7 +249,13 @@ function startMockHomelabServer() {
 async function main() {
   console.log('\n=== Moonlit Anime v9 Alpha — Overhaul Regression Verification Suite ===\n');
 
-  const { srv: mockSrv, port: mockPort } = await startMockHomelabServer();
+  const {
+    srv: mockSrv,
+    port: mockPort,
+    plexWatchedKeys,
+    scrobbleLog,
+    unscrobbleLog,
+  } = await startMockHomelabServer();
   const mockUrl = `http://127.0.0.1:${mockPort}`;
 
   const serverProc = spawn(process.execPath, ['src/index.js'], {
@@ -490,9 +593,136 @@ async function main() {
     const deniedAdmin = await admin.req('GET', '/api/social/profile/v9member');
     assert.strictEqual(deniedAdmin.status, 403);
 
-    rawDb.close();
     pass(6, 'Rich profile_meta, cross-user pin ownership guard, safe URL validation & live friend/public preview verified');
-    console.log('\nALL 6/6 V9 OVERHAUL REGRESSION TESTS PASSED!\n');
+
+    // =========================================================================
+    // #07 EXPANDED PROFILE/APPEARANCE, AVATAR UPLOAD LIMIT & LIVE TWO-WAY PLEX SYNC
+    // =========================================================================
+    const profExtended = await user.req('PUT', '/api/profile', {
+      body: {
+        profile_theme: 'sakura',
+        accent_color: 'crimson',
+        display_prefs: {
+          glass_intensity: 'frosted',
+          corner_style: 'pill',
+          card_density: 'compact',
+          show_live_plex: true,
+        },
+        profile_meta: {
+          watching_mood: 'Binge Mode',
+          favorite_character: 'Frieren',
+          favorite_studio: 'Madhouse',
+          favorite_quote: 'A mere ten years.',
+          avatar_frame: 'prism',
+        },
+      },
+    });
+    assert.strictEqual(profExtended.status, 200);
+    assert.strictEqual(profExtended.json.profile.profile_theme, 'sakura');
+    assert.strictEqual(profExtended.json.profile.accent_color, 'crimson');
+    assert.strictEqual(profExtended.json.profile.profile_meta.watching_mood, 'Binge Mode');
+    assert.strictEqual(profExtended.json.profile.profile_meta.favorite_character, 'Frieren');
+    assert.strictEqual(profExtended.json.profile.profile_meta.favorite_studio, 'Madhouse');
+    assert.strictEqual(profExtended.json.profile.profile_meta.favorite_quote, 'A mere ten years.');
+    assert.strictEqual(profExtended.json.profile.profile_meta.avatar_frame, 'prism');
+
+    const prevExtended = await user.req('GET', '/api/social/profile/v9member?preview=friend');
+    assert.strictEqual(prevExtended.status, 200);
+    assert.strictEqual(prevExtended.json.profile.watching_mood, 'Binge Mode');
+    assert.strictEqual(prevExtended.json.profile.favorite_character, 'Frieren');
+    assert.strictEqual(prevExtended.json.profile.favorite_studio, 'Madhouse');
+    assert.strictEqual(prevExtended.json.profile.avatar_frame, 'prism');
+
+    // Avatar upload: verify clean 413 JSON when > 5 MB and 200 OK on valid PNG
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    const okForm = new FormData();
+    okForm.append('avatar', new Blob([tinyPng], { type: 'image/png' }), 'avatar.png');
+    const okUploadRes = await fetch(`${BASE_URL}/api/profile/avatar`, {
+      method: 'POST',
+      headers: { Cookie: user.cookie },
+      body: okForm,
+    });
+    assert.strictEqual(okUploadRes.status, 200, 'Valid PNG avatar upload should succeed');
+    const okUploadJson = await okUploadRes.json();
+    assert.ok(
+      okUploadJson.profile?.avatar_url && okUploadJson.profile.avatar_url.startsWith('/api/profile/avatar/'),
+      `Expected profile.avatar_url to start with /api/profile/avatar/, got: ${JSON.stringify(okUploadJson)}`
+    );
+
+    const bigForm = new FormData();
+    bigForm.append('avatar', new Blob([Buffer.alloc(5.2 * 1024 * 1024)], { type: 'image/png' }), 'huge.png');
+    const bigUploadRes = await fetch(`${BASE_URL}/api/profile/avatar`, {
+      method: 'POST',
+      headers: { Cookie: user.cookie },
+      body: bigForm,
+    });
+    assert.strictEqual(bigUploadRes.status, 413, 'Oversize avatar upload (> 5 MB) must return clean JSON HTTP 413');
+    const bigUploadJson = await bigUploadRes.json();
+    assert.ok(bigUploadJson.error && bigUploadJson.error.includes('5 MB'));
+
+    // Register multi-instance Plex server pointing at mock homelab server
+    await saveInst('plex', 'Homelab Plex');
+    rawDb
+      .prepare('UPDATE anime SET plex_available = 1, plex_rating_key = ?, plex_watched_count = 0, plex_total_episodes = 12 WHERE id = ?')
+      .run('plex-show-501', uWatching.json.id);
+
+    // 1) Live Plex Watchlist should report online, live active session, and Moonlit ahead (4 vs 0)
+    const liveBefore = await user.req('GET', '/api/plex/live-watchlist');
+    assert.strictEqual(liveBefore.status, 200);
+    assert.strictEqual(liveBefore.json.configured, true);
+    assert.strictEqual(liveBefore.json.online, true);
+    assert.strictEqual(liveBefore.json.activeSessions.length, 1);
+    assert.strictEqual(liveBefore.json.activeSessions[0].seriesTitle, 'Bob Watching Show');
+    assert.strictEqual(liveBefore.json.summary.moonlitAheadCount, 1);
+    assert.strictEqual(liveBefore.json.items[0].moonlitWatched, 4);
+    assert.strictEqual(liveBefore.json.items[0].plexWatched, 0);
+    assert.strictEqual(liveBefore.json.items[0].aheadOn, 'moonlit');
+
+    // 2) Push watched progress -> Plex marks exact episodes 1..4 watched and updates DB
+    const pushRes = await user.req('POST', '/api/plex/push-progress', {
+      body: { animeId: uWatching.json.id },
+    });
+    assert.strictEqual(pushRes.status, 200);
+    assert.strictEqual(pushRes.json.episodesScrobbled, 4);
+    assert.deepStrictEqual(
+      Array.from(plexWatchedKeys).sort(),
+      ['plex-ep-1', 'plex-ep-2', 'plex-ep-3', 'plex-ep-4'],
+      'Plex MUST have exact episodes 1..4 marked watched'
+    );
+
+    const liveSynced = await user.req('GET', '/api/plex/live-watchlist');
+    assert.strictEqual(liveSynced.status, 200);
+    assert.strictEqual(liveSynced.json.summary.outOfSyncCount, 0);
+    assert.strictEqual(liveSynced.json.items[0].inSync, true);
+    assert.strictEqual(liveSynced.json.items[0].plexWatched, 4);
+
+    // 3) Live auto-push on PATCH /api/anime/:id (increment 4 -> 5 scrobbles ep-5; decrement 5 -> 3 unscrobbles ep-4 & ep-5)
+    const incPatch = await user.req('PATCH', `/api/anime/${uWatching.json.id}`, {
+      body: { episodes_watched: 5 },
+    });
+    assert.strictEqual(incPatch.status, 200);
+    // Allow brief async fire-and-forget write-back to finish
+    await new Promise((r) => setTimeout(r, 250));
+    assert.ok(plexWatchedKeys.has('plex-ep-5'), 'PATCH increment to Ep 5 must auto-scrobble plex-ep-5 on Plex');
+
+    const decPatch = await user.req('PATCH', `/api/anime/${uWatching.json.id}`, {
+      body: { episodes_watched: 3 },
+    });
+    assert.strictEqual(decPatch.status, 200);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepStrictEqual(
+      Array.from(plexWatchedKeys).sort(),
+      ['plex-ep-1', 'plex-ep-2', 'plex-ep-3'],
+      'PATCH decrement to Ep 3 must auto-unscrobble plex-ep-4 & plex-ep-5 on Plex'
+    );
+    assert.ok(scrobbleLog.length >= 5 && unscrobbleLog.length >= 2);
+
+    rawDb.close();
+    pass(7, 'Expanded profile/appearance, 5MB avatar upload handler & live two-way Plex exact episode sync verified');
+    console.log('\nALL 7/7 V9 OVERHAUL REGRESSION TESTS PASSED!\n');
   } finally {
     serverProc.kill('SIGTERM');
     mockSrv.close();

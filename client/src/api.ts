@@ -58,6 +58,9 @@ import type {
   DiscoveredPluginItem,
   PluginPermissionDef,
   PluginLogItem,
+  LivePlexWatchlistResponse,
+  PlexPushProgressResponse,
+  PlexLiveSyncResponse,
 } from './types';
 import { enqueueOfflineMutation } from './utils/offlineQueue';
 
@@ -1087,6 +1090,24 @@ export const api = {
     request<{ ok: boolean }>('/api/integrations/prowlarr/sync', { method: 'POST' }),
   updateSeerrRequest: (id: number, action: 'approve' | 'decline') =>
     request<{ ok: boolean }>(`/api/integrations/seerr/requests/${id}/${action}`, { method: 'POST' }),
+
+  // Live Plex Watchlist & Exact Episode Two-Way Sync
+  getLivePlexWatchlist: () => request<LivePlexWatchlistResponse>('/api/plex/live-watchlist'),
+  pushPlexProgress: (payload?: {
+    animeId?: number;
+    animeIds?: number[];
+    allowUnscrobble?: boolean;
+    dryRun?: boolean;
+  }) =>
+    request<PlexPushProgressResponse>('/api/plex/push-progress', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  runLivePlexTwoWaySync: (payload?: { allowUnscrobble?: boolean }) =>
+    request<PlexLiveSyncResponse>('/api/plex/live-sync', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
 };
 
 export async function updateAnimeOfflineSafe(

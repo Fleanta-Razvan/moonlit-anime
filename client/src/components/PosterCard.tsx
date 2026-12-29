@@ -109,7 +109,7 @@ export const PosterCard = React.memo(function PosterCard({
           )}
 
           {/* Subtle corner match % badge ONLY (high contrast even on bright posters) */}
-          <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-full bg-[#060711]/90 px-2 py-0.5 text-[11px] font-bold text-white shadow-md ring-1 ring-inset ring-white/20  tabular-nums">
+          <span className="ac-match-badge pointer-events-none absolute right-2.5 top-2.5 rounded-full bg-[#060711]/90 px-2 py-0.5 text-[11px] font-bold text-white shadow-md ring-1 ring-inset ring-white/20 tabular-nums">
             {anime.match_score}%
           </span>
 

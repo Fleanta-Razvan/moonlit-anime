@@ -158,11 +158,11 @@ export function LiveDownloadsBar({ items, loading, onRefresh, onOpenAnimeById }:
   return (
     <section
       aria-label="Live downloads"
-      className="rounded-[22px] border border-sky-400/20 bg-[#0B0E1F]/95 p-4 shadow-[0_12px_36px_rgba(0,0,0,0.4)]"
+      className="ac-surface-card rounded-[24px] border border-sky-400/20 p-4 shadow-[0_12px_36px_rgba(0,0,0,0.34)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/30">
+          <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/30">
             <Download className="h-4 w-4" />
           </span>
           <div>
@@ -221,16 +221,16 @@ export function LiveDownloadsBar({ items, loading, onRefresh, onOpenAnimeById }:
             return (
               <div
                 key={dl.queueId}
-                className="flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-[#060711]/90 p-3"
+                className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3"
               >
                 {dl.posterUrl ? (
                   <img
                     src={dl.posterUrl}
                     alt={dl.animeTitle}
-                    className="h-14 w-10 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                    className="h-14 w-10 shrink-0 rounded-xl object-cover ring-1 ring-white/10"
                   />
                 ) : (
-                  <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-[10px] font-bold uppercase text-slate-400">
+                  <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] text-[10px] font-bold uppercase text-slate-400">
                     {dl.service === 'radarr' ? 'MOV' : 'TV'}
                   </div>
                 )}

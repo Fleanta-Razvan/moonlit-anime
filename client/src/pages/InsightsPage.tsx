@@ -296,7 +296,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
 
               {/* Hero Visualization: 365-Day Activity Heatmap + Evidence Observations */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5 lg:col-span-2">
+                <section className="ac-surface-card min-w-0 overflow-hidden p-4 sm:p-5 lg:col-span-2">
                   <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
                     <div className="min-w-0">
                       <h2 className="font-display text-base font-semibold text-white">365-day activity</h2>
@@ -353,7 +353,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   )}
                 </section>
 
-                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
+                <section className="ac-surface-card min-w-0 overflow-hidden p-4 sm:p-5">
                   <h2 className="mb-3 font-display text-base font-semibold text-white">Observations</h2>
                   {analytics.observations && analytics.observations.length > 0 ? (
                     <div className="divide-y divide-white/[0.06]">
@@ -376,7 +376,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
 
               {/* Genres & Ratings Distribution */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
+                <section className="ac-surface-card min-w-0 overflow-hidden p-4 sm:p-5">
                   <h2 className="mb-4 font-display text-base font-semibold text-white">Top genres</h2>
                   <div className="space-y-3">
                     {analytics.distributions.genres.slice(0, 8).map((g) => {
@@ -404,7 +404,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   </div>
                 </section>
 
-                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
+                <section className="ac-surface-card min-w-0 overflow-hidden p-4 sm:p-5">
                   <h2 className="mb-4 font-display text-base font-semibold text-white">Tiers & ratings</h2>
                   <div className="mb-5 grid grid-cols-3 gap-2 sm:grid-cols-6">
                     {analytics.distributions.tiers.map((t) => (
@@ -441,7 +441,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               {((analytics.distributions.formats?.length || 0) > 0 ||
                 (analytics.distributions.decades?.length || 0) > 0 ||
                 (analytics.rewatchRatingShifts?.length || 0) > 0) && (
-                <div className="grid divide-y divide-white/[0.07] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0D1C] md:grid-cols-3 md:divide-x md:divide-y-0">
+                <div className="ac-surface-card grid divide-y divide-white/[0.07] overflow-hidden md:grid-cols-3 md:divide-x md:divide-y-0">
                   <div className="p-5">
                     <h3 className="mb-3 text-xs font-medium text-slate-400">Formats</h3>
                     <div className="space-y-2 text-xs">

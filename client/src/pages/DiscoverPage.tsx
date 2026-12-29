@@ -222,7 +222,7 @@ export function DiscoverPage({
       {subView === 'for_you' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[760px] overflow-hidden"
+          className="ac-ambient-layer pointer-events-none fixed inset-x-0 top-0 -z-10 h-[760px] overflow-hidden"
         >
           <m.div
             key={pick?.id ?? 'empty-ambient'}

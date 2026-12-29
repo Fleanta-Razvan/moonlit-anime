@@ -225,7 +225,7 @@ export async function testPlexConnection({ url, token, allowInsecureTls = false 
   };
 }
 
-export async function getPlexActiveSessions({ url, token, allowInsecureTls = false }) {
+export async function getPlexActiveSessions({ url, token, allowInsecureTls = false, throwOnError = false }) {
   try {
     const data = await plexFetchJson(url, token, '/status/sessions', {
       allowInsecureTls,
@@ -251,7 +251,8 @@ export async function getPlexActiveSessions({ url, token, allowInsecureTls = fal
         transcoding: Boolean(s.TranscodeSession),
       };
     });
-  } catch {
+  } catch (err) {
+    if (throwOnError) throw err;
     return [];
   }
 }
@@ -465,62 +466,524 @@ export async function inspectPlexAudioStreams({ url, token, ratingKey, type, all
   }
 }
 
-export async function scrobblePlexProgress(anime, targetEpisodes, instanceOverride = null) {
-  let cleanUrl = '';
-  let token = '';
-  let allowInsecureTls = false;
-
+async function resolvePlexInstancesForWriteback(instanceOverride = null) {
   if (instanceOverride?.url && instanceOverride?.secret) {
-    cleanUrl = normalizeBaseUrl(instanceOverride.url);
-    token = cleanPlexToken(instanceOverride.secret);
-    allowInsecureTls = Boolean(instanceOverride.allow_insecure_tls);
-  } else {
-    const settings = await getIntegrationSettings();
-    cleanUrl = normalizeBaseUrl(settings.plex_url);
-    token = cleanPlexToken(settings.plex_token);
-    allowInsecureTls = settings.plex_allow_insecure_tls === 'true';
+    return [
+      {
+        id: Number(instanceOverride.id || 0),
+        name: instanceOverride.name || 'Plex',
+        url: normalizeBaseUrl(instanceOverride.url),
+        secret: cleanPlexToken(instanceOverride.secret),
+        allow_insecure_tls: Boolean(instanceOverride.allow_insecure_tls),
+        config: instanceOverride.config || {},
+      },
+    ];
   }
+  const resolved = await resolveInstancesForService('plex');
+  if (resolved.length > 0) {
+    return resolved.map((inst) => ({
+      ...inst,
+      url: normalizeBaseUrl(inst.url),
+      secret: cleanPlexToken(inst.secret),
+    }));
+  }
+  const settings = await getIntegrationSettings();
+  const cleanUrl = normalizeBaseUrl(settings.plex_url);
+  const token = cleanPlexToken(settings.plex_token);
+  if (cleanUrl && token) {
+    return [
+      {
+        id: 0,
+        name: 'Plex',
+        url: cleanUrl,
+        secret: token,
+        allow_insecure_tls: settings.plex_allow_insecure_tls === 'true',
+        config: {
+          sectionId: settings.plex_section_id || '',
+          machineId: settings.plex_machine_id || '',
+        },
+      },
+    ];
+  }
+  return [];
+}
 
-  if (!cleanUrl || !token || !anime.plex_rating_key) return { skipped: true };
+async function discoverPlexSectionsForInstance(inst) {
+  const raw = String(inst.config?.sectionId || inst.config?.section_id || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (raw.length > 0) return raw;
+  const secData = await plexFetchJson(inst.url, inst.secret, '/library/sections', {
+    allowInsecureTls: inst.allow_insecure_tls,
+    timeoutMs: 8000,
+    retries: 0,
+  });
+  const dirs = secData?.MediaContainer?.Directory || [];
+  const animeLike = dirs.filter((d) => /anime/i.test(String(d.title || '')));
+  const fallback = dirs.filter((d) => ['show', 'movie'].includes(String(d.type || '')));
+  return (animeLike.length ? animeLike : fallback).map((d) => String(d.key));
+}
+
+export async function scrobblePlexProgress(anime, targetEpisodes, optsOrInstance = null) {
+  const isLegacyInstance = Boolean(optsOrInstance && optsOrInstance.url && optsOrInstance.secret);
+  const opts = isLegacyInstance ? { instanceOverride: optsOrInstance } : optsOrInstance || {};
+  const allowUnscrobble = Boolean(opts.allowUnscrobble);
+  const dryRun = Boolean(opts.dryRun);
+  const userId = opts.userId ?? anime?.user_id ?? null;
+
+  const instances = await resolvePlexInstancesForWriteback(opts.instanceOverride || null);
+  const inst = instances[0];
+  if (!inst || !inst.url || !inst.secret) return { ok: false, skipped: true, reason: 'plex_not_configured' };
+
+  const cleanUrl = inst.url;
+  const token = inst.secret;
+  const allowInsecureTls = Boolean(inst.allow_insecure_tls);
+  let ratingKey = anime?.plex_rating_key ? String(anime.plex_rating_key) : '';
+  let machineId = anime?.plex_machine_id || inst.config?.machineId || '';
+
   try {
-    if ((anime.format || '').toUpperCase() === 'MOVIE') {
-      if (targetEpisodes >= 1) {
-        await plexRequest(
-          cleanUrl,
-          token,
-          `/:/scrobble?key=${encodeURIComponent(anime.plex_rating_key)}&identifier=com.plexapp.plugins.library`,
-          { allowInsecureTls, expectJson: false }
-        );
+    // Auto-resolve ratingKey from Plex library if this anime hasn't been linked yet
+    if (!ratingKey && opts.plexLibraryIndex) {
+      for (const item of opts.plexLibraryIndex) {
+        const res = matchPlexItemWithConfidence(item, [anime]);
+        if (res.match) {
+          ratingKey = item.ratingKey;
+          break;
+        }
       }
-      return { ok: true, scrobbled: targetEpisodes >= 1 ? 1 : 0 };
+    } else if (!ratingKey) {
+      const sections = await discoverPlexSectionsForInstance(inst).catch(() => []);
+      for (const secId of sections) {
+        const libItems = await fetchPlexLibraryItems({
+          url: cleanUrl,
+          token,
+          sectionId: secId,
+          allowInsecureTls,
+        }).catch(() => []);
+        for (const item of libItems) {
+          const res = matchPlexItemWithConfidence(item, [anime]);
+          if (res.match) {
+            ratingKey = item.ratingKey;
+            break;
+          }
+        }
+        if (ratingKey) break;
+      }
+      if (ratingKey && !dryRun && anime?.id) {
+        if (!machineId) {
+          const idResp = await plexFetchJson(cleanUrl, token, '/identity', {
+            allowInsecureTls,
+            timeoutMs: 5000,
+            retries: 0,
+          }).catch(() => null);
+          machineId = idResp?.MediaContainer?.machineIdentifier || '';
+        }
+        await db
+          .run(
+            `UPDATE anime SET plex_rating_key = ?, plex_machine_id = COALESCE(NULLIF(?, ''), plex_machine_id), plex_available = 1 WHERE id = ?`,
+            ratingKey,
+            machineId,
+            anime.id
+          )
+          .catch(() => {});
+      }
+    }
+
+    if (!ratingKey) return { ok: false, skipped: true, reason: 'not_found_on_plex' };
+
+    const safeTarget = Math.max(0, Math.round(Number(targetEpisodes || 0)));
+    const isMovie = (anime.format || '').toUpperCase() === 'MOVIE';
+
+    if (isMovie) {
+      let scrobbled = 0;
+      let unscrobbled = 0;
+      const metaResp = await plexFetchJson(
+        cleanUrl,
+        token,
+        `/library/metadata/${encodeURIComponent(ratingKey)}`,
+        { allowInsecureTls, timeoutMs: 8000 }
+      ).catch(() => null);
+      const node = metaResp?.MediaContainer?.Metadata?.[0];
+      const alreadyWatched = Number(node?.viewCount || 0) > 0;
+
+      if (safeTarget >= 1 && !alreadyWatched) {
+        if (!dryRun) {
+          await plexRequest(
+            cleanUrl,
+            token,
+            `/:/scrobble?key=${encodeURIComponent(ratingKey)}&identifier=com.plexapp.plugins.library`,
+            { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
+          );
+        }
+        scrobbled = 1;
+      } else if (safeTarget === 0 && allowUnscrobble && alreadyWatched) {
+        if (!dryRun) {
+          await plexRequest(
+            cleanUrl,
+            token,
+            `/:/unscrobble?key=${encodeURIComponent(ratingKey)}&identifier=com.plexapp.plugins.library`,
+            { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
+          );
+        }
+        unscrobbled = 1;
+      }
+
+      if (!dryRun && anime?.id) {
+        await db
+          .run(
+            `UPDATE anime SET plex_available = 1, plex_watched_count = ?, plex_total_episodes = 1, plex_last_synced_at = datetime('now') WHERE id = ?`,
+            safeTarget >= 1 ? 1 : 0,
+            anime.id
+          )
+          .catch(() => {});
+      }
+      return {
+        ok: true,
+        ratingKey,
+        scrobbled,
+        unscrobbled,
+        plexWatchedCount: safeTarget >= 1 ? 1 : 0,
+        plexTotalEpisodes: 1,
+        watchedEpisodeNumbers: safeTarget >= 1 ? [1] : [],
+      };
     }
 
     const leaves = await plexFetchJson(
       cleanUrl,
       token,
-      `/library/metadata/${encodeURIComponent(anime.plex_rating_key)}/allLeaves`,
-      { allowInsecureTls }
+      `/library/metadata/${encodeURIComponent(ratingKey)}/allLeaves`,
+      { allowInsecureTls, timeoutMs: 12000 }
     );
-    const episodes = (leaves?.MediaContainer?.Metadata || []).filter(
-      (ep) => Number(ep.parentIndex ?? 1) > 0
-    );
+    const episodes = (leaves?.MediaContainer?.Metadata || [])
+      .filter((ep) => Number(ep.parentIndex ?? 1) > 0)
+      .sort((a, b) => {
+        const sDiff = Number(a.parentIndex ?? 1) - Number(b.parentIndex ?? 1);
+        if (sDiff !== 0) return sDiff;
+        return Number(a.index ?? 0) - Number(b.index ?? 0);
+      });
+
     let scrobbled = 0;
-    for (let i = 0; i < Math.min(targetEpisodes, episodes.length); i += 1) {
+    let unscrobbled = 0;
+    const watchedEpisodeNumbers = [];
+    const targetCount = Math.min(safeTarget, episodes.length);
+
+    for (let i = 0; i < episodes.length; i += 1) {
       const ep = episodes[i];
-      if (!ep.viewCount || Number(ep.viewCount) === 0) {
-        await plexRequest(
-          cleanUrl,
-          token,
-          `/:/scrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
-          { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
-        ).catch(() => {});
-        scrobbled += 1;
+      const isWatchedOnPlex = Number(ep.viewCount || 0) > 0;
+      const shouldBeWatched = i < targetCount;
+
+      if (shouldBeWatched) {
+        watchedEpisodeNumbers.push(i + 1);
+        if (!isWatchedOnPlex) {
+          if (!dryRun) {
+            await plexRequest(
+              cleanUrl,
+              token,
+              `/:/scrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
+              { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
+            ).catch(() => {});
+          }
+          scrobbled += 1;
+        }
+      } else if (allowUnscrobble && isWatchedOnPlex) {
+        if (!dryRun) {
+          await plexRequest(
+            cleanUrl,
+            token,
+            `/:/unscrobble?key=${encodeURIComponent(ep.ratingKey)}&identifier=com.plexapp.plugins.library`,
+            { allowInsecureTls, expectJson: false, timeoutMs: 8000 }
+          ).catch(() => {});
+        }
+        unscrobbled += 1;
+      } else if (isWatchedOnPlex) {
+        watchedEpisodeNumbers.push(i + 1);
       }
     }
-    return { ok: true, scrobbled };
+
+    const finalPlexWatched = allowUnscrobble ? targetCount : Math.max(targetCount, watchedEpisodeNumbers.length);
+
+    if (!dryRun && anime?.id) {
+      await db
+        .run(
+          `UPDATE anime SET plex_available = 1, plex_watched_count = ?, plex_total_episodes = ?, plex_last_synced_at = datetime('now') WHERE id = ?`,
+          finalPlexWatched,
+          episodes.length || anime.plex_total_episodes || null,
+          anime.id
+        )
+        .catch(() => {});
+
+      if (scrobbled > 0 || unscrobbled > 0) {
+        await logMediaActivity({
+          userId,
+          eventType: 'watch_state_pushed',
+          provider: 'plex',
+          instanceId: inst.id,
+          animeId: anime.id,
+          title: `Synced progress to Plex: ${anime.title}`,
+          detail: `Ep ${finalPlexWatched}/${episodes.length} (${scrobbled} marked watched${unscrobbled ? `, ${unscrobbled} unmarked` : ''})`,
+        }).catch(() => {});
+      }
+    }
+
+    return {
+      ok: true,
+      ratingKey,
+      scrobbled,
+      unscrobbled,
+      plexWatchedCount: finalPlexWatched,
+      plexTotalEpisodes: episodes.length,
+      watchedEpisodeNumbers,
+    };
   } catch (err) {
     return { ok: false, error: redactSecrets(err.message) };
   }
+}
+
+/**
+ * Push watched episode counts from Moonlit Anime -> Plex for all (or specific) anime so Plex
+ * immediately knows how many and exactly which episodes have been watched.
+ */
+export async function pushAllWatchProgressToPlex(
+  userId,
+  { animeIds = null, allowUnscrobble = false, dryRun = false } = {}
+) {
+  const instances = await resolvePlexInstancesForWriteback();
+  const inst = instances[0];
+  if (!inst || !inst.url || !inst.secret) {
+    throw new Error('Plex server is not configured. Add your Plex server in Media Center → Settings first.');
+  }
+
+  const allAnime = await getAllAnimeForUser(userId);
+  const idFilter = Array.isArray(animeIds) && animeIds.length > 0 ? new Set(animeIds.map(Number)) : null;
+
+  const candidates = allAnime.filter((a) => {
+    if (idFilter) return idFilter.has(Number(a.id));
+    return Boolean(a.plex_rating_key) || Boolean(a.plex_available) || Number(a.episodes_watched || 0) > 0;
+  });
+
+  // Load Plex library index ONCE so unlinked anime can be matched without repeated section queries
+  const sections = await discoverPlexSectionsForInstance(inst).catch(() => []);
+  const plexLibraryIndex = [];
+  for (const secId of sections) {
+    const items = await fetchPlexLibraryItems({
+      url: inst.url,
+      token: inst.secret,
+      sectionId: secId,
+      allowInsecureTls: inst.allow_insecure_tls,
+    }).catch(() => []);
+    plexLibraryIndex.push(...items);
+  }
+
+  const summary = {
+    ok: true,
+    dryRun,
+    matchedAnime: 0,
+    updatedAnime: 0,
+    alreadyInSync: 0,
+    episodesScrobbled: 0,
+    episodesUnscrobbled: 0,
+    failed: 0,
+    items: [],
+  };
+
+  for (const anime of candidates) {
+    const targetEp = Number(anime.episodes_watched || 0);
+    const knownPlexWatched = Number(anime.plex_watched_count || 0);
+    if (!idFilter && anime.plex_rating_key && targetEp === knownPlexWatched && !allowUnscrobble) {
+      summary.matchedAnime += 1;
+      summary.alreadyInSync += 1;
+      continue;
+    }
+
+    const res = await scrobblePlexProgress(anime, targetEp, {
+      userId,
+      instanceOverride: inst,
+      plexLibraryIndex,
+      allowUnscrobble,
+      dryRun,
+    });
+
+    if (res.skipped) continue;
+    if (!res.ok) {
+      summary.failed += 1;
+      summary.items.push({ id: anime.id, title: anime.title, ok: false, error: res.error || 'Sync failed' });
+      continue;
+    }
+
+    summary.matchedAnime += 1;
+    summary.episodesScrobbled += Number(res.scrobbled || 0);
+    summary.episodesUnscrobbled += Number(res.unscrobbled || 0);
+    if (res.scrobbled > 0 || res.unscrobbled > 0) {
+      summary.updatedAnime += 1;
+    } else {
+      summary.alreadyInSync += 1;
+    }
+    summary.items.push({
+      id: anime.id,
+      title: anime.title,
+      ok: true,
+      scrobbled: res.scrobbled || 0,
+      unscrobbled: res.unscrobbled || 0,
+      moonlitWatched: targetEp,
+      plexWatched: res.plexWatchedCount ?? targetEp,
+      totalEpisodes: res.plexTotalEpisodes ?? anime.episodes_total ?? null,
+    });
+  }
+
+  return summary;
+}
+
+/**
+ * Builds the Live Plex Watchlist view: active Plex streams, synced vs out-of-sync counts,
+ * exact episode status per anime, next episode info, and direct Plex play links.
+ */
+export async function getLivePlexWatchlist(userId) {
+  const [instances, settings, link, allAnime] = await Promise.all([
+    resolvePlexInstancesForWriteback(),
+    getIntegrationSettings(),
+    getUserMediaServerLink(userId, 'plex').catch(() => null),
+    getAllAnimeForUser(userId),
+  ]);
+
+  if (instances.length === 0) {
+    return {
+      configured: false,
+      online: false,
+      serverName: null,
+      lastSyncedAt: link?.last_synced_at || null,
+      activeSessions: [],
+      items: [],
+      summary: {
+        totalOnPlex: 0,
+        inSyncCount: 0,
+        outOfSyncCount: 0,
+        moonlitAheadCount: 0,
+        plexAheadCount: 0,
+      },
+    };
+  }
+
+  let online = false;
+  const activeSessions = [];
+  for (const inst of instances) {
+    try {
+      const sessions = await getPlexActiveSessions({
+        url: inst.url,
+        token: inst.secret,
+        allowInsecureTls: inst.allow_insecure_tls,
+        throwOnError: true,
+      });
+      online = true;
+      for (const s of sessions) {
+        const matched = allAnime.find(
+          (a) =>
+            normalizeTitle(a.title) === normalizeTitle(s.seriesTitle || s.title) ||
+            (a.alt_titles || []).some((t) => normalizeTitle(t) === normalizeTitle(s.seriesTitle || s.title))
+        );
+        activeSessions.push({
+          ...s,
+          serverName: inst.name,
+          animeId: matched?.id || null,
+          posterUrl: matched?.poster_url || null,
+        });
+      }
+    } catch {
+      // keep probing remaining instances
+    }
+  }
+
+  const plexAnime = allAnime.filter((a) => Boolean(a.plex_available) || Boolean(a.plex_rating_key));
+
+  // Fetch indexed episode titles from media_availability for next-episode hints
+  const epTitleRows = plexAnime.length
+    ? await db
+        .all(
+          `SELECT anime_id, season_number, episode_number, title
+           FROM media_availability
+           WHERE user_id = ? AND provider = 'plex' AND removed = 0 AND season_number > 0
+           ORDER BY season_number ASC, episode_number ASC`,
+          userId
+        )
+        .catch(() => [])
+    : [];
+
+  const epsByAnime = new Map();
+  for (const r of epTitleRows) {
+    const aid = Number(r.anime_id);
+    if (!aid) continue;
+    if (!epsByAnime.has(aid)) epsByAnime.set(aid, []);
+    epsByAnime.get(aid).push({
+      seasonNumber: Number(r.season_number || 1),
+      episodeNumber: Number(r.episode_number || 1),
+      title: r.title || '',
+    });
+  }
+
+  let inSyncCount = 0;
+  let moonlitAheadCount = 0;
+  let plexAheadCount = 0;
+
+  const items = plexAnime
+    .map((a) => {
+      const moonlitWatched = Number(a.episodes_watched || 0);
+      const plexWatched = Number(a.plex_watched_count || 0);
+      const totalEpisodes = Number(a.plex_total_episodes || a.episodes_total || 0) || null;
+      const inSync = moonlitWatched === plexWatched;
+      const aheadOn = moonlitWatched > plexWatched ? 'moonlit' : plexWatched > moonlitWatched ? 'plex' : 'synced';
+      if (inSync) inSyncCount += 1;
+      else if (aheadOn === 'moonlit') moonlitAheadCount += 1;
+      else plexAheadCount += 1;
+
+      const epList = epsByAnime.get(Number(a.id)) || [];
+      const nextEpIdx = Math.max(moonlitWatched, plexWatched);
+      const nextEpObj = epList[nextEpIdx] || null;
+      const linkObj = buildPlexDeepLink(a, {
+        ...settings,
+        plex_url: instances[0]?.url || settings.plex_url,
+        plex_machine_id: a.plex_machine_id || instances[0]?.config?.machineId || settings.plex_machine_id,
+      });
+
+      return {
+        id: Number(a.id),
+        title: a.title,
+        posterUrl: a.poster_url || null,
+        format: a.format,
+        watchStatus: a.watch_status,
+        moonlitWatched,
+        plexWatched,
+        totalEpisodes,
+        inSync,
+        aheadOn,
+        nextEpisodeNumber: totalEpisodes && nextEpIdx >= totalEpisodes ? null : nextEpIdx + 1,
+        nextEpisodeTitle: nextEpObj?.title || null,
+        plexLastSyncedAt: a.plex_last_synced_at || null,
+        plexWebUrl: linkObj?.webUrl || null,
+      };
+    })
+    .sort((a, b) => {
+      // Show out-of-sync and actively watching shows first
+      if (a.inSync !== b.inSync) return a.inSync ? 1 : -1;
+      if (a.watchStatus === 'watching' && b.watchStatus !== 'watching') return -1;
+      if (b.watchStatus === 'watching' && a.watchStatus !== 'watching') return 1;
+      return a.title.localeCompare(b.title);
+    });
+
+  return {
+    configured: true,
+    online,
+    serverName: instances[0]?.name || 'Plex',
+    lastSyncedAt: link?.last_synced_at || null,
+    activeSessions,
+    items,
+    summary: {
+      totalOnPlex: items.length,
+      inSyncCount,
+      outOfSyncCount: moonlitAheadCount + plexAheadCount,
+      moonlitAheadCount,
+      plexAheadCount,
+    },
+  };
 }
 
 function matchPlexItemWithConfidence(plexItem, animeList) {

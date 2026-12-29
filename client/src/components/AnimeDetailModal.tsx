@@ -21,6 +21,7 @@ import {
   BookOpen,
   ChevronDown,
   Clock,
+  Upload,
 } from 'lucide-react';
 import type {
   EpisodeProgress,
@@ -111,6 +112,8 @@ export function AnimeDetailModal({
 
   const [plexLink, setPlexLink] = useState<{ webUrl: string; appUrl: string | null } | null>(null);
   const [jellyfinLink, setJellyfinLink] = useState<{ webUrl: string } | null>(null);
+  const [plexPushBusy, setPlexPushBusy] = useState(false);
+  const [plexPushNote, setPlexPushNote] = useState<string | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeProgress[]>([]);
   const [prediction, setPrediction] = useState<LivePrediction | null>(null);
 
@@ -161,6 +164,7 @@ export function AnimeDetailModal({
     setSynopsisExpanded(false);
     setFitExpanded(false);
     setLastSavedAt(null);
+    setPlexPushNote(null);
     loadDetails(animeId);
   }, [animeId, loadDetails]);
 
@@ -648,6 +652,71 @@ export function AnimeDetailModal({
                     episodes={episodes}
                     onRatingChanged={handleEpisodeRatingUpdate}
                   />
+
+                  {/* Live Plex Exact Episode Sync Row */}
+                  {(anime.plex_available || anime.plex_rating_key) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-400/20 bg-amber-500/[0.06] px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-white">
+                          <span className="inline-flex items-center gap-1.5 text-amber-300">
+                            <Tv className="h-3.5 w-3.5" /> Plex Episode Sync
+                          </span>
+                          <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-slate-200 tabular-nums">
+                            Plex: Ep {anime.plex_watched_count ?? 0}/{anime.plex_total_episodes || anime.episodes_total || '?'}
+                          </span>
+                          {(anime.plex_watched_count ?? 0) === anime.episodes_watched ? (
+                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                              Synced
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                              Out of sync
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {plexPushNote ||
+                            'Updating episode progress in Moonlit automatically marks episodes on Plex.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={plexPushBusy}
+                        onClick={async () => {
+                          setPlexPushBusy(true);
+                          setPlexPushNote(null);
+                          try {
+                            const res = await api.pushPlexProgress({
+                              animeId: anime.id,
+                              allowUnscrobble: true,
+                            });
+                            const item = res.items[0];
+                            if (item?.ok) {
+                              setPlexPushNote(
+                                `Plex updated to Ep ${item.plexWatched ?? anime.episodes_watched}${item.totalEpisodes ? `/${item.totalEpisodes}` : ''}.`
+                              );
+                              loadDetails(anime.id);
+                              onUpdated();
+                            } else {
+                              setPlexPushNote(item?.error || 'Could not update Plex.');
+                            }
+                          } catch (err) {
+                            setPlexPushNote(err instanceof Error ? err.message : 'Plex push failed.');
+                          } finally {
+                            setPlexPushBusy(false);
+                          }
+                        }}
+                        className="ac-press inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-amber-400 px-3 text-[11px] font-bold text-[#060711] hover:bg-amber-300 disabled:opacity-50"
+                      >
+                        <Upload className={`h-3 w-3 ${plexPushBusy ? 'animate-bounce' : ''}`} />
+                        {plexPushBusy
+                          ? 'Syncing…'
+                          : anime.episodes_watched > 0
+                          ? `Sync Ep 1–${anime.episodes_watched} → Plex`
+                          : 'Reset Plex to 0'}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Tier Anchor Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3">

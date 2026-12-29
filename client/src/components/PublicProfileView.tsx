@@ -14,8 +14,12 @@ import {
   AlertTriangle,
   Eye,
   Heart,
+  Quote,
+  Film,
+  UserRound,
+  Image as ImageIcon,
 } from 'lucide-react';
-import type { ProfileBannerStyle, PublicProfileAnimeItem, PublicProfileResponse } from '../types';
+import type { AvatarFrameStyle, ProfileBannerStyle, PublicProfileAnimeItem, PublicProfileResponse } from '../types';
 import { UserAvatar } from './settings/SettingsPrimitives';
 
 export const BANNER_PRESETS: Record<
@@ -66,6 +70,16 @@ const ACCENT_PILL_MAP: Record<string, string> = {
   emerald: 'bg-emerald-500/22 text-emerald-200 ring-emerald-400/35',
   rose: 'bg-rose-500/22 text-rose-200 ring-rose-400/35',
   amber: 'bg-amber-500/22 text-amber-200 ring-amber-400/35',
+  crimson: 'bg-red-500/22 text-red-200 ring-red-400/35',
+  indigo: 'bg-indigo-500/22 text-indigo-200 ring-indigo-400/35',
+};
+
+const AVATAR_FRAME_CLASSES: Record<AvatarFrameStyle, string> = {
+  ring: 'ring-[3px] ring-violet-400/75 shadow-lg',
+  glow: 'ring-[3px] ring-violet-400 shadow-[0_0_28px_rgba(139,92,246,0.65)]',
+  gold: 'ring-[3px] ring-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.45)]',
+  prism: 'bg-gradient-to-tr from-sky-400 via-violet-500 to-rose-400 p-[3px] shadow-xl',
+  minimal: 'ring-2 ring-white/20 shadow-md',
 };
 
 const TIER_COLORS: Record<string, string> = {
@@ -119,11 +133,18 @@ interface Props {
   data: PublicProfileResponse;
   hasUnsavedDraft?: boolean;
   onQuickVisibilityChange?: (vis: 'friends' | 'public') => void;
+  onExportPng?: () => void;
 }
 
-export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibilityChange }: Props) {
+export function PublicProfileView({
+  data,
+  hasUnsavedDraft = false,
+  onQuickVisibilityChange,
+  onExportPng,
+}: Props) {
   const { profile, sections, taste_compatibility, preview_mode, would_be_visible_to_viewer, blocked_reason } = data;
   const bannerStyle: ProfileBannerStyle = profile.banner_style || 'nebula';
+  const avatarFrame: AvatarFrameStyle = profile.avatar_frame || 'ring';
   const preset = BANNER_PRESETS[bannerStyle] || BANNER_PRESETS.nebula;
   const accentPill = ACCENT_PILL_MAP[profile.accent_color || 'violet'] || ACCENT_PILL_MAP.violet;
 
@@ -198,10 +219,10 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
       )}
 
       {/* Profile Showcase Card */}
-      <article className="min-w-0 overflow-hidden rounded-[30px] border border-white/[0.11] bg-[#0B0D1C] shadow-floating">
-        {/* Atmospheric Banner Header */}
+      <article className="ac-surface-card min-w-0 overflow-hidden rounded-[30px] shadow-floating">
+        {/* Atmospheric Banner Header (explicit z-0 so overlapping avatar always paints cleanly ABOVE it!) */}
         <div
-          className="ac-hero-dark relative h-32 w-full overflow-hidden sm:h-40"
+          className="ac-hero-dark relative z-0 h-32 w-full overflow-hidden sm:h-40"
           style={{ background: preset.gradient }}
         >
           {bannerStyle === 'anime' && profile.banner_url && (
@@ -211,8 +232,18 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
               className="h-full w-full object-cover object-center opacity-70"
             />
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D1C] via-[#0B0D1C]/30 to-black/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[rgb(var(--bg-surface-rgb))] via-black/25 to-black/15" />
           <div className="absolute right-4 top-4 flex flex-wrap items-center gap-1.5">
+            {onExportPng && (
+              <button
+                type="button"
+                onClick={onExportPng}
+                className="ac-press inline-flex items-center gap-1 rounded-full bg-black/55 px-3 py-1 text-[10px] font-bold text-white ring-1 ring-inset ring-white/25 backdrop-blur-md hover:bg-black/75"
+              >
+                <ImageIcon className="h-3 w-3" />
+                Export PNG
+              </button>
+            )}
             <span
               className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[10px] font-bold ring-1 ring-inset backdrop-blur-md ${visBadge.cls}`}
             >
@@ -222,14 +253,19 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
           </div>
         </div>
 
-        {/* Identity Row */}
-        <div className="space-y-5 px-4 pb-6 sm:px-6">
-          <div className="-mt-11 flex flex-col justify-between gap-4 sm:-mt-12 sm:flex-row sm:items-end">
-            <div className="flex min-w-0 items-end gap-3.5">
-              <div className={`shrink-0 rounded-full bg-[#0B0D1C] p-1 ring-2 ${preset.accentRing}`}>
-                <UserAvatar user={profile} size="xl" />
+        {/* Identity Row (explicit relative z-10 + avatar z-20 — ZERO overlap under banner!) */}
+        <div className="relative z-10 space-y-5 px-4 pb-6 sm:px-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div className="flex min-w-0 flex-col items-start gap-3 sm:flex-row sm:items-end sm:gap-4">
+              <div className="relative z-20 -mt-12 shrink-0 rounded-full bg-[rgb(var(--bg-surface-rgb))] p-1.5 sm:-mt-14">
+                <div className={`rounded-full ${AVATAR_FRAME_CLASSES[avatarFrame] || AVATAR_FRAME_CLASSES.ring}`}>
+                  <div className="rounded-full bg-[rgb(var(--bg-surface-rgb))] p-[2px]">
+                    <UserAvatar user={profile} size="xl" />
+                  </div>
+                </div>
               </div>
-              <div className="min-w-0 pb-1">
+
+              <div className="min-w-0 pt-0.5 sm:pb-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate font-display text-xl font-extrabold text-white sm:text-2xl">
                     {profile.display_name}
@@ -242,8 +278,13 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
                       {profile.status_badge}
                     </span>
                   )}
+                  {profile.watching_mood && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.12]">
+                      {profile.watching_mood}
+                    </span>
+                  )}
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
+                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
                   <span>@{profile.username}</span>
                   {profile.location && (
                     <span className="inline-flex items-center gap-1">
@@ -280,9 +321,12 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
             ) : null}
           </div>
 
-          {/* Tagline, Bio, Genres & External Links */}
+          {/* Tagline, Bio, Signature Spotlights, Quote, Genres & External Links */}
           {(profile.tagline ||
             profile.bio ||
+            profile.favorite_character ||
+            profile.favorite_studio ||
+            profile.favorite_quote ||
             (profile.favorite_genres && profile.favorite_genres.length > 0) ||
             profile.social_links?.anilist ||
             profile.social_links?.mal ||
@@ -295,6 +339,32 @@ export function PublicProfileView({ data, hasUnsavedDraft = false, onQuickVisibi
                 <p className="whitespace-pre-line break-words text-xs leading-relaxed text-slate-300 sm:text-[13px]">
                   {profile.bio}
                 </p>
+              )}
+
+              {(profile.favorite_character || profile.favorite_studio) && (
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {profile.favorite_character && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1 text-[11px] text-slate-200">
+                      <UserRound className="h-3 w-3 text-violet-300" />
+                      <span className="text-slate-400">Fav Character:</span>
+                      <strong className="font-semibold text-white">{profile.favorite_character}</strong>
+                    </span>
+                  )}
+                  {profile.favorite_studio && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1 text-[11px] text-slate-200">
+                      <Film className="h-3 w-3 text-sky-300" />
+                      <span className="text-slate-400">Fav Studio:</span>
+                      <strong className="font-semibold text-white">{profile.favorite_studio}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {profile.favorite_quote && (
+                <blockquote className="flex items-start gap-2.5 rounded-2xl border border-violet-400/20 bg-violet-500/[0.07] px-3.5 py-2.5 text-xs italic leading-relaxed text-slate-200">
+                  <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" />
+                  <span className="break-words">“{profile.favorite_quote}”</span>
+                </blockquote>
               )}
 
               {profile.favorite_genres && profile.favorite_genres.length > 0 && (

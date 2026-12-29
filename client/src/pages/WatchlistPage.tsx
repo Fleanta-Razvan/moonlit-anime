@@ -20,6 +20,7 @@ import { SPRING_PILL } from '../motion/primitives';
 import { PosterCard } from '../components/PosterCard';
 import { PosterWallSkeleton } from '../components/Skeletons';
 import { LiveDownloadsBar, useArrDownloadQueue } from '../components/LiveDownloadsBar';
+import { LivePlexWatchlistBar } from '../components/LivePlexWatchlistBar';
 import { MoonlitSelect } from '../components/MoonlitSelect';
 
 type SortKey = 'match' | 'rating' | 'shortest' | 'plex' | 'alpha';
@@ -31,6 +32,8 @@ interface Props {
   refreshKey: number;
   activeGenre: string;
   showLiveDownloads?: boolean;
+  showLivePlex?: boolean;
+  cardDensity?: 'cozy' | 'comfortable' | 'compact';
   onOpenFilters: () => void;
   onOpenDetail: (anime: ScoredAnime) => void;
   onOpenDrop: (anime: ScoredAnime) => void;
@@ -43,6 +46,8 @@ export function WatchlistPage({
   refreshKey,
   activeGenre,
   showLiveDownloads = true,
+  showLivePlex = true,
+  cardDensity = 'comfortable',
   onOpenFilters,
   onOpenDetail,
   onOpenDrop,
@@ -218,7 +223,7 @@ export function WatchlistPage({
   return (
     <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Minimal Streaming Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-baseline gap-3">
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
@@ -436,7 +441,7 @@ export function WatchlistPage({
       {showListForm && (
         <form
           onSubmit={handleCreateList}
-          className="space-y-3 rounded-2xl border border-white/[0.1] bg-white/[0.03] p-4"
+          className="ac-surface-card space-y-3 p-4"
         >
           <div className="flex flex-wrap items-center gap-3">
             <input
@@ -444,7 +449,7 @@ export function WatchlistPage({
               value={listName}
               onChange={(e) => setListName(e.target.value)}
               placeholder="List name (e.g., Weekend Short Binges)"
-              className="min-w-[200px] flex-1 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs text-white placeholder:text-slate-500"
+              className="min-w-[200px] flex-1 rounded-2xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
             />
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
               <input
@@ -464,7 +469,7 @@ export function WatchlistPage({
                 value={smartMaxEps}
                 onChange={(e) => setSmartMaxEps(e.target.value)}
                 placeholder="Max episodes (e.g. 13)"
-                className="w-44 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-white"
+                className="w-44 rounded-2xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 text-xs text-white focus:border-violet-400 focus:outline-none"
               />
               <input
                 type="number"
@@ -474,7 +479,7 @@ export function WatchlistPage({
                 value={smartMinRating}
                 onChange={(e) => setSmartMinRating(e.target.value)}
                 placeholder="Min rating (0-10)"
-                className="w-36 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-white"
+                className="w-36 rounded-2xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 text-xs text-white focus:border-violet-400 focus:outline-none"
               />
               <label className="inline-flex items-center gap-1.5 text-slate-300">
                 <input type="checkbox" checked={smartDubOnly} onChange={(e) => setSmartDubOnly(e.target.checked)} />
@@ -597,6 +602,18 @@ export function WatchlistPage({
         </div>
       )}
 
+      {/* Live Plex Watchlist — exact episode sync & active streams */}
+      {showLivePlex && (
+        <LivePlexWatchlistBar
+          enabled={showLivePlex}
+          onOpenAnimeById={(id) => {
+            const found = data?.items.find((x) => x.id === id);
+            if (found) onOpenDetail(found);
+          }}
+          onSynced={() => revalidate(true)}
+        />
+      )}
+
       {/* Live Sonarr / Radarr Downloads directly inside Watchlist */}
       {showLiveDownloads && (
         <LiveDownloadsBar
@@ -614,7 +631,7 @@ export function WatchlistPage({
       {isLoading ? (
         <PosterWallSkeleton count={10} />
       ) : displayedItems.length === 0 ? (
-        <div className="rounded-[26px] border border-white/[0.07] bg-[#0B0E1E]/60 p-14 text-center">
+        <div className="ac-surface-card rounded-[26px] border border-white/[0.08] p-14 text-center">
           {filter === 'hidden' ? (
             <p className="inline-flex items-center gap-2 text-sm text-slate-400">
               <EyeOff className="h-4 w-4" /> No anime hidden by the English Dub rule right now.
@@ -639,7 +656,15 @@ export function WatchlistPage({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-5">
+          <div
+            className={
+              cardDensity === 'cozy'
+                ? 'grid grid-cols-2 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
+                : cardDensity === 'compact'
+                ? 'grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6'
+                : 'grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-5'
+            }
+          >
             {windowedItems.map((anime, idx) => {
               const checked = selectedIds.has(anime.id);
               return (

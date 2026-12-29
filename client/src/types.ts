@@ -32,10 +32,16 @@ export interface PublicProfileSections {
 }
 
 export type ProfileBannerStyle = 'nebula' | 'sunset' | 'cyber' | 'sakura' | 'emerald' | 'anime';
+export type AvatarFrameStyle = 'ring' | 'glow' | 'gold' | 'prism' | 'minimal';
 
 export interface ProfileMeta {
   tagline: string;
   status_badge: string;
+  watching_mood: string;
+  favorite_character: string;
+  favorite_studio: string;
+  favorite_quote: string;
+  avatar_frame: AvatarFrameStyle;
   location: string;
   banner_style: ProfileBannerStyle;
   banner_anime_id: number | null;
@@ -1429,6 +1435,11 @@ export interface PublicProfileResponse {
     accent_color: string;
     tagline?: string;
     status_badge?: string;
+    watching_mood?: string;
+    favorite_character?: string;
+    favorite_studio?: string;
+    favorite_quote?: string;
+    avatar_frame?: AvatarFrameStyle;
     location?: string;
     banner_style?: ProfileBannerStyle;
     banner_anime_id?: number | null;
@@ -1595,5 +1606,86 @@ export interface PluginLogItem {
   meta: Record<string, unknown>;
   created_at: string;
 }
+
+export interface LivePlexSessionItem {
+  sessionKey: string;
+  provider: 'plex';
+  user: string;
+  title: string;
+  seriesTitle: string;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  type: string;
+  state: string;
+  client: string;
+  progressPct: number;
+  transcoding: boolean;
+  serverName: string;
+  animeId: number | null;
+  posterUrl: string | null;
+}
+
+export interface LivePlexWatchlistItem {
+  id: number;
+  title: string;
+  posterUrl: string | null;
+  format: string;
+  watchStatus: WatchStatus;
+  moonlitWatched: number;
+  plexWatched: number;
+  totalEpisodes: number | null;
+  inSync: boolean;
+  aheadOn: 'moonlit' | 'plex' | 'synced';
+  nextEpisodeNumber: number | null;
+  nextEpisodeTitle: string | null;
+  plexLastSyncedAt: string | null;
+  plexWebUrl: string | null;
+}
+
+export interface LivePlexWatchlistResponse {
+  configured: boolean;
+  online: boolean;
+  serverName: string | null;
+  lastSyncedAt: string | null;
+  activeSessions: LivePlexSessionItem[];
+  items: LivePlexWatchlistItem[];
+  summary: {
+    totalOnPlex: number;
+    inSyncCount: number;
+    outOfSyncCount: number;
+    moonlitAheadCount: number;
+    plexAheadCount: number;
+  };
+}
+
+export interface PlexPushProgressResponse {
+  ok: boolean;
+  dryRun?: boolean;
+  matchedAnime: number;
+  updatedAnime: number;
+  alreadyInSync: number;
+  episodesScrobbled: number;
+  episodesUnscrobbled: number;
+  failed: number;
+  items: {
+    id: number;
+    title: string;
+    ok: boolean;
+    scrobbled?: number;
+    unscrobbled?: number;
+    moonlitWatched?: number;
+    plexWatched?: number;
+    totalEpisodes?: number | null;
+    error?: string;
+  }[];
+}
+
+export interface PlexLiveSyncResponse {
+  ok: boolean;
+  pull: Record<string, unknown>;
+  push: PlexPushProgressResponse | { ok: false; error: string };
+  watchlist: LivePlexWatchlistResponse;
+}
+
 
 

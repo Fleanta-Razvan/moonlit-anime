@@ -69,7 +69,7 @@ export function CalendarView({ onOpenAnimeById }: Props) {
 
   return (
     <div className="ac-view-enter space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] p-4">
+      <div className="ac-surface-card flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
           <div className="flex items-center gap-2">
             <CalendarIcon className="h-4 w-4 text-violet-400" />
@@ -114,7 +114,7 @@ export function CalendarView({ onOpenAnimeById }: Props) {
           ))}
         </div>
       ) : upcoming.length === 0 && tba.length === 0 ? (
-        <div className="rounded-[26px] border border-white/[0.08] bg-[#0B0D1C] p-10 text-center">
+        <div className="ac-surface-card p-10 text-center">
           <Clock className="mx-auto h-8 w-8 text-slate-500" />
           <h3 className="mt-3 text-base font-bold text-white">No airing episodes scheduled</h3>
           <p className="mt-1 text-xs text-slate-400">
@@ -142,7 +142,7 @@ export function CalendarView({ onOpenAnimeById }: Props) {
                     key={ep.id}
                     type="button"
                     onClick={() => onOpenAnimeById?.(ep.id)}
-                    className="ac-press flex w-full items-center gap-3.5 rounded-[20px] border border-white/[0.08] bg-[#0B0D1C] p-3 text-left hover:border-violet-400/40"
+                    className="ac-press ac-surface-card flex w-full items-center gap-3.5 p-3 text-left hover:border-violet-400/40"
                   >
                     {ep.poster_url ? (
                       <img src={ep.poster_url} alt={ep.title} className="h-16 w-12 rounded-xl object-cover" />

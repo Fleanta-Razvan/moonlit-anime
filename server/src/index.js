@@ -1382,21 +1382,25 @@ app.patch('/api/anime/:id', requireAuth, async (req, res, next) => {
         },
       }).catch(() => {});
     }
-    if (episodesWatched > existing.episodes_watched) {
-      emitAppEvent(APP_EVENTS.EPISODE_WATCHED, {
-        userId: req.user.id,
-        payload: {
-          animeId: updated.id,
-          title: updated.title,
-          episodeNumber: episodesWatched,
-          watchStatus: updated.watch_status,
-        },
-      }).catch(() => {});
-      if (existing.plex_rating_key) {
-        scrobblePlexProgress(existing, episodesWatched).catch(() => {});
+    if (episodesWatched !== existing.episodes_watched || (watchStatus === 'completed' && existing.watch_status !== 'completed')) {
+      if (episodesWatched > existing.episodes_watched) {
+        emitAppEvent(APP_EVENTS.EPISODE_WATCHED, {
+          userId: req.user.id,
+          payload: {
+            animeId: updated.id,
+            title: updated.title,
+            episodeNumber: episodesWatched,
+            watchStatus: updated.watch_status,
+          },
+        }).catch(() => {});
       }
-      if (existing.jellyfin_item_id) {
-        scrobbleJellyfinProgress(existing, episodesWatched, req.user.id).catch(() => {});
+      // Live two-way write-back to Plex & Jellyfin (works for both multi-instance & legacy configs!)
+      scrobblePlexProgress(updated, episodesWatched, {
+        userId: req.user.id,
+        allowUnscrobble: episodesWatched < existing.episodes_watched,
+      }).catch(() => {});
+      if (updated.jellyfin_item_id && episodesWatched > existing.episodes_watched) {
+        scrobbleJellyfinProgress(updated, episodesWatched, req.user.id).catch(() => {});
       }
     }
 

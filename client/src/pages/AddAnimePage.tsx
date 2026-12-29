@@ -109,7 +109,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
   const previewPanel = (
     <>
       {loadingPreview ? (
-            <div className="flex h-96 items-center justify-center rounded-[26px] border border-white/[0.08] bg-[#0B0D1C] text-sm text-slate-400">
+            <div className="ac-surface-card flex h-96 items-center justify-center text-sm text-slate-400">
               <Loader2 className="mr-2 h-5 w-5 animate-spin text-violet-400" />
               Checking English dub cast &amp; scoring against your anchors…
             </div>
@@ -118,11 +118,11 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
               {addError}
             </div>
           ) : !preview ? (
-            <div className="flex h-96 items-center justify-center rounded-[26px] border border-dashed border-white/[0.10] bg-[#0B0D1C]/50 p-8 text-center text-sm text-slate-500">
+            <div className="ac-surface-card flex h-96 items-center justify-center border-dashed p-8 text-center text-sm text-slate-500">
               Select a result to inspect its English dub status, Taste Fit bars, and predicted tier before adding.
             </div>
           ) : (
-            <div className="rounded-[26px] border border-white/[0.10] bg-[#0B0D1C]">
+            <div className="ac-surface-card overflow-hidden">
               {preview.banner_url && (
                 <div className="relative h-24 overflow-hidden rounded-t-[26px] bg-[#060711] lg:h-36">
                   <img src={preview.banner_url} alt="" className="h-full w-full object-cover opacity-55" />
@@ -211,7 +211,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
 
   return (
     <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
-      <div>
+      <div className="border-b border-white/[0.07] pb-5">
         <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
           Add &amp; Pre-Screen
         </h1>
@@ -228,7 +228,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search any anime (e.g., Frieren, Apothecary Diaries, Horimiya, Vinland Saga)..."
-          className="h-12 w-full rounded-full border border-white/[0.10] bg-[#0B0D1C] pl-12 pr-12 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+          className="h-12 w-full rounded-full border border-white/[0.10] bg-white/[0.04] pl-12 pr-12 text-sm text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
         />
         {searching ? (
           <Loader2 className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-violet-400" />
@@ -254,7 +254,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
         {/* Search Results */}
         <div className="min-w-0 space-y-2.5">
           {results.length === 0 ? (
-            <div className="rounded-[24px] border border-dashed border-white/[0.10] bg-[#0B0D1C]/50 p-12 text-center text-sm text-slate-500">
+            <div className="ac-surface-card border-dashed p-12 text-center text-sm text-slate-500">
               {query.trim().length < 2
                 ? 'Type an anime title to search AniList.'
                 : searching
@@ -272,7 +272,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
                   className={`ac-press flex w-full items-center gap-3.5 rounded-[20px] border p-3 text-left transition-colors ${
                     active
                       ? 'border-violet-400/60 bg-violet-500/15'
-                      : 'border-white/[0.08] bg-[#0B0D1C] hover:border-white/[0.18]'
+                      : 'ac-surface-card hover:border-white/[0.18]'
                   }`}
                 >
                   {item.poster_url ? (

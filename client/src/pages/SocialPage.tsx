@@ -203,23 +203,23 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Left: Find People & Incoming Requests */}
           <div className="space-y-5 lg:col-span-1">
-            <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+            <section className="ac-surface-card space-y-3 p-5">
               <h2 className="font-display text-sm font-semibold text-white">Find people</h2>
               <form onSubmit={handleSearch} className="flex gap-2">
                 <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={searchQ}
                     onChange={(e) => setSearchQ(e.target.value)}
                     placeholder="Username"
-                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-white/[0.03] pl-8 pr-3 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
+                    className="h-10 w-full rounded-full border border-white/[0.09] bg-white/[0.04] pl-9 pr-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={searching}
-                  className="ac-press h-10 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#060711] hover:bg-slate-200"
+                  className="ac-press h-10 rounded-full bg-white px-4 text-xs font-bold text-[#060711] hover:bg-slate-200"
                 >
                   Find
                 </button>
@@ -238,7 +238,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                           <button
                             type="button"
                             onClick={() => handleViewProfile(u.username)}
-                            className="ac-press rounded-lg bg-white/[0.05] p-2 text-slate-300 hover:bg-white/[0.1] hover:text-white"
+                            className="ac-press rounded-full bg-white/[0.06] p-2 text-slate-300 hover:bg-white/[0.12] hover:text-white"
                             title="View profile"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -260,7 +260,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                                 setStatusMsg({ ok: false, text: err instanceof Error ? err.message : 'Request failed.' });
                               }
                             }}
-                            className="ac-press inline-flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1.5 text-[11px] font-medium text-violet-100 hover:bg-violet-500/30"
+                            className="ac-press inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-3 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/30"
                           >
                             <UserPlus className="h-3 w-3" /> Add
                           </button>
@@ -272,7 +272,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
               )}
             </section>
 
-            <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+            <section className="ac-surface-card space-y-3 p-5">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold text-white">Incoming requests</h2>
                 <span className="font-mono text-xs text-slate-400 tabular-nums">
@@ -294,7 +294,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             await api.respondFriendRequest(req.friendship_id, 'accept');
                             loadAll();
                           }}
-                          className="ac-press rounded-lg bg-white px-2.5 py-1.5 text-[#060711] hover:bg-slate-200"
+                          className="ac-press rounded-full bg-white px-2.5 py-1.5 text-[#060711] hover:bg-slate-200"
                           aria-label="Accept friend request"
                         >
                           <Check className="h-3.5 w-3.5" />
@@ -305,7 +305,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             await api.respondFriendRequest(req.friendship_id, 'reject');
                             loadAll();
                           }}
-                          className="ac-press rounded-lg bg-white/[0.06] p-1.5 text-slate-300 hover:bg-rose-500/20 hover:text-rose-200"
+                          className="ac-press rounded-full bg-white/[0.06] p-1.5 text-slate-300 hover:bg-rose-500/20 hover:text-rose-200"
                           aria-label="Decline friend request"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -322,7 +322,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
 
           {/* Right: Friends Directory */}
           <div className="space-y-5 lg:col-span-2">
-            <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+            <section className="ac-surface-card p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="font-display text-base font-semibold text-white">Friends</h2>
                 <span className="font-mono text-xs text-slate-400 tabular-nums">
@@ -330,7 +330,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                 </span>
               </div>
               {loading && !overview ? (
-                <div className="ac-skeleton h-28 rounded-xl" />
+                <div className="ac-skeleton h-28 rounded-2xl" />
               ) : overview?.friends.length ? (
                 <div className="divide-y divide-white/[0.06]">
                   {overview.friends.map((f) => (
@@ -349,7 +349,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                         <button
                           type="button"
                           onClick={() => handleViewProfile(f.user.username)}
-                          className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 text-xs font-medium text-white hover:bg-white/[0.14]"
+                          className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 text-xs font-semibold text-white hover:bg-white/[0.14]"
                         >
                           <Eye className="h-3.5 w-3.5" /> Taste match
                         </button>
@@ -359,7 +359,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             await api.removeFriend(f.user.id);
                             loadAll();
                           }}
-                          className="ac-press min-h-[36px] rounded-lg px-2.5 text-xs text-slate-400 hover:bg-white/[0.05] hover:text-white"
+                          className="ac-press min-h-[36px] rounded-full px-3 text-xs text-slate-400 hover:bg-white/[0.06] hover:text-white"
                         >
                           Remove
                         </button>
@@ -370,7 +370,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             setStatusMsg({ ok: true, text: `Blocked @${f.user.username}.` });
                             loadAll();
                           }}
-                          className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 text-xs text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                          className="ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
                         >
                           <Ban className="h-3.5 w-3.5" /> Block
                         </button>
@@ -386,13 +386,13 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
             </section>
 
             {overview && overview.blockedUsers.length > 0 && (
-              <section className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+              <section className="ac-surface-card space-y-3 p-5">
                 <h3 className="text-xs font-medium text-slate-400">Blocked users</h3>
                 <div className="flex flex-wrap gap-2">
                   {overview.blockedUsers.map((b) => (
                     <div
                       key={b.friendship_id}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 text-xs text-slate-200"
+                      className="inline-flex items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.03] px-3 py-1.5 text-xs text-slate-200"
                     >
                       <span>@{b.user.username}</span>
                       <button
@@ -420,7 +420,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
           <div className="space-y-5 lg:col-span-1">
             <form
               onSubmit={handleCreateSharedList}
-              className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5"
+              className="ac-surface-card space-y-3 p-5"
             >
               <h2 className="font-display text-sm font-semibold text-white">New shared list</h2>
               <div className="flex gap-2">
@@ -429,18 +429,18 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                   value={newListName}
                   onChange={(e) => setNewListName(e.target.value)}
                   placeholder="List name"
-                  className="h-10 flex-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
+                  className="h-10 flex-1 rounded-full border border-white/[0.09] bg-white/[0.04] px-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="ac-press inline-flex h-10 items-center gap-1 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#060711] hover:bg-slate-200"
+                  className="ac-press inline-flex h-10 items-center gap-1 rounded-full bg-white px-4 text-xs font-bold text-[#060711] hover:bg-slate-200"
                 >
                   <Plus className="h-3.5 w-3.5" /> Create
                 </button>
               </div>
             </form>
 
-            <section className="space-y-2 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+            <section className="ac-surface-card space-y-2 p-5">
               <h3 className="mb-2 text-xs font-medium text-slate-400">Your lists</h3>
               <div className="divide-y divide-white/[0.06]">
                 {sharedLists.ownedLists.map((l) => (
@@ -448,7 +448,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                     key={l.id}
                     type="button"
                     onClick={() => setSelectedListId(l.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2.5 text-left text-xs transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-left text-xs transition-colors ${
                       selectedListId === l.id ? 'bg-white/[0.09] text-white' : 'text-slate-300 hover:bg-white/[0.04]'
                     }`}
                   >
@@ -466,7 +466,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
               )}
             </section>
 
-            <section className="space-y-2 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+            <section className="ac-surface-card space-y-2 p-5">
               <h3 className="mb-2 text-xs font-medium text-slate-400">Shared with you</h3>
               <div className="divide-y divide-white/[0.06]">
                 {sharedLists.sharedWithMe.map((l) => (
@@ -494,7 +494,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             await loadAll();
                             setSelectedListId(l.id);
                           }}
-                          className="ac-press rounded-lg bg-white px-3 py-1.5 text-[11px] font-semibold text-[#060711]"
+                          className="ac-press rounded-full bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#060711]"
                         >
                           Accept
                         </button>
@@ -504,7 +504,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             await api.respondSharedListInvite(l.id, false);
                             loadAll();
                           }}
-                          className="ac-press rounded-lg bg-white/[0.06] px-3 py-1.5 text-[11px] text-slate-300"
+                          className="ac-press rounded-full bg-white/[0.06] px-3.5 py-1.5 text-[11px] text-slate-300"
                         >
                           Decline
                         </button>
@@ -522,7 +522,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
           {/* Right: Active Collaborative List Workspace */}
           <div className="lg:col-span-2">
             {listDetail ? (
-              <div className="space-y-5 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+              <div className="ac-surface-card space-y-5 p-5">
                 <div className="border-b border-white/[0.07] pb-4">
                   <h2 className="font-display text-lg font-semibold text-white">{listDetail.list.name}</h2>
                   <p className="mt-0.5 text-xs text-slate-400">
@@ -559,7 +559,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                           setStatusMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to add anime.' });
                         }
                       }}
-                      className="ac-press min-h-[40px] rounded-xl bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200 disabled:opacity-40"
+                      className="ac-press min-h-[40px] rounded-full bg-white px-5 text-xs font-bold text-[#060711] hover:bg-slate-200 disabled:opacity-40"
                     >
                       Add
                     </button>
@@ -575,7 +575,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                       <div key={it.anime_id} className="flex items-center justify-between gap-3 py-2.5">
                         <div className="flex min-w-0 items-center gap-3">
                           {it.poster_url && (
-                            <img src={it.poster_url} alt="" className="h-12 w-9 rounded-md object-cover" />
+                            <img src={it.poster_url} alt="" className="h-12 w-9 rounded-xl object-cover" />
                           )}
                           <div className="min-w-0">
                             <div className="truncate text-xs font-medium text-white">{it.title}</div>
@@ -591,7 +591,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                               await api.removeSharedListItem(listDetail.list.id, it.anime_id);
                               loadListDetail(listDetail.list.id);
                             }}
-                            className="ac-press rounded-lg p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                            className="ac-press rounded-full p-2 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
                             aria-label={`Remove ${it.title}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -617,7 +617,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                         value={inviteUsername}
                         onChange={(e) => setInviteUsername(e.target.value)}
                         placeholder="Username to invite"
-                        className="h-10 min-w-[160px] flex-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
+                        className="h-10 min-w-[160px] flex-1 rounded-full border border-white/[0.09] bg-white/[0.04] px-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
                       />
                       <MoonlitSelect
                         value={inviteRole}
@@ -643,7 +643,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                             setStatusMsg({ ok: false, text: err instanceof Error ? err.message : 'Invite failed.' });
                           }
                         }}
-                        className="ac-press h-10 rounded-xl bg-white px-4 text-xs font-semibold text-[#060711] hover:bg-slate-200"
+                        className="ac-press h-10 rounded-full bg-white px-5 text-xs font-bold text-[#060711] hover:bg-slate-200"
                       >
                         Invite
                       </button>
@@ -653,7 +653,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                     {listDetail.members.map((m) => (
                       <div
                         key={m.id}
-                        className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs"
+                        className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs"
                       >
                         <span className="font-medium text-white">@{m.username}</span>
                         <span className="text-[11px] capitalize text-slate-400">
@@ -689,7 +689,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                         value={commentBody}
                         onChange={(e) => setCommentBody(e.target.value)}
                         placeholder="Add a note…"
-                        className="h-9 flex-1 rounded-xl border border-white/[0.09] bg-white/[0.03] px-3 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
+                        className="h-9 flex-1 rounded-full border border-white/[0.09] bg-white/[0.04] px-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400/60 focus:outline-none"
                       />
                       <button
                         type="button"
@@ -699,7 +699,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                           setCommentBody('');
                           loadListDetail(listDetail.list.id);
                         }}
-                        className="ac-press h-9 rounded-xl bg-white/[0.08] px-3 text-xs font-medium text-white hover:bg-white/[0.15]"
+                        className="ac-press h-9 rounded-full bg-white/[0.08] px-3.5 text-xs font-semibold text-white hover:bg-white/[0.15]"
                       >
                         Post
                       </button>
@@ -729,7 +729,7 @@ export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
                 </div>
               </div>
             ) : (
-              <div className="flex h-64 items-center justify-center rounded-2xl border border-white/[0.07] bg-[#0B0D1C] px-6 text-center text-xs text-slate-400">
+              <div className="ac-surface-card flex h-64 items-center justify-center px-6 text-center text-xs text-slate-400">
                 Select a shared list to view entries, collaborators, and notes.
               </div>
             )}

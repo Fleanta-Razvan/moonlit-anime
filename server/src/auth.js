@@ -43,10 +43,12 @@ export function parseCookies(cookieHeader) {
 }
 
 const VALID_BANNER_STYLES = new Set(['nebula', 'sunset', 'cyber', 'sakura', 'emerald', 'anime']);
+const VALID_AVATAR_FRAMES = new Set(['ring', 'glow', 'gold', 'prism', 'minimal']);
 
 export function normalizeProfileMeta(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const bannerStyle = VALID_BANNER_STYLES.has(src.banner_style) ? src.banner_style : 'nebula';
+  const avatarFrame = VALID_AVATAR_FRAMES.has(src.avatar_frame) ? src.avatar_frame : 'ring';
   const bannerAnimeId =
     Number.isInteger(Number(src.banner_anime_id)) && Number(src.banner_anime_id) > 0
       ? Number(src.banner_anime_id)
@@ -95,6 +97,11 @@ export function normalizeProfileMeta(raw) {
   return {
     tagline: String(src.tagline || '').trim().slice(0, 100),
     status_badge: String(src.status_badge || '').trim().slice(0, 36),
+    watching_mood: String(src.watching_mood || '').trim().slice(0, 40),
+    favorite_character: String(src.favorite_character || '').trim().slice(0, 64),
+    favorite_studio: String(src.favorite_studio || '').trim().slice(0, 64),
+    favorite_quote: String(src.favorite_quote || '').trim().slice(0, 160),
+    avatar_frame: avatarFrame,
     location: String(src.location || '').trim().slice(0, 60),
     banner_style: bannerStyle,
     banner_anime_id: bannerAnimeId,

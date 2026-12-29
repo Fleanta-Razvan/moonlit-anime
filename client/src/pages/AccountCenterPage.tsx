@@ -348,21 +348,36 @@ export function AccountCenterPage({
               <SettingsSection title="Language & Time Zone" icon={Settings}>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <SettingsField label="Interface Language">
-                    <select value={language} onChange={(e) => setLanguage(e.target.value)} className={SELECT_CLS}>
-                      <option value="en">English</option>
-                      <option value="ja">Japanese (Romaji Titles Preferred)</option>
-                      <option value="de">Deutsch</option>
-                      <option value="fr">Français</option>
-                      <option value="es">Español</option>
-                      <option value="ro">Română</option>
-                    </select>
+                    <MoonlitSelect
+                      value={language}
+                      onChange={setLanguage}
+                      ariaLabel="Interface language"
+                      options={[
+                        { value: 'en', label: 'English' },
+                        { value: 'ja', label: 'Japanese (Romaji Titles Preferred)' },
+                        { value: 'de', label: 'Deutsch' },
+                        { value: 'fr', label: 'Français' },
+                        { value: 'es', label: 'Español' },
+                        { value: 'ro', label: 'Română' },
+                      ]}
+                    />
                   </SettingsField>
                   <SettingsField label="Time Zone" hint="Used for episode airing schedules and sync timestamps.">
-                    <select value={timezone} onChange={(e) => setTimezone(e.target.value)} className={SELECT_CLS}>
-                      {['UTC', 'Europe/Bucharest', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo'].map((tz) => (
-                        <option key={tz} value={tz}>{tz}</option>
-                      ))}
-                    </select>
+                    <MoonlitSelect
+                      value={timezone}
+                      onChange={setTimezone}
+                      ariaLabel="Time zone"
+                      searchable
+                      options={[
+                        'UTC',
+                        'Europe/Bucharest',
+                        'Europe/London',
+                        'Europe/Berlin',
+                        'America/New_York',
+                        'America/Los_Angeles',
+                        'Asia/Tokyo',
+                      ].map((tz) => ({ value: tz, label: tz }))}
+                    />
                   </SettingsField>
                 </div>
               </SettingsSection>
@@ -433,50 +448,280 @@ export function AccountCenterPage({
           {section === 'appearance' && (
             <div className="space-y-6">
               <SettingsPageHeader
-                title="Appearance & Display Preferences"
-                description="Customize your Moonlit theme, accent color and download display."
+                title="Appearance Studio"
+                description="Live-preview themes, accent hues, glass blur, corner roundness, motion, and watchlist overlays — then save to sync across devices."
                 actions={
-                  <SettingsSaveButton
-                    saving={saving}
-                    onClick={() =>
-                      saveProfileFields(
-                        { profile_theme: profileTheme, accent_color: accentColor, display_prefs: displayPrefs },
-                        'Appearance settings saved.'
-                      )
-                    }
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const defaultPrefs = {
+                          ...displayPrefs,
+                          glass_intensity: 'balanced',
+                          corner_style: 'soft',
+                          card_density: 'comfortable',
+                          ambient_glow: true,
+                          reduce_motion: false,
+                          show_match_badges: true,
+                          show_live_downloads: true,
+                          show_live_plex: true,
+                        };
+                        setProfileTheme('midnight');
+                        setAccentColor('violet');
+                        setDisplayPrefs(defaultPrefs);
+                        document.documentElement.dataset.theme = 'midnight';
+                        document.documentElement.dataset.accent = 'violet';
+                        document.documentElement.dataset.glass = 'balanced';
+                        document.documentElement.dataset.corners = 'soft';
+                        document.documentElement.dataset.density = 'comfortable';
+                        document.documentElement.dataset.ambient = 'on';
+                        document.documentElement.dataset.motion = 'normal';
+                        document.documentElement.dataset.matchBadges = 'on';
+                      }}
+                      className="ac-press inline-flex min-h-[40px] items-center rounded-full bg-white/[0.06] px-4 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/[0.10] hover:bg-white/[0.12] hover:text-white"
+                    >
+                      Reset Defaults
+                    </button>
+                    <SettingsSaveButton
+                      saving={saving}
+                      onClick={() =>
+                        saveProfileFields(
+                          { profile_theme: profileTheme, accent_color: accentColor, display_prefs: displayPrefs },
+                          'Appearance settings saved.'
+                        )
+                      }
+                    />
+                  </div>
                 }
               />
               <SettingsBanner status={banner} />
-              <SettingsSection title="Theme & Accent" icon={Palette}>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <SettingsField label="Surface Theme">
-                    <select value={profileTheme} onChange={(e) => setProfileTheme(e.target.value)} className={SELECT_CLS}>
-                      <option value="midnight">Midnight Cinema (Default)</option>
-                      <option value="obsidian">Obsidian OLED</option>
-                      <option value="aurora">Aurora Indigo</option>
-                      <option value="slate">Soft Slate</option>
-                      <option value="light">Daylight Crisp (Light)</option>
-                    </select>
+
+              <SettingsSection
+                title="Surface Theme"
+                description="Click any theme to preview it live right away."
+                icon={Palette}
+              >
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {(
+                    [
+                      { id: 'midnight', label: 'Midnight Cinema', desc: 'Deep twilight navy', bg: '#070812', card: '#11162B', ring: '#8B5CF6' },
+                      { id: 'obsidian', label: 'Obsidian OLED', desc: 'True pure black', bg: '#020205', card: '#0C0D16', ring: '#A78BFA' },
+                      { id: 'aurora', label: 'Aurora Indigo', desc: 'Deep ocean teal', bg: '#04131A', card: '#0B222E', ring: '#38BDF8' },
+                      { id: 'slate', label: 'Soft Slate', desc: 'Calm graphite blue', bg: '#0F141E', card: '#192234', ring: '#94A3B8' },
+                      { id: 'sakura', label: 'Sakura Dusk', desc: 'Plum night blossom', bg: '#130916', card: '#24122B', ring: '#F472B6' },
+                      { id: 'light', label: 'Daylight Crisp', desc: 'Clean bright mode', bg: '#F4F6FC', card: '#FFFFFF', ring: '#7C3AED' },
+                    ] as const
+                  ).map((th) => {
+                    const active = profileTheme === th.id;
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        onClick={() => {
+                          setProfileTheme(th.id);
+                          document.documentElement.dataset.theme = th.id;
+                        }}
+                        className={`ac-press flex flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${
+                          active
+                            ? 'border-violet-400 bg-violet-500/12 ring-2 ring-violet-400/30'
+                            : 'border-white/[0.09] bg-white/[0.02] hover:border-white/25'
+                        }`}
+                      >
+                        <div
+                          className="flex h-11 w-full items-end gap-1.5 rounded-xl border border-white/10 p-2"
+                          style={{ backgroundColor: th.bg }}
+                        >
+                          <span className="h-4 flex-1 rounded-md" style={{ backgroundColor: th.card }} />
+                          <span className="h-4 w-4 shrink-0 rounded-full" style={{ backgroundColor: th.ring }} />
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-white">{th.label}</div>
+                          <div className="text-[10px] text-slate-400">{th.desc}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </SettingsSection>
+
+              <SettingsSection
+                title="Accent Highlight"
+                description="Applies dynamically across active pills, progress bars, highlights, and focus rings."
+                icon={Sparkles}
+              >
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: 'violet', label: 'Moonlit Violet', dot: 'bg-violet-500' },
+                      { id: 'indigo', label: 'Deep Indigo', dot: 'bg-indigo-500' },
+                      { id: 'sky', label: 'Sky Cyan', dot: 'bg-sky-400' },
+                      { id: 'emerald', label: 'Emerald', dot: 'bg-emerald-400' },
+                      { id: 'rose', label: 'Sakura Rose', dot: 'bg-rose-400' },
+                      { id: 'crimson', label: 'Crimson', dot: 'bg-red-500' },
+                      { id: 'amber', label: 'Warm Amber', dot: 'bg-amber-400' },
+                    ] as const
+                  ).map((ac) => {
+                    const active = accentColor === ac.id;
+                    return (
+                      <button
+                        key={ac.id}
+                        type="button"
+                        onClick={() => {
+                          setAccentColor(ac.id);
+                          document.documentElement.dataset.accent = ac.id;
+                        }}
+                        className={`ac-press inline-flex min-h-[38px] items-center gap-2 rounded-full px-4 text-xs font-bold ring-1 ring-inset transition-colors ${
+                          active
+                            ? 'bg-white text-[#060711] ring-white shadow-sm'
+                            : 'bg-white/[0.05] text-slate-200 ring-white/[0.10] hover:bg-white/[0.11]'
+                        }`}
+                      >
+                        <span className={`h-3 w-3 rounded-full ${ac.dot}`} />
+                        {ac.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </SettingsSection>
+
+              <SettingsSection
+                title="Glassmorphism, Roundness & Layout Density"
+                description="Fine-tune surface depth, corner softness, and card spacing."
+                icon={Sliders}
+              >
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <SettingsField label="Glass Blur Intensity">
+                    <div className="grid grid-cols-3 gap-1 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.09]">
+                      {(
+                        [
+                          { id: 'subtle', label: 'Subtle' },
+                          { id: 'balanced', label: 'Balanced' },
+                          { id: 'frosted', label: 'Frosted' },
+                        ] as const
+                      ).map((g) => {
+                        const active = (displayPrefs.glass_intensity || 'balanced') === g.id;
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => {
+                              setDisplayPrefs((p) => ({ ...p, glass_intensity: g.id }));
+                              document.documentElement.dataset.glass = g.id;
+                            }}
+                            className={`ac-press min-h-[34px] rounded-full text-[11px] font-bold transition-colors ${
+                              active ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </SettingsField>
-                  <SettingsField label="Accent Highlight">
-                    <select value={accentColor} onChange={(e) => setAccentColor(e.target.value)} className={SELECT_CLS}>
-                      <option value="violet">Moonlit Violet</option>
-                      <option value="sky">Sky Cyan</option>
-                      <option value="emerald">Emerald</option>
-                      <option value="rose">Sakura Rose</option>
-                      <option value="amber">Warm Amber</option>
-                    </select>
+
+                  <SettingsField label="Corner Roundness">
+                    <div className="grid grid-cols-3 gap-1 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.09]">
+                      {(
+                        [
+                          { id: 'sleek', label: 'Sleek' },
+                          { id: 'soft', label: 'Soft' },
+                          { id: 'pill', label: 'Plush' },
+                        ] as const
+                      ).map((c) => {
+                        const active = (displayPrefs.corner_style || 'soft') === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setDisplayPrefs((p) => ({ ...p, corner_style: c.id }));
+                              document.documentElement.dataset.corners = c.id;
+                            }}
+                            className={`ac-press min-h-[34px] rounded-full text-[11px] font-bold transition-colors ${
+                              active ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SettingsField>
+
+                  <SettingsField label="Poster Wall Density">
+                    <div className="grid grid-cols-3 gap-1 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.09]">
+                      {(
+                        [
+                          { id: 'cozy', label: 'Cozy' },
+                          { id: 'comfortable', label: 'Normal' },
+                          { id: 'compact', label: 'Compact' },
+                        ] as const
+                      ).map((d) => {
+                        const active = (displayPrefs.card_density || 'comfortable') === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => {
+                              setDisplayPrefs((p) => ({ ...p, card_density: d.id }));
+                              document.documentElement.dataset.density = d.id;
+                            }}
+                            className={`ac-press min-h-[34px] rounded-full text-[11px] font-bold transition-colors ${
+                              active ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {d.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </SettingsField>
                 </div>
-                <div className="space-y-2.5 pt-2">
+
+                <div className="space-y-2.5 border-t border-white/[0.07] pt-4">
+                  <SettingsToggleRow
+                    title="Dynamic ambient anime glow"
+                    description="Tint the Discover background subtly using your #1 recommended anime's mood and palette."
+                    checked={displayPrefs.ambient_glow !== false}
+                    onChange={() => {
+                      const next = displayPrefs.ambient_glow === false;
+                      setDisplayPrefs((p) => ({ ...p, ambient_glow: next }));
+                      document.documentElement.dataset.ambient = next ? 'on' : 'off';
+                    }}
+                  />
+                  <SettingsToggleRow
+                    title="Reduce animations & motion"
+                    description="Minimize card hover transforms and view animations for calmer or battery-saving browsing."
+                    checked={displayPrefs.reduce_motion === true}
+                    onChange={() => {
+                      const next = displayPrefs.reduce_motion !== true;
+                      setDisplayPrefs((p) => ({ ...p, reduce_motion: next }));
+                      document.documentElement.dataset.motion = next ? 'reduced' : 'normal';
+                    }}
+                  />
+                  <SettingsToggleRow
+                    title="Show Match % badges on poster cards"
+                    description="Display personalized match percentages on Discover & Watchlist posters."
+                    checked={displayPrefs.show_match_badges !== false}
+                    onChange={() => {
+                      const next = displayPrefs.show_match_badges === false;
+                      setDisplayPrefs((p) => ({ ...p, show_match_badges: next }));
+                      document.documentElement.dataset.matchBadges = next ? 'on' : 'off';
+                    }}
+                  />
+                  <SettingsToggleRow
+                    title="Show Live Plex Watchlist sync bar in Watchlist"
+                    description="Displays active Plex playback and one-click two-way watched episode sync inside Watchlist."
+                    checked={displayPrefs.show_live_plex !== false}
+                    onChange={() => setDisplayPrefs((p) => ({ ...p, show_live_plex: p.show_live_plex === false }))}
+                  />
                   <SettingsToggleRow
                     title="Show live Sonarr/Radarr download progress in Watchlist"
                     description="Displays active download bars directly inside your watchlist view."
                     checked={displayPrefs.show_live_downloads !== false}
                     onChange={() => setDisplayPrefs((p) => ({ ...p, show_live_downloads: p.show_live_downloads === false }))}
                   />
-                                  </div>
+                </div>
               </SettingsSection>
             </div>
           )}

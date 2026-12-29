@@ -76,7 +76,7 @@ export function SettingsSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-[22px] border border-white/[0.08] bg-[#0B0E1E]/90 p-5 space-y-4">
+    <section className="ac-surface-card space-y-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
@@ -188,10 +188,10 @@ export function SettingsSaveButton({
 }
 
 export const INPUT_CLS =
-  'h-10 w-full rounded-xl border border-white/[0.10] bg-[#060711] px-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none';
+  'h-10 w-full rounded-2xl border border-white/[0.10] bg-white/[0.04] px-3.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none';
 
 export const SELECT_CLS =
-  'ac-select h-10 w-full rounded-xl border border-white/[0.10] bg-[#060711] pl-3.5 text-xs text-white focus:border-violet-400 focus:outline-none';
+  'ac-select h-10 w-full rounded-2xl border border-white/[0.10] bg-white/[0.04] pl-3.5 text-xs text-white focus:border-violet-400 focus:outline-none';
 
 export const TEXTAREA_CLS =
-  'w-full rounded-xl border border-white/[0.10] bg-[#060711] p-3 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none';
+  'w-full rounded-2xl border border-white/[0.10] bg-white/[0.04] p-3 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none';

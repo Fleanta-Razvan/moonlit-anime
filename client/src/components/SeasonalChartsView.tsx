@@ -208,7 +208,7 @@ export function SeasonalChartsView({ onOpenAnimeById, onLibraryChanged }: Props)
   return (
     <div className="ac-view-enter space-y-5">
       {/* Header & Season/Year Controls */}
-      <div className="flex flex-col gap-3.5 rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="ac-surface-card flex flex-col gap-3.5 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <CalendarRange className="h-4 w-4 shrink-0 text-violet-400" />
@@ -220,7 +220,7 @@ export function SeasonalChartsView({ onOpenAnimeById, onLibraryChanged }: Props)
         </div>
 
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="grid w-full grid-cols-4 gap-0.5 rounded-full bg-[#060711] p-1 ring-1 ring-inset ring-white/[0.08] sm:inline-flex sm:w-auto">
+          <div className="grid w-full grid-cols-4 gap-0.5 rounded-full bg-white/[0.04] p-1 ring-1 ring-inset ring-white/[0.08] sm:inline-flex sm:w-auto">
             {SEASONS.map((s) => (
               <button
                 key={s}
@@ -330,7 +330,7 @@ export function SeasonalChartsView({ onOpenAnimeById, onLibraryChanged }: Props)
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-[24px] border border-white/[0.08] bg-[#0B0D1C] p-10 text-center">
+        <div className="ac-surface-card p-10 text-center">
           <CalendarRange className="mx-auto h-8 w-8 text-slate-500" />
           <p className="mt-3 text-sm font-bold text-white">No seasonal anime match this filter</p>
           <p className="mt-1 text-xs text-slate-400">
@@ -344,7 +344,7 @@ export function SeasonalChartsView({ onOpenAnimeById, onLibraryChanged }: Props)
             return (
               <div
                 key={item.anilist_id}
-                className="flex min-w-0 gap-3 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0B0D1C] p-3 transition-colors hover:border-white/[0.16] sm:gap-3.5 sm:p-3.5"
+                className="ac-surface-card flex min-w-0 gap-3 overflow-hidden p-3 transition-colors hover:border-white/[0.16] sm:gap-3.5 sm:p-3.5"
               >
                 <button
                   type="button"

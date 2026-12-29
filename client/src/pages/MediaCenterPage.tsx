@@ -437,12 +437,14 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
     : [];
 
   return (
-    <div className="pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-white">Media Center</h1>
-          <p className="text-xs text-slate-400">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/[0.07] pb-5">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            Media Center
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
             Unified control plane for Plex, Jellyfin, Sonarr, Radarr, 10-state availability, and acquisition.
           </p>
         </div>
@@ -450,7 +452,7 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
           type="button"
           disabled={loading}
           onClick={() => loadTabData(tab, true)}
-          className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.06] px-3.5 text-xs font-semibold text-white hover:bg-white/[0.12] disabled:opacity-50"
+          className="ac-press inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/[0.10] bg-white/[0.06] px-4 text-xs font-semibold text-white hover:bg-white/[0.12] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           Refresh
@@ -469,8 +471,8 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
         </div>
       )}
 
-      {/* 9-Tab Navigation Bar (scrollable on mobile, zero overlap) */}
-      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* 9-Tab Navigation Bar (scrollable on mobile, unified white active pill) */}
+      <div className="no-scrollbar ac-glass inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 ring-1 ring-inset ring-white/[0.09]">
         {MEDIA_TABS.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -481,8 +483,8 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
               onClick={() => setTab(t.id)}
               className={`ac-press inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition-colors ${
                 active
-                  ? 'bg-violet-500/25 text-white ring-1 ring-inset ring-violet-400/45'
-                  : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.09] hover:text-slate-100'
+                  ? 'bg-white text-[#060711] shadow-sm'
+                  : 'text-slate-400 hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />

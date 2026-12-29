@@ -87,7 +87,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
 
   return (
     <div className="ac-view-enter space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-white/[0.08] bg-[#0B0D1C] p-4">
+      <div className="ac-surface-card flex flex-wrap items-center justify-between gap-3 p-4">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-violet-400" />
@@ -121,7 +121,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-[26px] border border-white/[0.08] bg-[#0B0D1C] p-10 text-center">
+        <div className="ac-surface-card p-10 text-center">
           <Sparkles className="mx-auto h-8 w-8 text-violet-400/70" />
           <h3 className="mt-3 text-base font-bold text-white">No weekly picks generated yet</h3>
           <p className="mt-1 text-xs text-slate-400">
@@ -135,7 +135,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
             return (
               <div
                 key={cand.id}
-                className="flex gap-3.5 rounded-[20px] border border-white/[0.08] bg-[#0B0D1C] p-3.5 transition-colors hover:border-white/[0.16]"
+                className="ac-surface-card flex gap-3.5 p-3.5 transition-colors hover:border-white/[0.16]"
               >
                 {cand.cover_image ? (
                   <img
