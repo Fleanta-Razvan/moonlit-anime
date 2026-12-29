@@ -309,6 +309,21 @@
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-glass);
 }
+/* Solid 100% opaque matte tutorial card — zero transparency, zero backdrop-blur */
+.ac-tour-card {
+  background-color: #131629;
+  border: 1px solid #2F3659;
+  color: #F5F7FF;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72);
+}
+.ac-tour-caret {
+  background-color: #131629;
+  border-color: #2F3659;
+}
+.ac-tour-tip {
+  background-color: #1B203B;
+  border: 1px solid #303861;
+}
 
 .ac-offscreen:not(:hover):not(:focus-within) {
   content-visibility: auto;
@@ -591,6 +606,21 @@
   background: #FFFFFF;
   border-color: rgba(15, 23, 42, 0.10);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+:root[data-theme='light'] .ac-tour-card {
+  background-color: #FFFFFF;
+  border-color: #CBD5E1;
+  color: #0F172A;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.22);
+}
+:root[data-theme='light'] .ac-tour-caret {
+  background-color: #FFFFFF;
+  border-color: #CBD5E1;
+}
+:root[data-theme='light'] .ac-tour-tip {
+  background-color: #F1F5F9;
+  border-color: #CBD5E1;
+  color: #1E293B;
 }
 :root[data-theme='light'] .ac-skeleton {
   background: rgba(15, 23, 42, 0.07);

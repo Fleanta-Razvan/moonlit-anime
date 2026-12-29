@@ -87,7 +87,7 @@ export const PosterCard = React.memo(function PosterCard({
       className={`ac-offscreen group relative flex flex-col ${menuOpen ? 'z-30' : 'z-0'} ${className}`}
     >
       {/* Pure 2:3 Poster Frame */}
-      <div className="ac-poster-card ac-squircle ac-hero-dark relative aspect-[2/3] w-full overflow-hidden rounded-[22px] bg-[#0D1022] ring-1 ring-white/[0.09] shadow-glass">
+      <div className="ac-poster-card ac-squircle ac-hero-dark relative aspect-[2/3] w-full overflow-hidden rounded-2xl bg-[#0D1022] ring-1 ring-white/[0.09] shadow-glass">
         <button
           type="button"
           onClick={() => onOpenDetail(anime)}
@@ -100,6 +100,7 @@ export const PosterCard = React.memo(function PosterCard({
               alt={anime.title}
               loading="lazy"
               decoding="async"
+              referrerPolicy="no-referrer"
               className="ac-poster-img h-full w-full object-cover"
             />
           ) : (
@@ -116,7 +117,7 @@ export const PosterCard = React.memo(function PosterCard({
           {/* Live Download Overlay Badge inside Watchlist */}
           {activeDownload && (
             <div
-              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 rounded-xl bg-[#060711]/92 px-2.5 py-1.5 shadow-lg ring-1 ring-inset ring-sky-400/40 backdrop-blur-sm"
+              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 rounded-xl bg-[#060711]/[0.92] px-2.5 py-1.5 shadow-lg ring-1 ring-inset ring-sky-400/40 backdrop-blur-sm"
               title={`${activeDownload.status}: ${activeDownload.percent}% (${activeDownload.downloadedFormatted}/${activeDownload.sizeFormatted})`}
             >
               <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-sky-200 tabular-nums">
@@ -147,7 +148,7 @@ export const PosterCard = React.memo(function PosterCard({
 
           {/* Rewatch subtle pill when rewatched (hidden during active download overlay) */}
           {!activeDownload && (anime.rewatch_count || 0) > 0 && (
-            <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-0.5 rounded-full bg-[#060711]/88 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30 tabular-nums">
+            <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-0.5 rounded-full bg-[#060711]/[0.88] px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/30 tabular-nums">
               <Repeat className="h-2.5 w-2.5" /> {anime.rewatch_count}x
             </span>
           )}
@@ -163,7 +164,7 @@ export const PosterCard = React.memo(function PosterCard({
           )}
 
           {/* Desktop Hover Title & 1-Line Meta Overlay */}
-          <div className="ac-poster-overlay pointer-events-none absolute inset-x-0 bottom-0 hidden bg-gradient-to-t from-[#060711] via-[#060711]/82 to-transparent px-3.5 pb-3.5 pt-14 sm:block">
+          <div className="ac-poster-overlay pointer-events-none absolute inset-x-0 bottom-0 hidden bg-gradient-to-t from-[#060711] via-[#060711]/[0.82] to-transparent px-3.5 pb-3.5 pt-14 sm:block">
             <h3 className="line-clamp-2 font-display text-[13px] font-bold leading-snug text-white">
               {anime.title}
             </h3>

@@ -264,7 +264,7 @@ export function FloatingNav({
                     <m.span
                       layoutId="moonlit-nav-pill"
                       transition={SPRING_PILL}
-                      className="absolute inset-0 z-0 rounded-full bg-violet-500/22 ring-1 ring-inset ring-violet-400/35"
+                      className="absolute inset-0 z-0 rounded-full bg-violet-500/[0.22] ring-1 ring-inset ring-violet-400/35"
                     />
                   )}
                   <Icon className={`relative z-10 h-3.5 w-3.5 ${active ? 'text-violet-300' : 'opacity-70'}`} />
@@ -316,7 +316,7 @@ export function FloatingNav({
               aria-expanded={filtersOpen}
               className={`ac-press relative inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ring-1 ring-inset transition-colors ${
                 filtersOpen || activeFilterCount > 0
-                  ? 'bg-violet-500/22 text-violet-100 ring-violet-400/40'
+                  ? 'bg-violet-500/[0.22] text-violet-100 ring-violet-400/40'
                   : 'bg-white/[0.06] text-slate-300 ring-white/[0.10] hover:bg-white/[0.12] hover:text-white'
               }`}
             >
@@ -338,7 +338,7 @@ export function FloatingNav({
                 aria-expanded={desktopHubOpen}
                 className={`ac-press inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium ring-1 ring-inset transition-colors ${
                   desktopHubOpen || isDesktopHubActive
-                    ? 'bg-violet-500/22 text-white ring-violet-400/35'
+                    ? 'bg-violet-500/[0.22] text-white ring-violet-400/35'
                     : 'bg-white/[0.06] text-slate-300 ring-white/[0.10] hover:bg-white/[0.12] hover:text-white'
                 }`}
               >
@@ -371,7 +371,7 @@ export function FloatingNav({
                               onSelectTab(item.id);
                             }}
                             className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors ${
-                              active ? 'bg-violet-500/18 text-white' : 'text-slate-200 hover:bg-white/[0.06]'
+                              active ? 'bg-violet-500/[0.18] text-white' : 'text-slate-200 hover:bg-white/[0.06]'
                             }`}
                           >
                             <span
@@ -398,7 +398,7 @@ export function FloatingNav({
                           }}
                           className="flex w-full items-center gap-3 rounded-2xl border-t border-white/[0.07] px-3 py-2.5 text-left text-slate-200 transition-colors hover:bg-white/[0.06]"
                         >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/18 text-violet-200">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/[0.18] text-violet-200">
                             <BookOpen className="h-4 w-4" />
                           </span>
                           <div className="min-w-0 flex-1">

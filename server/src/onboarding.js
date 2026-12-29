@@ -19,7 +19,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Atmospheric', 'Travel', 'Melancholy', 'Character Growth', 'Strong Ending'],
     synopsis: 'An elven mage retraces her legendary party’s ten-year quest to understand humanity, grief, and quiet bonds.',
     community_rating: 9.1,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-g5z8c2y2z1zP.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-qQTzQnEJJ3oB.jpg',
     vibe: 'Atmospheric Fantasy',
   },
   {
@@ -32,7 +32,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Post-Confession Romance', 'Character Chemistry', 'Wholesome', 'School'],
     synopsis: 'Two classmates discover each other’s hidden sides and develop an honest, warm post-confession relationship.',
     community_rating: 8.2,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx124080-h8EPH92OCUcS.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx124080-3i22mRVPBS0T.jpg',
     vibe: 'Honest Romance',
   },
   {
@@ -45,7 +45,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Dark', 'High Stakes', 'Plot Twists', 'Survival'],
     synopsis: 'Humanity fights for survival behind towering walls against man-eating Titans while uncovering a brutal conspiracy.',
     community_rating: 8.5,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-73IhOXpJZiMF.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-buvcRTBx4NSm.jpg',
     vibe: 'High-Stakes Action Mystery',
   },
   {
@@ -58,7 +58,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Found Family', 'Social Anxiety', 'Expressive Animation', 'Feel-Good'],
     synopsis: 'An intensely shy guitarist joins an indie rock band and finds confidence through live-house friendships.',
     community_rating: 8.7,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx130003-5kwh9d0m1q0f.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx130003-HTDmeL4RGeJ4.png',
     vibe: 'Feel-Good Comedy',
   },
   {
@@ -71,7 +71,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Time Travel', 'Complex Story', 'Slow Burn', 'Strong Ending'],
     synopsis: 'An eccentric lab accidentally invents time-traveling messages and races to undo catastrophic worldline ripples.',
     community_rating: 8.9,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-7pdcVzQSkCdT.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-tIUXF2gfU8Sg.jpg',
     vibe: 'Mind-Bending Sci-Fi',
   },
   {
@@ -84,7 +84,7 @@ export const CALIBRATION_ANIME = [
     tags: ['Historical', 'Character Development', 'Moral Complexity', 'Mature'],
     synopsis: 'Raised on vengeance in a Viking warband, young Thorfinn confronts the true cost of violence and redemption.',
     community_rating: 8.7,
-    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-QE3w3B5V4eT8.jpg',
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-2fhDFPCuMNiz.jpg',
     vibe: 'Character-Driven Drama',
   },
 ];
@@ -101,6 +101,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Atmospheric', 'Nighttime', 'Slow-Burn Romance', 'Character Chemistry', 'Soundtrack'],
     synopsis: 'An insomniac teenager wanders neon-lit Tokyo streets at night and forms an atmospheric bond with a carefree vampire.',
     community_rating: 7.9,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx141391-M3ZgUKTPENUk.jpg',
   },
   {
     anilist_id: 143653,
@@ -112,6 +113,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Atmospheric', 'Emotional Development', 'Post-Confession Romance', 'Wholesome', 'Coming of Age'],
     synopsis: 'Two sleepless high schoolers turn an abandoned observatory into their quiet refuge, building genuine emotional trust.',
     community_rating: 8.0,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx143653-uq3motvR9kb4.png',
   },
   {
     anilist_id: 161645,
@@ -123,6 +125,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Historical', 'Detective', 'Witty Banter', 'Character Chemistry', 'Palace Intrigue'],
     synopsis: 'A poison-obsessed apothecary unravels layered mysteries inside the imperial court with sharp wit and deduction.',
     community_rating: 8.8,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx161645-QLbzHXiYRgV2.jpg',
   },
   {
     anilist_id: 141911,
@@ -134,6 +137,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Coming of Age', 'Character Development', 'Wholesome', 'Found Family', 'Feel-Good'],
     synopsis: 'An earnest small-town honor student navigates Tokyo high school, bringing warmth and honesty to everyone around her.',
     community_rating: 8.1,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx141911-o6Jwav7hRPPM.jpg',
   },
   {
     anilist_id: 153518,
@@ -145,6 +149,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Worldbuilding', 'Found Family', 'Cooking', 'Cohesive Ecology', 'Strong Pacing'],
     synopsis: 'To rescue his sister deep inside a living dungeon, an adventurer and his party learn to cook dungeon monsters.',
     community_rating: 8.5,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153518-IVXPDY5ph3kO.jpg',
   },
   {
     anilist_id: 131586,
@@ -156,6 +161,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Emotional Impact', 'Direction', 'Soundtrack', 'Strong Ending', 'Character Chemistry'],
     synopsis: 'A principled handler and the disenfranchised pilots fighting beyond the walls forge an unforgettable bond across war.',
     community_rating: 8.6,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx131586-JhC0wcBi09EZ.jpg',
   },
   {
     anilist_id: 113415,
@@ -167,6 +173,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Fast Pacing', 'Animation', 'Fight Choreography', 'Dark'],
     synopsis: 'A teenager swallows a cursed talisman and joins sorcerers fighting malevolent curses with kinetic choreography.',
     community_rating: 8.5,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-LHBAeoZDIsnF.jpg',
   },
   {
     anilist_id: 153152,
@@ -178,6 +185,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Relationship Development', 'Emotional Growth', 'Character Chemistry', 'Sweet'],
     synopsis: 'A guarded introvert slowly opens up through sincere everyday moments with an unexpectedly kind classmate.',
     community_rating: 8.3,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx153152-Xnwmx7wuoIWV.jpg',
   },
   {
     anilist_id: 125367,
@@ -189,6 +197,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Witty Banter', 'Character Chemistry', 'Strong Ending', 'Comedy'],
     synopsis: 'Two proud student council geniuses wage hilarious mind games to make the other confess first.',
     community_rating: 8.6,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx125367-1yuq9NFcQuLI.png',
   },
   {
     anilist_id: 21827,
@@ -200,6 +209,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Emotional Impact', 'Atmospheric', 'Visual Masterpiece', 'Healing', 'Completed Story'],
     synopsis: 'A former child soldier writes letters for others after war ends, discovering the meaning of love and grief.',
     community_rating: 8.5,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21827-ubzq619ZA2E9.png',
   },
   {
     anilist_id: 140960,
@@ -211,6 +221,7 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Found Family', 'Feel-Good', 'Wholesome', 'Comedy'],
     synopsis: 'A master spy, an assassin, and a telepathic child form a fake family that becomes genuinely warm and chaotic.',
     community_rating: 8.4,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-Kb6R5nYQfjmP.jpg',
   },
   {
     anilist_id: 108465,
@@ -222,8 +233,49 @@ export const ONBOARDING_DISCOVERY_POOL = [
     tags: ['Worldbuilding', 'Animation', 'Coming of Age', 'Long Journey'],
     synopsis: 'Reborn into a vividly realized fantasy world, a flawed protagonist slowly rebuilds a life through hard-won lessons.',
     community_rating: 8.3,
+    poster_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx108465-1ANspF1EWyFx.jpg',
   },
 ];
+
+const LEGACY_BROKEN_POSTERS = new Set([
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-g5z8c2y2z1zP.jpg',
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx124080-h8EPH92OCUcS.jpg',
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-73IhOXpJZiMF.jpg',
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx130003-5kwh9d0m1q0f.jpg',
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-7pdcVzQSkCdT.jpg',
+  'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-QE3w3B5V4eT8.jpg',
+]);
+
+const VERIFIED_POSTER_BY_AL_ID = new Map(
+  ONBOARDING_DISCOVERY_POOL.filter((item) => item.poster_url).map((item) => [item.anilist_id, item.poster_url])
+);
+
+const healedUsers = new Set();
+
+export async function healBrokenOnboardingPosters(userId) {
+  if (!userId || healedUsers.has(userId)) return;
+  healedUsers.add(userId);
+  try {
+    const rows = await db.all(
+      `SELECT id, anilist_id, poster_url FROM anime WHERE user_id = ? AND anilist_id IS NOT NULL`,
+      userId
+    );
+    for (const r of rows) {
+      const verified = VERIFIED_POSTER_BY_AL_ID.get(Number(r.anilist_id));
+      if (!verified) continue;
+      if (!r.poster_url || LEGACY_BROKEN_POSTERS.has(String(r.poster_url))) {
+        await db.run(
+          `UPDATE anime SET poster_url = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
+          verified,
+          r.id,
+          userId
+        );
+      }
+    }
+  } catch {
+    healedUsers.delete(userId);
+  }
+}
 
 export const ONBOARDING_PREFERENCE_OPTIONS = {
   genres: [
@@ -282,18 +334,29 @@ function computeAdaptiveGuidance(allAnime, savedState) {
 }
 
 export async function getOnboardingState(userId) {
+  await healBrokenOnboardingPosters(userId);
   const [userRow, allAnime] = await Promise.all([
     db.get('SELECT onboarding_completed, onboarding_state_json FROM users WHERE id = ?', userId),
     getAllAnimeForUser(userId),
   ]);
   const state = safeJsonParse(userRow?.onboarding_state_json, {});
+  // Also auto-heal any saved favorites inside onboarding_state_json that carried legacy dead URLs
+  const fixedFavorites = Array.isArray(state.favorites)
+    ? state.favorites.map((fav) => {
+        const verified = fav?.anilist_id ? VERIFIED_POSTER_BY_AL_ID.get(Number(fav.anilist_id)) : null;
+        if (verified && (!fav.poster_url || LEGACY_BROKEN_POSTERS.has(String(fav.poster_url)))) {
+          return { ...fav, poster_url: verified };
+        }
+        return fav;
+      })
+    : [];
   const adaptive = computeAdaptiveGuidance(allAnime, state);
   return {
     completed: Boolean(userRow?.onboarding_completed),
     state: {
       currentStep: Number(state.currentStep || 1),
       importedSource: state.importedSource || null,
-      favorites: Array.isArray(state.favorites) ? state.favorites : [],
+      favorites: fixedFavorites,
       lovedGenres: Array.isArray(state.lovedGenres) ? state.lovedGenres : [],
       executionTraits: Array.isArray(state.executionTraits) ? state.executionTraits : [],
       dislikes: Array.isArray(state.dislikes) ? state.dislikes : [],

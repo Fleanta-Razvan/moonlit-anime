@@ -308,7 +308,7 @@ export function MoonlitSelect({
               zIndex: 1200,
               transformOrigin: coords.placement === 'bottom' ? 'top center' : 'bottom center',
             }}
-            className={`flex flex-col overflow-hidden rounded-2xl border border-white/[0.13] bg-[#0D1022]/98 shadow-[0_18px_48px_rgba(0,0,0,0.68)] ring-1 ring-white/[0.05] backdrop-blur-xl ${
+            className={`flex flex-col overflow-hidden rounded-2xl border border-white/[0.13] bg-[#0D1022]/[0.98] shadow-[0_18px_48px_rgba(0,0,0,0.68)] ring-1 ring-white/[0.05] backdrop-blur-xl ${
               prefersReducedMotion ? '' : 'animate-[fadeIn_120ms_ease-out]'
             } ${menuClassName}`}
           >

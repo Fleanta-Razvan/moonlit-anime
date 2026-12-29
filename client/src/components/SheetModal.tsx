@@ -96,7 +96,7 @@ export function SheetModal({
           <m.div
             aria-hidden="true"
             style={{ opacity: backdropDragFactor }}
-            className="absolute inset-0 touch-none bg-[#03040A]/82"
+            className="absolute inset-0 touch-none bg-[#03040A]/[0.82]"
           />
 
           {/* Sheet / Dialog surface */}

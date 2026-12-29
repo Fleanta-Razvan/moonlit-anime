@@ -512,7 +512,7 @@ export function WatchlistPage({
 
       {/* Bulk Operations Bar */}
       {selectMode && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-400/30 bg-violet-500/12 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-400/30 bg-violet-500/[0.12] px-4 py-3 text-xs">
           <div className="flex items-center gap-2 font-semibold text-white">
             <span>{selectedIds.size} selected</span>
             <button

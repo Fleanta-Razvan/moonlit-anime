@@ -876,7 +876,7 @@ export function TierListPage({
       {saveError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-3xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-xs text-rose-200"
+          className="flex items-center justify-between gap-3 rounded-3xl border border-rose-500/35 bg-rose-500/[0.12] px-4 py-3 text-xs text-rose-200"
         >
           <span>{saveError}</span>
           <button

@@ -65,13 +65,13 @@ export const BANNER_PRESETS: Record<
 };
 
 const ACCENT_PILL_MAP: Record<string, string> = {
-  violet: 'bg-violet-500/22 text-violet-200 ring-violet-400/35',
-  sky: 'bg-sky-500/22 text-sky-200 ring-sky-400/35',
-  emerald: 'bg-emerald-500/22 text-emerald-200 ring-emerald-400/35',
-  rose: 'bg-rose-500/22 text-rose-200 ring-rose-400/35',
-  amber: 'bg-amber-500/22 text-amber-200 ring-amber-400/35',
-  crimson: 'bg-red-500/22 text-red-200 ring-red-400/35',
-  indigo: 'bg-indigo-500/22 text-indigo-200 ring-indigo-400/35',
+  violet: 'bg-violet-500/[0.22] text-violet-200 ring-violet-400/35',
+  sky: 'bg-sky-500/[0.22] text-sky-200 ring-sky-400/35',
+  emerald: 'bg-emerald-500/[0.22] text-emerald-200 ring-emerald-400/35',
+  rose: 'bg-rose-500/[0.22] text-rose-200 ring-rose-400/35',
+  amber: 'bg-amber-500/[0.22] text-amber-200 ring-amber-400/35',
+  crimson: 'bg-red-500/[0.22] text-red-200 ring-red-400/35',
+  indigo: 'bg-indigo-500/[0.22] text-indigo-200 ring-indigo-400/35',
 };
 
 const AVATAR_FRAME_CLASSES: Record<AvatarFrameStyle, string> = {
@@ -183,7 +183,7 @@ export function PublicProfileView({
         <div
           className={`flex flex-wrap items-center justify-between gap-2.5 rounded-3xl border px-4 py-3 text-xs ${
             would_be_visible_to_viewer === false
-              ? 'border-amber-400/35 bg-amber-500/12 text-amber-100'
+              ? 'border-amber-400/35 bg-amber-500/[0.12] text-amber-100'
               : 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
           }`}
         >
@@ -299,7 +299,7 @@ export function PublicProfileView({
 
             {/* Live Taste Compatibility Badge (or Friend Preview Indicator) */}
             {taste_compatibility ? (
-              <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-violet-400/25 bg-violet-500/12 px-4 py-2.5">
+              <div className="flex shrink-0 items-center gap-3 rounded-2xl border border-violet-400/25 bg-violet-500/[0.12] px-4 py-2.5">
                 <Heart className="h-4 w-4 text-violet-300" />
                 <div>
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-violet-200">

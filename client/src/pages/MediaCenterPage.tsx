@@ -463,8 +463,8 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
         <div
           className={`rounded-2xl border px-4 py-2.5 text-xs font-medium ${
             toast.tone === 'ok'
-              ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-100'
-              : 'border-rose-400/30 bg-rose-500/12 text-rose-100'
+              ? 'border-emerald-400/30 bg-emerald-500/[0.12] text-emerald-100'
+              : 'border-rose-400/30 bg-rose-500/[0.12] text-rose-100'
           }`}
         >
           {toast.text}

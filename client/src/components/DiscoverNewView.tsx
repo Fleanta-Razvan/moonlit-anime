@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, RefreshCw, Plus, X, Check, Headphones, Loader2 } from 'lucide-react';
+import {
+  Sparkles,
+  RefreshCw,
+  Plus,
+  Check,
+  Headphones,
+  Loader2,
+  MoreHorizontal,
+  ThumbsDown,
+  Eye,
+  X,
+} from 'lucide-react';
 import { api } from '../api';
 import { getCachedValue, setCachedValue } from '../hooks/useSwrCache';
 import type { DiscoveryCandidate, RecommendationFeedbackType } from '../types';
@@ -9,11 +20,15 @@ interface Props {
 }
 
 export function DiscoverNewView({ onAddedToWatchlist }: Props) {
-  const [items, setItems] = useState<DiscoveryCandidate[]>(() => getCachedValue<DiscoveryCandidate[]>('discovery') ?? []);
+  const [items, setItems] = useState<DiscoveryCandidate[]>(
+    () => getCachedValue<DiscoveryCandidate[]>('discovery') ?? []
+  );
   const [loading, setLoading] = useState(() => !getCachedValue('discovery'));
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [addedIds, setAddedIds] = useState<Set<number>>(new Set());
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   async function load() {
@@ -31,6 +46,20 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    const onDocClick = () => setOpenMenuId(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onDocClick);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onDocClick);
+    };
+  }, [openMenuId]);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -64,7 +93,11 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
     }
   }
 
-  async function handleDismiss(cand: DiscoveryCandidate, feedbackType: RecommendationFeedbackType = 'not_interested') {
+  async function handleDismiss(
+    cand: DiscoveryCandidate,
+    feedbackType: RecommendationFeedbackType = 'not_interested'
+  ) {
+    setOpenMenuId(null);
     setBusyId(cand.id);
     try {
       await Promise.all([
@@ -87,149 +120,229 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
 
   return (
     <div className="ac-view-enter space-y-5">
-      <div className="ac-surface-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <div>
+      {/* Compact Header Bar */}
+      <div className="ac-surface-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-violet-400" />
-            <h2 className="text-sm font-extrabold text-white">Weekly Discover New</h2>
+            <Sparkles className="h-4 w-4 shrink-0 text-violet-400" />
+            <h2 className="font-display text-base font-extrabold text-white">Discover New</h2>
+            {items.length > 0 && (
+              <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] font-semibold text-slate-300 tabular-nums">
+                {items.length}
+              </span>
+            )}
           </div>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Fresh anime pulled from your S & A+ tier anchors, filtered through your dealbreakers—separate from your main Watchlist.
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            Weekly AniList picks seeded from your S &amp; A+ tier favorites, filtered by your dealbreakers.
           </p>
         </div>
         <button
           type="button"
           disabled={refreshing}
           onClick={handleRefresh}
-          className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-violet-600 px-4 text-xs font-bold text-white shadow-lg shadow-violet-600/20 hover:bg-violet-500 disabled:opacity-50"
+          className="ac-press inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-full bg-violet-600 px-5 text-xs font-bold text-white shadow-lg shadow-violet-600/20 hover:bg-violet-500 disabled:opacity-50 sm:w-auto"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          {refreshing ? 'Scanning AniList...' : 'Refresh Weekly Picks'}
+          {refreshing ? 'Scanning AniList…' : 'Refresh Weekly Picks'}
         </button>
       </div>
 
       {statusMsg && (
-        <div className="rounded-xl border border-violet-500/25 bg-violet-500/10 px-3.5 py-2.5 text-xs text-violet-200">
+        <div className="rounded-2xl border border-violet-500/25 bg-violet-500/10 px-4 py-2.5 text-xs text-violet-200">
           {statusMsg}
         </div>
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-36 animate-pulse rounded-2xl bg-white/[0.04]" />
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div key={n} className="space-y-2.5">
+              <div className="ac-skeleton aspect-[2/3] w-full rounded-2xl" />
+              <div className="ac-skeleton h-4 w-3/4 rounded-full" />
+              <div className="ac-skeleton h-9 w-full rounded-full" />
+            </div>
           ))}
         </div>
       ) : items.length === 0 ? (
         <div className="ac-surface-card p-10 text-center">
           <Sparkles className="mx-auto h-8 w-8 text-violet-400/70" />
-          <h3 className="mt-3 text-base font-bold text-white">No weekly picks generated yet</h3>
-          <p className="mt-1 text-xs text-slate-400">
-            Tap <strong>Refresh Weekly Picks</strong> to scan AniList recommendations from your S & A+ tier shows.
+          <h3 className="mt-3 font-display text-base font-bold text-white">No weekly picks generated yet</h3>
+          <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-slate-400">
+            Tap <strong>Refresh Weekly Picks</strong> to discover fresh shows tailored to your S &amp; A+ tier favorites.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        /* Poster-Forward Cinema Grid: Large 2:3 Posters on PWA (2-col) and Desktop (3-4 col) */
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 sm:gap-4">
           {items.map((cand) => {
             const added = addedIds.has(cand.id);
+            const isBusy = busyId === cand.id;
+            const menuOpen = openMenuId === cand.id;
+            const expanded = expandedId === cand.id;
+            const hasDub = /^(confirmed|likely|available|yes)/i.test(String(cand.dub_confidence || ''));
+            const metaLine = [
+              cand.format,
+              cand.year ? String(cand.year) : null,
+              cand.episodes ? `${cand.episodes} ep` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+
             return (
-              <div
+              <article
                 key={cand.id}
-                className="ac-surface-card flex gap-3.5 p-3.5 transition-colors hover:border-white/[0.16]"
+                className={`group relative flex flex-col ${menuOpen ? 'z-30' : 'z-0'}`}
               >
-                {cand.cover_image ? (
-                  <img
-                    src={cand.cover_image}
-                    alt={cand.title}
-                    className="h-28 w-20 shrink-0 rounded-xl object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="flex h-28 w-20 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] text-[10px] text-slate-500">
-                    No Art
-                  </div>
-                )}
+                {/* Large Crisp 2:3 Poster Frame Matching Unified Moonlit Squircle Language */}
+                <div
+                  onClick={() => setExpandedId((cur) => (cur === cand.id ? null : cand.id))}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setExpandedId((cur) => (cur === cand.id ? null : cand.id));
+                    }
+                  }}
+                  aria-label={`${cand.title} — ${Math.round(cand.match_score)}% match`}
+                  className="ac-poster-card ac-squircle ac-hero-dark relative aspect-[2/3] w-full cursor-pointer overflow-hidden rounded-2xl bg-[#0D1022] ring-1 ring-white/[0.10] shadow-glass"
+                >
+                  {cand.cover_image ? (
+                    <img
+                      src={cand.cover_image}
+                      alt={cand.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="ac-poster-img h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#161B38] to-[#090B1A] p-4 text-center font-display text-xs font-bold text-slate-300">
+                      {cand.title}
+                    </div>
+                  )}
 
-                <div className="flex min-w-0 flex-1 flex-col justify-between">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="line-clamp-2 text-sm font-bold leading-snug text-white">{cand.title}</h3>
-                      <span className="shrink-0 rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] font-extrabold text-violet-200">
-                        {Math.round(cand.match_score)}%
+                  {/* Top-Right Match % Badge */}
+                  <span className="ac-match-badge pointer-events-none absolute right-2.5 top-2.5 rounded-full bg-[#060711]/90 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-md ring-1 ring-inset ring-white/20 tabular-nums">
+                    {Math.round(cand.match_score)}%
+                  </span>
+
+                  {/* Top-Left Compact EN Dub Badge (only when confirmed/likely) */}
+                  {hasDub && (
+                    <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-[#060711]/85 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-inset ring-emerald-400/35">
+                      <Headphones className="h-2.5 w-2.5" /> Dub
+                    </span>
+                  )}
+
+                  {/* Bottom Subtle Poster Meta Scrim */}
+                  {metaLine && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060711]/95 via-[#060711]/55 to-transparent px-3 pb-2.5 pt-10">
+                      <span className="block truncate text-[10.5px] font-semibold text-slate-200/90 tabular-nums">
+                        {metaLine}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      {cand.format}
-                      {cand.year ? ` · ${cand.year}` : ''}
-                      {cand.episodes ? ` · ${cand.episodes} ep` : ''}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-slate-300">
-                      Because you loved <span className="font-semibold text-violet-300">{cand.source_anchor_title}</span>
-                    </p>
-                    {cand.reason && (
-                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-400">
-                        {cand.reason}
-                      </p>
-                    )}
-                  </div>
+                  )}
+                </div>
 
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
-                        <Headphones className="h-3 w-3 text-emerald-400" />
-                        Dub: {cand.dub_confidence}
-                      </span>
+                {/* Clean Structured Card Copy Below Poster */}
+                <div className="mt-2.5 flex flex-1 flex-col">
+                  <h3 className="line-clamp-2 font-display text-[13.5px] font-bold leading-snug text-white sm:text-[14.5px]">
+                    {cand.title}
+                  </h3>
+
+                  {cand.source_anchor_title && (
+                    <p className="mt-1 line-clamp-1 text-[11px] text-slate-400">
+                      Like <span className="font-semibold text-violet-300">{cand.source_anchor_title}</span>
+                    </p>
+                  )}
+
+                  {cand.reason && (
+                    <p
+                      className={`mt-1 text-[11px] leading-relaxed text-slate-400 ${
+                        expanded ? '' : 'hidden sm:line-clamp-2'
+                      }`}
+                    >
+                      {cand.reason}
+                    </p>
+                  )}
+
+                  {/* Clean Aligned Bottom Action Row — Zero Pill Soup */}
+                  <div className="mt-auto flex items-center gap-1.5 pt-2.5">
+                    <button
+                      type="button"
+                      disabled={isBusy || added}
+                      onClick={() => handleAdd(cand)}
+                      className={`ac-press inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-full px-3 text-xs font-bold transition-colors ${
+                        added
+                          ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-inset ring-emerald-400/30'
+                          : 'bg-white text-[#060711] hover:bg-slate-200'
+                      }`}
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : added ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      <span>{added ? 'Added' : 'Watchlist'}</span>
+                    </button>
+
+                    <div className="relative">
                       <button
                         type="button"
-                        disabled={busyId === cand.id}
-                        onClick={() => handleDismiss(cand, 'not_my_taste')}
-                        className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                        disabled={isBusy}
+                        aria-label={`Dismiss or feedback options for ${cand.title}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId((cur) => (cur === cand.id ? null : cand.id));
+                        }}
+                        className="ac-press inline-flex h-[38px] w-[38px] items-center justify-center rounded-full bg-white/[0.07] text-slate-300 ring-1 ring-inset ring-white/[0.10] hover:bg-white/[0.14] hover:text-white"
                       >
-                        Not my taste
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
-                      <button
-                        type="button"
-                        disabled={busyId === cand.id}
-                        onClick={() => handleDismiss(cand, 'already_watched')}
-                        className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-slate-400 hover:bg-white/[0.12] hover:text-white"
-                      >
-                        Seen it
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busyId === cand.id}
-                        onClick={() => handleDismiss(cand, 'not_interested')}
-                        aria-label="Not interested"
-                        title="Not interested"
-                        className="ac-press inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === cand.id || added}
-                        onClick={() => handleAdd(cand)}
-                        className={`ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-3.5 text-[11px] font-bold transition ${
-                          added
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-white text-[#07090D] hover:bg-slate-200'
-                        }`}
-                      >
-                        {busyId === cand.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : added ? (
-                          <Check className="h-3 w-3" />
-                        ) : (
-                          <Plus className="h-3 w-3" />
-                        )}
-                        {added ? 'Added' : 'Watchlist'}
-                      </button>
+
+                      {menuOpen && (
+                        <div
+                          role="menu"
+                          onClick={(e) => e.stopPropagation()}
+                          className="ac-tour-card absolute bottom-11 right-0 z-40 w-44 rounded-2xl p-1.5"
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleDismiss(cand, 'not_my_taste')}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+                          >
+                            <ThumbsDown className="h-3.5 w-3.5 shrink-0" />
+                            Not my taste
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleDismiss(cand, 'already_watched')}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-white/[0.10]"
+                          >
+                            <Eye className="h-3.5 w-3.5 shrink-0" />
+                            Already seen
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleDismiss(cand, 'not_interested')}
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-300 hover:bg-white/[0.10]"
+                          >
+                            <X className="h-3.5 w-3.5 shrink-0" />
+                            Hide pick
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>

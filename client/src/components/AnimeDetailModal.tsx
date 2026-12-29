@@ -447,7 +447,7 @@ export function AnimeDetailModal({
         type="button"
         onClick={handleSafeClose}
         aria-label="Close details"
-        className="ac-press absolute right-4 top-4 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-[#060711]/78 text-slate-200 ring-1 ring-white/15 backdrop-blur-md hover:bg-[#060711] hover:text-white"
+        className="ac-press absolute right-4 top-4 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-[#060711]/[0.78] text-slate-200 ring-1 ring-white/15 backdrop-blur-md hover:bg-[#060711] hover:text-white"
       >
         <X className="h-5 w-5" />
       </button>
@@ -478,7 +478,7 @@ export function AnimeDetailModal({
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-45"
               />
             )}
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0C0E1E] via-[#0C0E1E]/72 to-[#070812]/35" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0C0E1E] via-[#0C0E1E]/[0.72] to-[#070812]/35" />
 
             <div className="relative flex items-end gap-3.5 p-4 pt-9 sm:gap-5 sm:p-7 sm:pt-12">
               {anime.poster_url && (
@@ -1039,7 +1039,7 @@ export function AnimeDetailModal({
                       <button
                         type="button"
                         onClick={() => handleSafeTabChange('acquisition')}
-                        className="ac-press inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-sky-500/12 px-3 text-xs font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/25 hover:bg-sky-500/22"
+                        className="ac-press inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-sky-500/[0.12] px-3 text-xs font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/25 hover:bg-sky-500/[0.22]"
                       >
                         <HardDrive className="h-3.5 w-3.5" /> Acquisition &amp; Mapping
                       </button>
@@ -1118,7 +1118,7 @@ export function AnimeDetailModal({
                   <button
                     type="button"
                     onClick={handleRemove}
-                    className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/12"
+                    className="ac-press inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/[0.12]"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Remove from Library
                   </button>

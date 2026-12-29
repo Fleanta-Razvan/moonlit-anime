@@ -523,7 +523,7 @@ export function AccountCenterPage({
                         }}
                         className={`ac-press flex flex-col gap-2 rounded-2xl border p-3 text-left transition-all ${
                           active
-                            ? 'border-violet-400 bg-violet-500/12 ring-2 ring-violet-400/30'
+                            ? 'border-violet-400 bg-violet-500/[0.12] ring-2 ring-violet-400/30'
                             : 'border-white/[0.09] bg-white/[0.02] hover:border-white/25'
                         }`}
                       >

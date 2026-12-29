@@ -181,7 +181,7 @@ export const RelationsAndHistoryPanel = React.memo(function RelationsAndHistoryP
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <span className="inline-block rounded-full bg-violet-500/18 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                    <span className="inline-block rounded-full bg-violet-500/[0.18] px-2 py-0.5 text-[10px] font-semibold text-violet-200">
                       {item.relation_label || item.relation_type}
                     </span>
                     <div className="mt-1 truncate text-xs font-semibold text-white">{item.title}</div>

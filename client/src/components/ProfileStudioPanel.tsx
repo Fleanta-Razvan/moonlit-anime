@@ -854,7 +854,7 @@ export function ProfileStudioPanel({ user, libraryItems, onUserUpdated, compactH
               onDrop={handleAvatarDrop}
               className={`flex flex-wrap items-center gap-5 rounded-3xl border border-dashed p-4 transition-colors ${
                 dragHover
-                  ? 'border-violet-400 bg-violet-500/12'
+                  ? 'border-violet-400 bg-violet-500/[0.12]'
                   : 'border-white/[0.12] bg-white/[0.02]'
               }`}
             >

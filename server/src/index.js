@@ -90,6 +90,7 @@ import { testArrConnection, requestAnimeViaArr } from './integrations/arr.js';
 import { sendNotification } from './integrations/notifications.js';
 import { refreshWeeklyDiscovery, getDiscoveryCandidates } from './discovery.js';
 import { refreshAiringSchedule, getUpcomingCalendar, buildCalendarIcs } from './airing.js';
+import { healBrokenOnboardingPosters } from './onboarding.js';
 import { startBackgroundScheduler, stopBackgroundScheduler, restartMediaPolling } from './scheduler.js';
 import { registerV5Routes } from './routes/v5Routes.js';
 import { registerV6Routes } from './routes/v6Routes.js';
@@ -392,6 +393,7 @@ app.put('/api/auth/config', requireAuth, requireAdmin, async (req, res, next) =>
 
 app.get('/api/discover', requireAuth, async (req, res, next) => {
   try {
+    await healBrokenOnboardingPosters(req.user.id);
     const [allAnime, dealbreakers] = await Promise.all([
       getAllAnimeForUser(req.user.id),
       getUserDealbreakers(req.user.id),

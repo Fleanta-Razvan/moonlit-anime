@@ -48,7 +48,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'discover',
     discoverSubView: 'for_you',
     selector: '[data-tour="nav-discover"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -62,7 +62,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'discover',
     discoverSubView: 'for_you',
     selector: '[data-tour="discover-subtabs"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -77,7 +77,7 @@ const TOUR_STEPS: TourStep[] = [
     discoverSubView: 'for_you',
     selector: '[data-tour="hero-recommendation"]',
     padding: 4,
-    radius: 24,
+    radius: 22,
   },
   {
     id: 'hero-why-tune',
@@ -91,7 +91,7 @@ const TOUR_STEPS: TourStep[] = [
     discoverSubView: 'for_you',
     selector: '[data-tour="hero-why-tune"]',
     fallbackSelector: '[data-tour="hero-recommendation"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -105,7 +105,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'discover',
     discoverSubView: 'for_you',
     selector: '[data-tour="nav-search"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -119,7 +119,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'discover',
     discoverSubView: 'for_you',
     selector: '[data-tour="nav-filters"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -133,7 +133,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'discover',
     discoverSubView: 'for_you',
     selector: '[data-tour="nav-add"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -147,8 +147,8 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'watchlist',
     selector: '[data-tour="watchlist-segments"]',
     fallbackSelector: '[data-tour="nav-watchlist"]',
-    padding: 10,
-    radius: 24,
+    padding: 8,
+    radius: 22,
   },
   {
     id: 'tiers-page',
@@ -161,8 +161,8 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'tiers',
     selector: '[data-tour="tiers-toolbar"]',
     fallbackSelector: '[data-tour="nav-tiers"]',
-    padding: 10,
-    radius: 24,
+    padding: 8,
+    radius: 22,
   },
   {
     id: 'insights-page',
@@ -175,7 +175,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'insights',
     selector: '[data-tour="insights-tabs"]',
     fallbackSelector: '[data-tour="nav-insights"]',
-    padding: 10,
+    padding: 8,
     radius: 999,
   },
   {
@@ -188,7 +188,7 @@ const TOUR_STEPS: TourStep[] = [
     icon: LayoutGrid,
     tab: 'insights',
     selector: '[data-tour="nav-hub"]',
-    padding: 8,
+    padding: 6,
     radius: 999,
   },
   {
@@ -202,7 +202,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'media',
     selector: '[data-tour="media-tabs"]',
     fallbackSelector: '[data-tour="nav-hub"]',
-    padding: 10,
+    padding: 8,
     radius: 999,
   },
   {
@@ -216,7 +216,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'social',
     selector: '[data-tour="social-tabs"]',
     fallbackSelector: '[data-tour="nav-hub"]',
-    padding: 10,
+    padding: 8,
     radius: 999,
   },
   {
@@ -230,7 +230,7 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'account',
     selector: '[data-tour="account-nav"]',
     fallbackSelector: '[data-tour="nav-account"]',
-    padding: 10,
+    padding: 8,
     radius: 22,
   },
 ];
@@ -244,8 +244,9 @@ interface TargetRect {
 }
 
 function findVisibleElement(selector: string): HTMLElement | null {
-  const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector));
-  for (const el of nodes) {
+  const nodes = document.querySelectorAll<HTMLElement>(selector);
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
       const style = window.getComputedStyle(el);
@@ -255,6 +256,15 @@ function findVisibleElement(selector: string): HTMLElement | null {
     }
   }
   return null;
+}
+
+function isFixedAncestor(el: HTMLElement): boolean {
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== document.body) {
+    if (window.getComputedStyle(cur).position === 'fixed') return true;
+    cur = cur.parentElement;
+  }
+  return false;
 }
 
 interface Props {
@@ -281,7 +291,7 @@ export function FeatureTutorialModal({
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [cardHeight, setCardHeight] = useState(250);
+  const [cardHeight, setCardHeight] = useState(258);
   const scrolledStepRef = useRef<string | null>(null);
 
   const step = TOUR_STEPS[stepIndex] || TOUR_STEPS[0];
@@ -290,16 +300,17 @@ export function FeatureTutorialModal({
   const pct = Math.round(((stepIndex + 1) / TOUR_STEPS.length) * 100);
   const Icon = step.icon;
 
-  // Reset step on open
+  // Reset to step 0 when opened
   useEffect(() => {
     if (!open) {
       scrolledStepRef.current = null;
+      setRect(null);
       return;
     }
     setStepIndex(0);
   }, [open]);
 
-  // Navigate to the step's page/sub-view automatically when step changes
+  // Navigate to the step's route/sub-view automatically
   useEffect(() => {
     if (!open) return;
     if (step.tab !== activeTab) {
@@ -311,7 +322,7 @@ export function FeatureTutorialModal({
   }, [open, step.id, step.tab, step.discoverSubView, activeTab, onNavigate, onChangeDiscoverSubView]);
 
   const measureTarget = useCallback(
-    (allowScroll = false) => {
+    (allowScroll = false): boolean => {
       if (!open || typeof window === 'undefined') return false;
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -326,93 +337,93 @@ export function FeatureTutorialModal({
         return false;
       }
 
-      const raw = el.getBoundingClientRect();
-      // If target is off-screen vertically (and not a huge full-screen hero), scroll smoothly into view once per step
-      const isHero = raw.height > h * 0.65;
-      if (allowScroll && scrolledStepRef.current !== step.id && !isHero) {
-        const isFixed = (() => {
-          let cur: HTMLElement | null = el;
-          while (cur && cur !== document.body) {
-            if (window.getComputedStyle(cur).position === 'fixed') return true;
-            cur = cur.parentElement;
-          }
-          return false;
-        })();
-        if (!isFixed && (raw.top < 78 || raw.bottom > h - 110)) {
-          scrolledStepRef.current = step.id;
-          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-        } else {
-          scrolledStepRef.current = step.id;
+      let raw = el.getBoundingClientRect();
+      const isHero = raw.height > h * 0.62;
+
+      // Instant scroll-into-view once per step avoids 500ms of smooth-scroll re-layout lag
+      if (allowScroll && scrolledStepRef.current !== step.id) {
+        scrolledStepRef.current = step.id;
+        if (!isHero && !isFixedAncestor(el) && (raw.top < 74 || raw.bottom > h - 108)) {
+          el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
+          raw = el.getBoundingClientRect();
         }
       }
 
-      const pad = step.padding ?? 8;
-      // Clamp oversized hero spotlight vertically so the tour popover always fits comfortably
-      const clampedTop = Math.max(8, raw.top - pad);
-      const maxSpotBottom = isHero ? Math.min(h - 240, raw.bottom + pad) : Math.min(h - 8, raw.bottom + pad);
-      const clampedHeight = Math.max(36, Math.min(raw.height + pad * 2, maxSpotBottom - clampedTop));
-      const clampedLeft = Math.max(8, raw.left - pad);
-      const clampedWidth = Math.max(36, Math.min(raw.width + pad * 2, w - clampedLeft - 8));
-      const radius = Math.min(step.radius ?? 20, clampedHeight / 2, clampedWidth / 2);
+      const pad = step.padding ?? 6;
+      const clampedTop = Math.round(Math.max(8, raw.top - pad));
+      const maxSpotBottom = isHero ? Math.min(h - 270, raw.bottom + pad) : Math.min(h - 8, raw.bottom + pad);
+      const clampedHeight = Math.round(Math.max(36, Math.min(raw.height + pad * 2, maxSpotBottom - clampedTop)));
+      const clampedLeft = Math.round(Math.max(8, raw.left - pad));
+      const clampedWidth = Math.round(Math.max(36, Math.min(raw.width + pad * 2, w - clampedLeft - 8)));
+      const radius = Math.round(Math.min(step.radius ?? 20, clampedHeight / 2, clampedWidth / 2));
 
-      setRect({
-        top: clampedTop,
-        left: clampedLeft,
-        width: clampedWidth,
-        height: clampedHeight,
-        radius,
+      setRect((prev) => {
+        if (
+          prev &&
+          prev.top === clampedTop &&
+          prev.left === clampedLeft &&
+          prev.width === clampedWidth &&
+          prev.height === clampedHeight &&
+          prev.radius === radius
+        ) {
+          return prev;
+        }
+        return {
+          top: clampedTop,
+          left: clampedLeft,
+          width: clampedWidth,
+          height: clampedHeight,
+          radius,
+        };
       });
       return true;
     },
     [open, step]
   );
 
-  // Track lazy page mount, layout shifts, resize, and scroll cleanly via rAF
+  // Lightweight bounded measurement (zero document.body MutationObserver, zero continuous interval/scroll spam)
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    const timers: number[] = [];
     let rafId: number | null = null;
-    let attempts = 0;
 
-    const scheduleMeasure = (allowScroll = false) => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        measureTarget(allowScroll);
-      });
+    const run = () => {
+      if (cancelled) return;
+      const found = measureTarget(true);
+      if (found) return;
+      // Bounded quick retries while a lazy route chunk finishes mounting
+      for (const delay of [50, 120, 240, 420, 700]) {
+        const id = window.setTimeout(() => {
+          if (cancelled) return;
+          if (measureTarget(true)) {
+            timers.forEach((t) => window.clearTimeout(t));
+          }
+        }, delay);
+        timers.push(id);
+      }
     };
 
-    // Initial measurement + quick retry loop while lazy-loaded route chunks mount
-    const foundNow = measureTarget(true);
-    const pollTimer = window.setInterval(() => {
-      attempts += 1;
-      const ok = measureTarget(attempts <= 4);
-      if ((ok && attempts >= 4) || attempts >= 24) {
-        window.clearInterval(pollTimer);
-      }
-    }, 90);
+    rafId = window.requestAnimationFrame(run);
 
-    const onResizeOrScroll = () => scheduleMeasure(false);
-    window.addEventListener('resize', onResizeOrScroll, { passive: true });
-    window.addEventListener('scroll', onResizeOrScroll, { passive: true, capture: true });
-
-    const observer = new MutationObserver(() => {
-      if (!foundNow) scheduleMeasure(true);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
+    const onResize = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => measureTarget(false));
+    };
+    window.addEventListener('resize', onResize, { passive: true });
 
     return () => {
-      window.clearInterval(pollTimer);
+      cancelled = true;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResizeOrScroll);
-      window.removeEventListener('scroll', onResizeOrScroll, true);
-      observer.disconnect();
+      timers.forEach((t) => window.clearTimeout(t));
+      window.removeEventListener('resize', onResize);
     };
-  }, [open, step.id, measureTarget]);
+  }, [open, step.id, activeTab, measureTarget]);
 
-  // Measure popover card height for exact anti-clipping placement
+  // Keep popover height synced for anti-clipping placement without churn
   useLayoutEffect(() => {
     if (!open || !cardRef.current) return;
-    const h = cardRef.current.getBoundingClientRect().height;
+    const h = Math.round(cardRef.current.getBoundingClientRect().height);
     if (h > 0 && Math.abs(h - cardHeight) > 4) {
       setCardHeight(h);
     }
@@ -444,12 +455,11 @@ export function FeatureTutorialModal({
 
   if (!open || typeof document === 'undefined') return null;
 
-  // Compute smart viewport-safe position for the floating spotlight coachmark card
   const isNarrow = vp.w < 640;
-  const cardW = isNarrow ? Math.min(vp.w - 24, 420) : 390;
+  const cardW = isNarrow ? Math.min(vp.w - 24, 400) : 388;
   const gap = 14;
-  const safeTop = 16;
-  const safeBottom = isNarrow ? 86 : 20;
+  const safeTop = 14;
+  const safeBottom = isNarrow ? 88 : 18;
 
   let cardLeft = Math.round((vp.w - cardW) / 2);
   let cardTop = Math.round(Math.max(safeTop, (vp.h - cardHeight) / 2));
@@ -471,8 +481,7 @@ export function FeatureTutorialModal({
       cardTop = Math.round(rect.top - cardHeight - gap);
       placement = 'above';
     } else if (spaceBelow >= spaceAbove) {
-      cardTop = Math.round(Math.min(vp.h - safeBottom - cardHeight, rect.top + rect.height + gap));
-      cardTop = Math.max(safeTop, cardTop);
+      cardTop = Math.round(Math.max(safeTop, Math.min(vp.h - safeBottom - cardHeight, rect.top + rect.height + gap)));
       placement = 'below';
     } else {
       cardTop = Math.round(Math.max(safeTop, rect.top - cardHeight - gap));
@@ -481,8 +490,8 @@ export function FeatureTutorialModal({
   }
 
   const arrowLeft = rect
-    ? Math.max(24, Math.min(cardW - 24, rect.left + rect.width / 2 - cardLeft))
-    : cardW / 2;
+    ? Math.round(Math.max(26, Math.min(cardW - 26, rect.left + rect.width / 2 - cardLeft)))
+    : Math.round(cardW / 2);
 
   return createPortal(
     <div
@@ -491,42 +500,58 @@ export function FeatureTutorialModal({
       aria-label={`Interactive Tutorial Step ${stepIndex + 1} of ${TOUR_STEPS.length}: ${step.title}`}
       className="fixed inset-0 z-[95] select-none"
     >
-      {/* Dimmed Backdrop with Smooth Animated SVG Spotlight Cutout */}
-      <svg
-        aria-hidden="true"
-        className="pointer-events-auto fixed inset-0 h-full w-full"
-        onClick={onClose}
-      >
-        <defs>
-          <mask id="moonlit-tour-spotlight-mask">
-            <rect x="0" y="0" width="100%" height="100%" fill="white" />
-            {rect && (
-              <rect
-                x={rect.left}
-                y={rect.top}
-                width={rect.width}
-                height={rect.height}
-                rx={rect.radius}
-                ry={rect.radius}
-                fill="black"
-                style={{
-                  transition: 'x 260ms cubic-bezier(0.22,1,0.36,1), y 260ms cubic-bezier(0.22,1,0.36,1), width 260ms cubic-bezier(0.22,1,0.36,1), height 260ms cubic-bezier(0.22,1,0.36,1)',
-                }}
-              />
-            )}
-          </mask>
-        </defs>
-        <rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
-          fill="rgba(4, 5, 14, 0.74)"
-          mask="url(#moonlit-tour-spotlight-mask)"
+      {/* Ultra-lightweight 4-quadrant scrim (zero SVG mask CPU rasterization, zero blur) */}
+      {rect ? (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={onClose}
+            style={{ top: 0, left: 0, right: 0, height: `${Math.max(0, rect.top)}px` }}
+            className="fixed bg-[#050712]/75"
+          />
+          <div
+            aria-hidden="true"
+            onClick={onClose}
+            style={{
+              top: `${rect.top + rect.height}px`,
+              left: 0,
+              right: 0,
+              bottom: 0,
+            }}
+            className="fixed bg-[#050712]/75"
+          />
+          <div
+            aria-hidden="true"
+            onClick={onClose}
+            style={{
+              top: `${rect.top}px`,
+              left: 0,
+              width: `${Math.max(0, rect.left)}px`,
+              height: `${rect.height}px`,
+            }}
+            className="fixed bg-[#050712]/75"
+          />
+          <div
+            aria-hidden="true"
+            onClick={onClose}
+            style={{
+              top: `${rect.top}px`,
+              left: `${rect.left + rect.width}px`,
+              right: 0,
+              height: `${rect.height}px`,
+            }}
+            className="fixed bg-[#050712]/75"
+          />
+        </>
+      ) : (
+        <div
+          aria-hidden="true"
+          onClick={onClose}
+          className="fixed inset-0 bg-[#050712]/75"
         />
-      </svg>
+      )}
 
-      {/* Gliding Luminous Spotlight Ring Around the Live UI Button / Feature */}
+      {/* Crisp Zero-Lag Spotlight Frame Around Highlighted UI Element */}
       {rect && (
         <div
           aria-hidden="true"
@@ -535,45 +560,44 @@ export function FeatureTutorialModal({
             width: `${rect.width}px`,
             height: `${rect.height}px`,
             borderRadius: `${rect.radius}px`,
-            transition:
-              'transform 260ms cubic-bezier(0.22,1,0.36,1), width 260ms cubic-bezier(0.22,1,0.36,1), height 260ms cubic-bezier(0.22,1,0.36,1), border-radius 260ms ease',
           }}
-          className="pointer-events-none fixed left-0 top-0 ring-2 ring-violet-400 shadow-[0_0_0_4px_rgba(139,92,246,0.22),0_0_28px_rgba(139,92,246,0.55)]"
+          className="pointer-events-none fixed left-0 top-0 border-2 border-violet-400"
         />
       )}
 
-      {/* Floating Gliding Tour Popover Card */}
+      {/* Solid Matte Tour Popover Card — GPU Transform-Only Glide */}
       <div
         ref={cardRef}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: `${cardW}px`,
           transform: `translate3d(${cardLeft}px, ${cardTop}px, 0)`,
-          transition: 'transform 260ms cubic-bezier(0.22,1,0.36,1)',
+          transition: 'transform 160ms cubic-bezier(0.23, 1, 0.32, 1)',
+          willChange: 'transform',
         }}
-        className="fixed left-0 top-0 z-10 overflow-visible rounded-[26px] border border-violet-400/35 bg-[#0D1022]/96 text-white shadow-[0_24px_64px_rgba(0,0,0,0.68)]"
+        className="ac-tour-card fixed left-0 top-0 z-10 overflow-visible rounded-[24px]"
       >
-        {/* Pointer Caret Aimed Directly at the Highlighted Button */}
+        {/* Solid Matte Pointer Caret */}
         {rect && placement === 'below' && (
           <div
             aria-hidden="true"
             style={{ left: `${arrowLeft - 7}px` }}
-            className="absolute -top-[7px] h-3.5 w-3.5 rotate-45 border-l border-t border-violet-400/40 bg-[#0D1022]"
+            className="ac-tour-caret absolute -top-[7px] h-3.5 w-3.5 rotate-45 border-l border-t"
           />
         )}
         {rect && placement === 'above' && (
           <div
             aria-hidden="true"
             style={{ left: `${arrowLeft - 7}px` }}
-            className="absolute -bottom-[7px] h-3.5 w-3.5 rotate-45 border-b border-r border-violet-400/40 bg-[#0D1022]"
+            className="ac-tour-caret absolute -bottom-[7px] h-3.5 w-3.5 rotate-45 border-b border-r"
           />
         )}
 
-        {/* Top Progress Bar */}
-        <div className="h-1 w-full overflow-hidden rounded-t-[26px] bg-white/[0.08]">
+        {/* Top Progress Bar (transform scaleX = 100% GPU composited) */}
+        <div className="h-1 w-full overflow-hidden rounded-t-[24px] bg-white/[0.08]">
           <div
-            className="h-full bg-gradient-to-r from-violet-500 to-sky-400 transition-[width] duration-200"
-            style={{ width: `${pct}%` }}
+            className="h-full w-full origin-left bg-gradient-to-r from-violet-500 to-sky-400 transition-transform duration-150 ease-out"
+            style={{ transform: `scaleX(${pct / 100})` }}
           />
         </div>
 
@@ -587,7 +611,7 @@ export function FeatureTutorialModal({
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-violet-300">
                   <span>{step.chapter}</span>
-                  <span className="text-white/30">·</span>
+                  <span className="opacity-35">·</span>
                   <span className="tabular-nums text-slate-400">
                     {stepIndex + 1} / {TOUR_STEPS.length}
                   </span>
@@ -602,22 +626,22 @@ export function FeatureTutorialModal({
               type="button"
               onClick={onClose}
               aria-label="Exit tutorial"
-              className="ac-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-slate-300 hover:bg-white/[0.15] hover:text-white"
+              className="ac-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-slate-300 hover:bg-white/[0.15] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Copy */}
+          {/* Description */}
           <p className="text-xs leading-relaxed text-slate-200 sm:text-[13px]">{step.description}</p>
 
-          {/* Concise Pro Tip */}
-          <div className="rounded-2xl border border-violet-400/20 bg-violet-500/[0.09] px-3 py-2 text-[11px] leading-relaxed text-violet-100">
+          {/* Solid Matte Pro Tip */}
+          <div className="ac-tour-tip rounded-2xl px-3 py-2 text-[11px] leading-relaxed text-violet-100">
             <span className="font-bold text-violet-300">Tip: </span>
             {step.tip}
           </div>
 
-          {/* Clickable Step Dots */}
+          {/* Step Dots */}
           <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
             {TOUR_STEPS.map((s, idx) => (
               <button
@@ -625,7 +649,7 @@ export function FeatureTutorialModal({
                 type="button"
                 aria-label={`Go to step ${idx + 1}: ${s.title}`}
                 onClick={() => setStepIndex(idx)}
-                className={`h-1.5 rounded-full transition-[width,background-color] duration-200 ${
+                className={`h-1.5 rounded-full transition-colors duration-150 ${
                   idx === stepIndex
                     ? 'w-5 bg-violet-400'
                     : idx < stepIndex
@@ -636,7 +660,7 @@ export function FeatureTutorialModal({
             ))}
           </div>
 
-          {/* Navigation Controls */}
+          {/* Controls */}
           <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"

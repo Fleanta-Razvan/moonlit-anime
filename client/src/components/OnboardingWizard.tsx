@@ -31,6 +31,50 @@ const STEPS = [
   { num: 7, key: 'recommendations', label: 'Picks' },
 ];
 
+function OnboardingPoster({
+  src,
+  title,
+  className,
+}: {
+  src?: string | null;
+  title: string;
+  className: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    const initials = title
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('');
+    return (
+      <div
+        aria-hidden="true"
+        className={`flex shrink-0 items-center justify-center bg-gradient-to-br from-violet-500/25 via-[#181D38] to-[#0D1022] font-display text-[11px] font-bold text-violet-200 ring-1 ring-inset ring-white/10 ${className}`}
+      >
+        {initials || 'AN'}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={title}
+      loading="eager"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`shrink-0 bg-[#141830] object-cover ring-1 ring-inset ring-white/10 ${className}`}
+    />
+  );
+}
+
 export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWizard }: Props) {
   const [data, setData] = useState<OnboardingStateResponse | null>(null);
   const [step, setStep] = useState(1);
@@ -279,7 +323,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                     <button
                       type="button"
                       onClick={onOpenMigrationWizard}
-                      className="ac-press flex flex-col items-start gap-2 rounded-xl border border-violet-400/40 bg-violet-500/12 p-4 text-left hover:bg-violet-500/20"
+                      className="ac-press flex flex-col items-start gap-2 rounded-xl border border-violet-400/40 bg-violet-500/[0.12] p-4 text-left hover:bg-violet-500/20"
                     >
                       <Upload className="h-4 w-4 text-violet-300" />
                       <div className="text-sm font-semibold text-white">Import existing library</div>
@@ -378,17 +422,15 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                           }}
                           className={`ac-press flex items-center gap-2.5 rounded-xl border p-2 text-left transition-colors ${
                             selected
-                              ? 'border-violet-400/60 bg-violet-500/18'
+                              ? 'border-violet-400/60 bg-violet-500/[0.18]'
                               : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06]'
                           }`}
                         >
-                          {item.poster_url && (
-                            <img
-                              src={item.poster_url}
-                              alt=""
-                              className="h-12 w-9 shrink-0 rounded-md object-cover"
-                            />
-                          )}
+                          <OnboardingPoster
+                            src={item.poster_url}
+                            title={item.title}
+                            className="h-14 w-10 rounded-lg"
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="line-clamp-2 text-xs font-medium text-white">{item.title}</div>
                             <div className="truncate text-[10px] text-slate-400">
@@ -423,7 +465,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             onClick={() => persistPatch({ lovedGenres: toggleInList(state.lovedGenres, g) })}
                             className={`ac-press min-h-[34px] rounded-lg px-3 text-xs font-medium ring-1 ring-inset transition-colors ${
                               active
-                                ? 'bg-violet-500/22 text-white ring-violet-400/50'
+                                ? 'bg-violet-500/[0.22] text-white ring-violet-400/50'
                                 : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.07]'
                             }`}
                           >
@@ -447,7 +489,7 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             }
                             className={`ac-press min-h-[42px] rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
                               active
-                                ? 'border-violet-400/55 bg-violet-500/18 text-white'
+                                ? 'border-violet-400/55 bg-violet-500/[0.18] text-white'
                                 : 'border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
                             }`}
                           >
@@ -550,7 +592,11 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                           className="flex flex-wrap items-center justify-between gap-3 p-3"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <img src={ca.poster_url} alt="" className="h-14 w-10 shrink-0 rounded-lg object-cover" />
+                            <OnboardingPoster
+                              src={ca.poster_url}
+                              title={ca.title}
+                              className="h-16 w-11 rounded-lg"
+                            />
                             <div className="min-w-0">
                               <div className="truncate text-xs font-medium text-white">{ca.title}</div>
                               <div className="text-[11px] text-slate-400">
@@ -610,13 +656,11 @@ export function OnboardingWizard({ open, onClose, onCompleted, onOpenMigrationWi
                             className="space-y-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5"
                           >
                             <div className="flex items-start gap-3">
-                              {rec.poster_url && (
-                                <img
-                                  src={rec.poster_url}
-                                  alt={rec.title}
-                                  className="h-20 w-14 shrink-0 rounded-lg object-cover"
-                                />
-                              )}
+                              <OnboardingPoster
+                                src={rec.poster_url}
+                                title={rec.title}
+                                className="h-24 w-16 rounded-xl"
+                              />
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                                   <span className="text-sm font-semibold text-white">{rec.title}</span>

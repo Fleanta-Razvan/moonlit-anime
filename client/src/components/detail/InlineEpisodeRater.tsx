@@ -18,10 +18,10 @@ interface Props {
 
 function scoreColorClass(rating: number | null) {
   if (rating === null) return 'border-white/[0.09] bg-white/[0.03] text-slate-300 hover:border-violet-400/40 hover:text-white';
-  if (rating >= 9) return 'border-emerald-400/40 bg-emerald-500/18 text-emerald-200 hover:bg-emerald-500/25';
-  if (rating >= 7) return 'border-violet-400/40 bg-violet-500/18 text-violet-200 hover:bg-violet-500/25';
+  if (rating >= 9) return 'border-emerald-400/40 bg-emerald-500/[0.18] text-emerald-200 hover:bg-emerald-500/25';
+  if (rating >= 7) return 'border-violet-400/40 bg-violet-500/[0.18] text-violet-200 hover:bg-violet-500/25';
   if (rating >= 5) return 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25';
-  return 'border-rose-400/40 bg-rose-500/18 text-rose-200 hover:bg-rose-500/25';
+  return 'border-rose-400/40 bg-rose-500/[0.18] text-rose-200 hover:bg-rose-500/25';
 }
 
 function moodLabel(score: number) {
@@ -284,7 +284,7 @@ export const InlineEpisodeRater = React.memo(function InlineEpisodeRater({
               width: 276,
               zIndex: 1300,
             }}
-            className="animate-[fadeIn_120ms_ease-out] rounded-2xl border border-white/[0.14] bg-[#0D1022]/98 p-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.06] backdrop-blur-xl"
+            className="animate-[fadeIn_120ms_ease-out] rounded-2xl border border-white/[0.14] bg-[#0D1022]/[0.98] p-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.06] backdrop-blur-xl"
           >
             <div className="mb-2.5 flex items-center justify-between">
               <div>

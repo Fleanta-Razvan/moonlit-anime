@@ -304,7 +304,7 @@ export function DiscoverPage({
           className="ac-under-subnav ac-hero-dark relative w-full overflow-hidden"
         >
           {pick ? (
-            <div className="relative min-h-[540px] w-full sm:min-h-[610px] lg:min-h-[660px]">
+            <div className="relative min-h-[470px] w-full sm:min-h-[600px] lg:min-h-[650px]">
               {/* Edge-to-Edge Website-Filling Artwork Layer (pulls behind FloatingNav & sub-tabs) */}
               <AnimatePresence mode="popLayout" initial={false}>
                 <m.div
@@ -320,20 +320,21 @@ export function DiscoverPage({
                       src={pick.banner_url || pick.poster_url || ''}
                       alt=""
                       decoding="async"
-                      className="h-full w-full object-cover object-center opacity-55 sm:object-[center_22%] sm:opacity-65"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-center opacity-45 sm:object-[center_22%] sm:opacity-65"
                     />
                   )}
                   {/* Seamless Cinematic Vignette Melting Into Active Surface Theme */}
                   <div className="ac-hero-scrim absolute inset-0" />
-                  <div className="absolute inset-x-0 top-0 h-52 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/55 to-canvas/30" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/72 to-transparent sm:via-canvas/52" />
-                  <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-canvas to-transparent" />
+                  <div className="absolute inset-x-0 top-0 h-48 bg-gradient-to-b from-canvas/85 via-canvas/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-canvas via-canvas/65 to-canvas/25 sm:via-canvas/55" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-canvas via-canvas/[0.72] to-transparent sm:via-canvas/[0.52]" />
+                  <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-canvas to-transparent" />
                 </m.div>
               </AnimatePresence>
 
               {/* Hero Foreground (Guaranteed Clearance Below Sub-View Bar + Swipeable on mobile) */}
-              <div className="pt-hero-safe relative z-10 mx-auto flex min-h-[540px] max-w-6xl flex-col justify-end px-4 pb-10 sm:min-h-[610px] sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:px-6 sm:pb-14 lg:min-h-[660px]">
+              <div className="pt-hero-safe relative z-10 mx-auto flex min-h-[470px] max-w-6xl flex-col justify-end px-4 pb-7 sm:min-h-[600px] sm:flex-row sm:items-end sm:justify-between sm:gap-10 sm:px-6 sm:pb-14 lg:min-h-[650px]">
                 <m.div
                   key={`hero-copy-${pick.id}`}
                   drag={reduce || !isTouch ? false : 'x'}
@@ -345,55 +346,85 @@ export function DiscoverPage({
                     else if (info.offset.x < -85 || info.velocity.x < -500) onSkip(pick);
                   }}
                   style={{ touchAction: 'pan-y' }}
-                  className="min-w-0 max-w-2xl space-y-3.5"
+                  className="min-w-0 flex-1 max-w-2xl space-y-3.5 sm:space-y-4"
                 >
-                  {/* Kicker + Match + Media Server Badges */}
+                  {/* Clean Uncluttered Eyebrow Line (Mobile: single crisp row; Desktop: includes optional media badge) */}
                   <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white shadow-sm">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Your #1 Best Recommendation
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500 px-3 py-1 text-[10.5px] font-bold uppercase tracking-wider text-white shadow-sm sm:text-[11px]">
+                      <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                      <span className="sm:hidden">#1 Best Pick</span>
+                      <span className="hidden sm:inline">Your #1 Best Recommendation</span>
                     </span>
-                    <span className="rounded-full bg-white/[0.14] px-3 py-1 text-white backdrop-blur-md tabular-nums">
+                    <span className="rounded-full bg-white/[0.14] px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md tabular-nums sm:px-3 sm:text-xs">
                       {pick.match_score}% Match · {pick.predicted_tier}
                     </span>
                     {exp?.confidence_label && (
-                      <span className="rounded-full bg-violet-500/22 px-2.5 py-1 text-[11px] font-semibold text-violet-100 ring-1 ring-inset ring-violet-400/35">
+                      <span className="hidden rounded-full bg-violet-500/[0.22] px-2.5 py-1 text-[11px] font-semibold text-violet-100 ring-1 ring-inset ring-violet-400/35 sm:inline-flex">
                         {exp.confidence_label}
                       </span>
                     )}
-                    {pick.plex_available && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-amber-200 ring-1 ring-inset ring-amber-400/35">
-                        <Tv className="h-3 w-3" /> Plex
-                      </span>
-                    )}
-                    {pick.jellyfin_available && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/20 px-2.5 py-1 text-violet-200 ring-1 ring-inset ring-violet-400/35">
-                        <Tv className="h-3 w-3" /> Jellyfin
+                    {(pick.plex_available || pick.jellyfin_available) && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/35">
+                        <Tv className="h-3 w-3" />
+                        {pick.plex_available ? 'Plex' : 'Jellyfin'}
                       </span>
                     )}
                   </div>
 
-                  {/* Hero Title */}
-                  <h1 className="font-display text-3xl font-extrabold leading-[1.08] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:text-5xl lg:text-[52px]">
-                    {pick.title}
-                  </h1>
+                  {/* Mobile Compact Framed Poster + Title Lockup | Desktop Pure Typographic Hero */}
+                  <div className="flex items-end gap-3.5 sm:block">
+                    {pick.poster_url && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(pick)}
+                        aria-label={`Open ${pick.title}`}
+                        className="ac-press ac-squircle relative aspect-[2/3] w-[104px] shrink-0 overflow-hidden rounded-[calc(var(--radius-card)-6px)] bg-elevated shadow-[0_16px_38px_rgba(0,0,0,0.68)] ring-1 ring-white/20 sm:hidden"
+                      >
+                        <img
+                          src={pick.poster_url}
+                          alt={pick.title}
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    )}
 
-                  {/* Metadata Line */}
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-slate-200/95 tabular-nums sm:text-sm">
-                    {metadataParts.map((part, idx) => (
-                      <React.Fragment key={`${part}-${idx}`}>
-                        {idx > 0 && <span className="text-white/35">·</span>}
-                        <span className={part?.startsWith('★') ? 'text-amber-300' : ''}>{part}</span>
-                      </React.Fragment>
-                    ))}
+                    <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-3">
+                      <h1 className="line-clamp-3 font-display text-[22px] font-extrabold leading-[1.12] tracking-tight text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.75)] sm:line-clamp-none sm:text-5xl sm:leading-[1.06] lg:text-[52px]">
+                        {pick.title}
+                      </h1>
+
+                      {/* Metadata Line */}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-semibold text-slate-200/90 tabular-nums sm:gap-x-2.5 sm:text-sm">
+                        {metadataParts.map((part, idx) => (
+                          <React.Fragment key={`${part}-${idx}`}>
+                            {idx > 0 && <span className="text-white/35">·</span>}
+                            <span className={part?.startsWith('★') ? 'text-amber-300' : ''}>{part}</span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+
+                      {/* Single Concise Anchor Hint on Mobile */}
+                      {exp?.resembles?.[0] && (
+                        <p className="truncate text-[11.5px] font-medium text-violet-200/90 sm:hidden">
+                          Because you loved <span className="font-semibold text-white">{exp.resembles[0].title}</span>
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Grounded "Why this pick?" Explanation Callout */}
-                  <div className="max-w-xl rounded-2xl border border-white/[0.14] bg-black/40 p-3.5 backdrop-blur-md">
-                    <p className="text-xs leading-relaxed text-slate-200 sm:text-sm">
+                  {/* Mobile: Clean 2-Line Reason (Zero Nested Card-in-Card Pill Soup!) */}
+                  <p className="line-clamp-2 border-l-2 border-violet-400/75 pl-3 text-[12.5px] leading-relaxed text-slate-200/95 sm:hidden">
+                    {exp?.narrative || exp?.why_selected || pick.why_it_fits}
+                  </p>
+
+                  {/* Desktop/Tablet: Grounded Explanation Callout with Restrained Signal Chips */}
+                  <div className="hidden max-w-xl rounded-2xl border border-white/[0.14] bg-black/40 p-4 backdrop-blur-md sm:block">
+                    <p className="text-sm leading-relaxed text-slate-100">
                       {exp?.narrative || exp?.why_selected || pick.why_it_fits}
                     </p>
-                    {exp && (exp.matched_preferences?.length > 0 || exp.resembles?.length > 0) && (
+                    {exp && (exp.resembles?.length > 0 || exp.matched_preferences?.length > 0) && (
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {exp.resembles.slice(0, 2).map((r) => (
                           <span
@@ -403,7 +434,7 @@ export function DiscoverPage({
                             Like {r.title}
                           </span>
                         ))}
-                        {exp.matched_preferences.slice(0, 2).map((pref) => (
+                        {exp.matched_preferences.slice(0, 1).map((pref) => (
                           <span
                             key={pref}
                             className="rounded-full bg-white/[0.12] px-2.5 py-0.5 text-[11px] font-medium text-slate-200"
@@ -415,8 +446,8 @@ export function DiscoverPage({
                     )}
                   </div>
 
-                  {/* Primary Action Row */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1.5 sm:gap-2.5">
+                  {/* Mobile PWA Organized Action Stack: Full-width Primary + Clean 4-Column Secondary Bar */}
+                  <div className="space-y-2 pt-1 sm:hidden">
                     <button
                       type="button"
                       onClick={() => {
@@ -424,7 +455,64 @@ export function DiscoverPage({
                         window.setTimeout(() => setWatchPulse(false), 300);
                         onWatchNow(pick);
                       }}
-                      className={`ac-press inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-bold text-[#060711] shadow-[0_14px_34px_rgba(255,255,255,0.16)] hover:bg-slate-100 sm:min-h-[48px] sm:px-7 ${
+                      className={`ac-press inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-bold text-[#060711] shadow-[0_14px_34px_rgba(255,255,255,0.16)] hover:bg-slate-100 ${
+                        watchPulse ? 'ac-pulse-confirm' : ''
+                      }`}
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      {pick.watch_status === 'watching' ? 'Continue Watching' : 'Watch now'}
+                    </button>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSkip(pick)}
+                        className="ac-press ac-glass inline-flex min-h-[42px] items-center justify-center gap-1 rounded-full border border-white/[0.16] px-2 text-xs font-semibold text-white"
+                      >
+                        <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                        <span>Next</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        data-tour="hero-why-tune"
+                        onClick={() => setWhyOpen(true)}
+                        className="ac-press ac-glass inline-flex min-h-[42px] items-center justify-center gap-1 rounded-full border border-violet-400/30 px-2 text-xs font-semibold text-violet-200"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span>Tune</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(pick)}
+                        className="ac-press ac-glass inline-flex min-h-[42px] items-center justify-center gap-1 rounded-full border border-white/[0.14] px-2 text-xs font-semibold text-slate-200"
+                      >
+                        <Info className="h-3.5 w-3.5 shrink-0" />
+                        <span>Info</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenDrop(pick)}
+                        className="ac-press ac-glass inline-flex min-h-[42px] items-center justify-center gap-1 rounded-full border border-white/[0.14] px-2 text-xs font-semibold text-rose-200"
+                      >
+                        <ThumbsDown className="h-3.5 w-3.5 shrink-0" />
+                        <span>Drop</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Desktop/Tablet Action Row */}
+                  <div className="hidden flex-wrap items-center gap-2.5 pt-1.5 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWatchPulse(true);
+                        window.setTimeout(() => setWatchPulse(false), 300);
+                        onWatchNow(pick);
+                      }}
+                      className={`ac-press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-white px-7 text-sm font-bold text-[#060711] shadow-[0_14px_34px_rgba(255,255,255,0.16)] hover:bg-slate-100 ${
                         watchPulse ? 'ac-pulse-confirm' : ''
                       }`}
                     >
@@ -435,7 +523,7 @@ export function DiscoverPage({
                     <button
                       type="button"
                       onClick={() => onSkip(pick)}
-                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full border border-white/[0.18] px-4 text-sm font-semibold text-white hover:bg-white/[0.14] sm:min-h-[48px] sm:px-5"
+                      className="ac-press ac-glass inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-white/[0.18] px-5 text-sm font-semibold text-white hover:bg-white/[0.14]"
                     >
                       <SkipForward className="h-4 w-4" />
                       Next
@@ -445,7 +533,7 @@ export function DiscoverPage({
                       type="button"
                       data-tour="hero-why-tune"
                       onClick={() => setWhyOpen(true)}
-                      className="ac-press ac-glass inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/[0.16] px-4 text-sm font-semibold text-violet-200 hover:bg-white/[0.14] hover:text-white sm:min-h-[48px]"
+                      className="ac-press ac-glass inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-full border border-white/[0.16] px-4 text-sm font-semibold text-violet-200 hover:bg-white/[0.14] hover:text-white"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Why &amp; Tune</span>
@@ -456,7 +544,7 @@ export function DiscoverPage({
                       onClick={() => onOpenDetail(pick)}
                       aria-label={`Details for ${pick.title}`}
                       title="Full details"
-                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.15] text-slate-200 hover:bg-white/[0.14] hover:text-white sm:h-[48px] sm:w-[48px]"
+                      className="ac-press ac-glass inline-flex h-[48px] w-[48px] items-center justify-center rounded-full border border-white/[0.15] text-slate-200 hover:bg-white/[0.14] hover:text-white"
                     >
                       <Info className="h-4 w-4" />
                     </button>
@@ -466,26 +554,31 @@ export function DiscoverPage({
                       onClick={() => onOpenDrop(pick)}
                       aria-label={`Drop ${pick.title}`}
                       title="Drop & teach engine (D)"
-                      className="ac-press ac-glass inline-flex h-[46px] w-[46px] items-center justify-center rounded-full border border-white/[0.14] text-slate-200 hover:border-rose-400/45 hover:bg-rose-500/25 hover:text-rose-200 sm:h-[48px] sm:w-[48px]"
+                      className="ac-press ac-glass inline-flex h-[48px] w-[48px] items-center justify-center rounded-full border border-white/[0.14] text-slate-200 hover:border-rose-400/45 hover:bg-rose-500/25 hover:text-rose-200"
                     >
                       <ThumbsDown className="h-4 w-4" />
                     </button>
                   </div>
                 </m.div>
 
-                {/* Desktop Crisp Poster Thumbnail Beside Feature Copy */}
+                {/* Desktop/Tablet Prominent Featured Poster Anchoring the Hero Focal Plane */}
                 {pick.poster_url && (
                   <button
                     type="button"
                     onClick={() => onOpenDetail(pick)}
-                    className="ac-press hidden aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-3xl shadow-floating ring-1 ring-white/20 transition-transform hover:scale-[1.03] md:block lg:w-44"
+                    aria-label={`Open full details for ${pick.title}`}
+                    className="ac-press ac-squircle group/poster relative hidden aspect-[2/3] shrink-0 overflow-hidden rounded-2xl bg-[#0D1022] shadow-[0_28px_72px_rgba(0,0,0,0.75)] ring-1 ring-white/25 transition-transform duration-200 hover:scale-[1.025] sm:block sm:w-44 md:w-56 lg:w-64 xl:w-[276px]"
                   >
                     <img
                       src={pick.poster_url}
                       alt={pick.title}
                       decoding="async"
-                      className="h-full w-full object-cover"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover/poster:scale-[1.03]"
                     />
+                    <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-[#060711]/90 px-2.5 py-0.5 text-xs font-extrabold text-white shadow-md ring-1 ring-inset ring-white/20 tabular-nums">
+                      {pick.match_score}%
+                    </span>
                   </button>
                 )}
               </div>
@@ -512,7 +605,7 @@ export function DiscoverPage({
                     <button
                       type="button"
                       onClick={onResetSkips}
-                      className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white/[0.08] px-5 text-xs font-semibold text-white ring-1 ring-inset ring-white/12 hover:bg-white/[0.14]"
+                      className="ac-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white/[0.08] px-5 text-xs font-semibold text-white ring-1 ring-inset ring-white/[0.12] hover:bg-white/[0.14]"
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Reset Skips
                     </button>
@@ -544,7 +637,7 @@ export function DiscoverPage({
               <button
                 type="button"
                 onClick={onOpenFilters}
-                className="ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-violet-500/18 px-3.5 font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/28"
+                className="ac-press inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-violet-500/[0.18] px-3.5 font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/[0.28]"
               >
                 <SlidersHorizontal className="h-3 w-3" />
                 {[activeGenreLabel, activeMoodLabel].filter(Boolean).join(' · ')}
@@ -703,7 +796,7 @@ export function DiscoverPage({
                       <button
                         type="button"
                         onClick={() => onOpenDetail(cw)}
-                        className="ac-press relative aspect-[2/3] w-[68px] shrink-0 overflow-hidden rounded-2xl bg-elevated ring-1 ring-white/10"
+                        className="ac-press ac-squircle relative aspect-[2/3] w-[74px] shrink-0 overflow-hidden rounded-[calc(var(--radius-card)-10px)] bg-elevated ring-1 ring-white/15 sm:w-[78px]"
                       >
                         {cw.poster_url && (
                           <img
@@ -711,6 +804,7 @@ export function DiscoverPage({
                             alt={cw.title}
                             loading="lazy"
                             decoding="async"
+                            referrerPolicy="no-referrer"
                             className="h-full w-full object-cover"
                           />
                         )}
@@ -964,7 +1058,7 @@ export function DiscoverPage({
                   <button
                     type="button"
                     onClick={() => onChangeSubView('discover_new')}
-                    className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-full bg-violet-500/18 px-3.5 text-xs font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/28"
+                    className="ac-press inline-flex min-h-[34px] items-center gap-1 rounded-full bg-violet-500/[0.18] px-3.5 text-xs font-semibold text-violet-200 ring-1 ring-inset ring-violet-400/35 hover:bg-violet-500/[0.28]"
                   >
                     Explore New
                     <ArrowUpRight className="h-3.5 w-3.5" />

@@ -175,6 +175,12 @@ async function main() {
     const ob0 = await bob.req('GET', '/api/onboarding/state');
     assert.strictEqual(ob0.status, 200);
     assert.strictEqual(ob0.json.completed, false, 'Fresh user must start with onboarding_completed=false');
+    assert.ok(
+      Array.isArray(ob0.json.calibrationAnime) &&
+        ob0.json.calibrationAnime.length >= 6 &&
+        ob0.json.calibrationAnime.every((c) => typeof c.poster_url === 'string' && c.poster_url.startsWith('https://')),
+      'Every onboarding calibration anime must include a valid HTTPS poster_url'
+    );
 
     const obSave = await bob.req('PUT', '/api/onboarding/progress', {
       body: {
@@ -200,6 +206,10 @@ async function main() {
     const obRecs = await bob.req('POST', '/api/onboarding/recommendations', { body: { limit: 6 } });
     assert.strictEqual(obRecs.status, 200, obRecs.text);
     assert.ok(obRecs.json.recommendations.length >= 4);
+    assert.ok(
+      obRecs.json.recommendations.every((r) => typeof r.poster_url === 'string' && r.poster_url.startsWith('https://')),
+      'Every onboarding recommendation must include a valid HTTPS poster_url'
+    );
     assert.ok(obRecs.json.recommendations[0].recommendation_explanation?.narrative, 'Onboarding recs need grounded narratives');
 
     // Complete & verify restart
