@@ -133,7 +133,8 @@ export function registerExpansionRoutes(app) {
 
   app.get('/api/social/profile/:username', requireAuth, async (req, res) => {
     try {
-      const data = await getPublicProfile(req.user.id, req.params.username);
+      const previewAs = req.query.preview ? String(req.query.preview).toLowerCase() : null;
+      const data = await getPublicProfile(req.user.id, req.params.username, { previewAs });
       res.json(data);
     } catch (err) {
       sendErr(res, err);

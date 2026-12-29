@@ -410,7 +410,7 @@ export function AnimeDetailModal({
                   className="aspect-[2/3] w-[76px] shrink-0 rounded-2xl object-cover shadow-2xl ring-1 ring-white/20 sm:w-28"
                 />
               )}
-              <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-2">
+              <div className="min-w-0 flex-1 space-y-1.5 pr-11 sm:space-y-2 sm:pr-12">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {anime.tier ? (
                     <TierPill tier={anime.tier} label={`Tier ${anime.tier}`} />
@@ -506,39 +506,50 @@ export function AnimeDetailModal({
             </div>
           </div>
 
-          {/* Sticky Rounded Sub-Tab Navigation */}
-          <div className="ac-glass-heavy sticky top-0 z-20 border-b border-white/[0.08] py-2.5 pl-4 pr-14 sm:pl-7 sm:pr-20">
-            <div role="tablist" aria-label="Anime detail sections" className="no-scrollbar flex gap-1.5 overflow-x-auto">
-              {(
-                [
-                  { id: 'overview' as const, label: 'Overview', icon: Sparkles },
-                  { id: 'notes' as const, label: notesCount > 0 ? `Notes (${notesCount})` : 'Notes', icon: BookOpen },
-                  { id: 'subratings' as const, label: 'Ratings', icon: Sliders },
-                  { id: 'rewatches' as const, label: 'Episodes & Rewatches', icon: Repeat },
-                  { id: 'acquisition' as const, label: 'Acquisition', icon: HardDrive },
-                  { id: 'relations' as const, label: 'Related', icon: BrainCircuit },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSafeTabChange(tab.id)}
-                    className={`ac-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-colors ${
-                      active
-                        ? 'bg-white text-[#060711]'
-                        : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.11] hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {tab.label}
-                  </button>
-                );
-              })}
+          {/* Sticky Rounded Sub-Tab Navigation (full-bleed smooth scroll, zero awkward right cutoff) */}
+          <div className="ac-glass-heavy sticky top-0 z-20 border-b border-white/[0.08]">
+            <div className="relative">
+              <div
+                role="tablist"
+                aria-label="Anime detail sections"
+                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 pr-16 sm:px-7 sm:pr-16"
+              >
+                {(
+                  [
+                    { id: 'overview' as const, label: 'Overview', icon: Sparkles },
+                    { id: 'notes' as const, label: notesCount > 0 ? `Notes (${notesCount})` : 'Notes', icon: BookOpen },
+                    { id: 'subratings' as const, label: 'Ratings', icon: Sliders },
+                    { id: 'rewatches' as const, label: 'Episodes', icon: Repeat },
+                    { id: 'acquisition' as const, label: 'Media', icon: HardDrive },
+                    { id: 'relations' as const, label: 'Related', icon: BrainCircuit },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleSafeTabChange(tab.id)}
+                      className={`ac-press inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-bold transition-colors sm:px-3.5 ${
+                        active
+                          ? 'bg-white text-[#060711] shadow-sm'
+                          : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden="true"
+                style={{ background: 'linear-gradient(to left, var(--bg-glass-heavy) 20%, transparent 100%)' }}
+                className="pointer-events-none absolute inset-y-0 right-0 w-14 sm:w-12"
+              />
             </div>
           </div>
 

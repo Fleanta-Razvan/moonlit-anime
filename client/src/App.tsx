@@ -1,7 +1,15 @@
 import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { WifiOff, RefreshCw, Download, Sparkles, X } from 'lucide-react';
 import { api, updateAnimeOfflineSafe } from './api';
-import type { AuthStatus, DiscoverResponse, ScoredAnime, TierKey, WatchStatus, WatchlistResponse } from './types';
+import type {
+  AuthStatus,
+  DiscoverResponse,
+  PublicProfileResponse,
+  ScoredAnime,
+  TierKey,
+  WatchStatus,
+  WatchlistResponse,
+} from './types';
 import { useSwrCache, invalidateCache } from './hooks/useSwrCache';
 import { usePwa } from './hooks/usePwa';
 import {
@@ -14,6 +22,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { FloatingNav, type NavTab } from './components/FloatingNav';
 import { FilterDrawer } from './components/FilterDrawer';
 import { ToastHost, type ToastItem } from './components/ToastHost';
+import { SheetModal } from './components/SheetModal';
 import { DiscoverPage, type DiscoverSubView } from './pages/DiscoverPage';
 
 // Route-level & modal code splitting to minimize initial JS payload
@@ -30,6 +39,8 @@ const AnimeDetailModal = lazy(() => import('./components/AnimeDetailModal').then
 const TasteExportModal = lazy(() => import('./components/TasteExportModal').then((m) => ({ default: m.TasteExportModal })));
 const OnboardingWizard = lazy(() => import('./components/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard })));
 const MigrationWizardModal = lazy(() => import('./components/MigrationWizardModal').then((m) => ({ default: m.MigrationWizardModal })));
+const FeatureTutorialModal = lazy(() => import('./components/FeatureTutorialModal').then((m) => ({ default: m.FeatureTutorialModal })));
+const PublicProfileView = lazy(() => import('./components/PublicProfileView').then((m) => ({ default: m.PublicProfileView })));
 
 function PageLoadingFallback() {
   return (
@@ -82,7 +93,10 @@ export default function App() {
   const [tasteExportOpen, setTasteExportOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingAutoChecked, setOnboardingAutoChecked] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [migrationWizardOpen, setMigrationWizardOpen] = useState(false);
+  const [sharedProfileModal, setSharedProfileModal] = useState<PublicProfileResponse | null>(null);
+  const [sharedProfileError, setSharedProfileError] = useState<string | null>(null);
   const [prevNonAccountTab, setPrevNonAccountTab] = useState<Exclude<NavTab, 'account'>>('discover');
 
   // Actionable Undo Toast Stack (up to 3 simultaneous) & Offline PWA sync state
@@ -151,6 +165,57 @@ export default function App() {
       }
     }
   }, [auth, onboardingAutoChecked]);
+
+  // Support shareable profile deep links: /?profile=<username>
+  useEffect(() => {
+    if (!auth?.authenticated || !auth.user || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetUsername = params.get('profile')?.trim();
+    if (!targetUsername) return;
+    setSharedProfileError(null);
+    const isSelfLink = targetUsername.toLowerCase() === auth.user.username.toLowerCase();
+    api
+      .getPublicProfile(targetUsername, isSelfLink ? 'friend' : undefined)
+      .then((res) => {
+        setSharedProfileModal(res);
+      })
+      .catch((err) => {
+        setSharedProfileError(err instanceof Error ? err.message : 'Unable to open this profile.');
+      });
+  }, [auth?.authenticated, auth?.user?.id, auth?.user?.username]);
+
+  const closeSharedProfileModal = useCallback(() => {
+    setSharedProfileModal(null);
+    setSharedProfileError(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('profile=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('profile');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
+
+  const markTutorialCompleted = useCallback(() => {
+    setTutorialOpen(false);
+    if (!auth?.user) return;
+    try {
+      window.localStorage.setItem(`moonlit:tutorial_done:u${auth.user.id}`, '1');
+    } catch {
+      // ignore storage errors
+    }
+    const existingPrefs =
+      auth.user.display_prefs && typeof auth.user.display_prefs === 'object'
+        ? auth.user.display_prefs
+        : {};
+    if ((existingPrefs as { tutorial_completed?: boolean }).tutorial_completed !== true) {
+      const nextPrefs = { ...existingPrefs, tutorial_completed: true };
+      api
+        .updateProfile({ display_prefs: nextPrefs })
+        .then((r) => {
+          setAuth((prev) => (prev ? { ...prev, user: r.profile } : prev));
+        })
+        .catch(() => {});
+    }
+  }, [auth?.user]);
 
   // Sync browser back/forward hash navigation
   useEffect(() => {
@@ -757,7 +822,7 @@ export default function App() {
   const latestUndoToast = [...toasts].reverse().find((t) => Boolean(t.onUndo));
 
   return (
-    <div className="mobile-page-pb min-h-[100dvh] bg-[var(--bg-canvas)] text-[#F5F7FF] sm:pb-0">
+    <div className="mobile-page-pb min-h-[100dvh] overflow-x-clip bg-[var(--bg-canvas)] text-[#F5F7FF] sm:pb-0">
       {/* Floating Glass Top Bar + Mobile Floating Bottom Pill Dock */}
       <FloatingNav
         activeTab={activeTab}
@@ -773,6 +838,10 @@ export default function App() {
         onOpenAccount={() => {
           setFiltersOpen(false);
           setActiveTab('account');
+        }}
+        onOpenTutorial={() => {
+          setFiltersOpen(false);
+          setTutorialOpen(true);
         }}
       />
 
@@ -939,7 +1008,11 @@ export default function App() {
 
           {activeTab === 'social' && (
             <SocialPage
+              user={auth.user}
               libraryItems={fullLibraryItems}
+              onUserUpdated={(updatedUser) => {
+                setAuth((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+              }}
               onRefreshLibrary={triggerRefresh}
             />
           )}
@@ -957,6 +1030,7 @@ export default function App() {
           {activeTab === 'account' && (
             <AccountCenterPage
               user={auth.user}
+              libraryItems={fullLibraryItems}
               onUserUpdated={(updatedUser) => {
                 setAuth((prev) => (prev ? { ...prev, user: updatedUser } : prev));
               }}
@@ -967,6 +1041,7 @@ export default function App() {
                 await api.restartOnboarding().catch(() => {});
                 setOnboardingOpen(true);
               }}
+              onOpenTutorial={() => setTutorialOpen(true)}
               onOpenMigrationWizard={() => setMigrationWizardOpen(true)}
               onBack={() => setActiveTab(prevNonAccountTab)}
             />
@@ -1007,6 +1082,7 @@ export default function App() {
             }}
             onSyncPlex={handleSyncPlex}
             onSyncJellyfin={handleSyncJellyfin}
+            onOpenTutorial={() => setTutorialOpen(true)}
             onSearchAniList={(q) => {
               setAddInitialQuery(q);
               setActiveTab('add');
@@ -1067,9 +1143,59 @@ export default function App() {
               );
               triggerRefresh();
               pushToast('Personalization saved! Your recommendations are ready.', { tone: 'success' });
+              const alreadyToured =
+                Boolean((auth.user?.display_prefs as { tutorial_completed?: boolean } | undefined)?.tutorial_completed) ||
+                (() => {
+                  try {
+                    return window.localStorage.getItem(`moonlit:tutorial_done:u${auth.user?.id}`) === '1';
+                  } catch {
+                    return false;
+                  }
+                })();
+              if (!alreadyToured) {
+                setTutorialOpen(true);
+              }
             }}
             onOpenMigrationWizard={() => setMigrationWizardOpen(true)}
           />
+        )}
+
+        {tutorialOpen && (
+          <FeatureTutorialModal
+            open={tutorialOpen}
+            onClose={() => setTutorialOpen(false)}
+            onComplete={markTutorialCompleted}
+            onNavigate={(tab) => setActiveTab(tab)}
+          />
+        )}
+
+        {(sharedProfileModal || sharedProfileError) && (
+          <SheetModal
+            open={Boolean(sharedProfileModal || sharedProfileError)}
+            onClose={closeSharedProfileModal}
+            ariaLabel="Shared Profile"
+            maxWidthClass="max-w-2xl"
+            showGrabHandle
+          >
+            <div className="ac-scroll-contain pb-safe relative flex-1 overflow-y-auto p-4 sm:p-6">
+              <button
+                type="button"
+                onClick={closeSharedProfileModal}
+                aria-label="Close shared profile"
+                className="ac-press absolute right-5 top-5 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-slate-200 ring-1 ring-white/15 backdrop-blur-md hover:bg-black/85 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              {sharedProfileModal ? (
+                <PublicProfileView data={sharedProfileModal} />
+              ) : (
+                <div className="rounded-3xl border border-white/[0.10] bg-white/[0.03] p-8 text-center">
+                  <p className="font-display text-base font-bold text-white">Profile Unavailable</p>
+                  <p className="mt-2 text-xs text-slate-400">{sharedProfileError}</p>
+                </div>
+              )}
+            </div>
+          </SheetModal>
         )}
 
         {migrationWizardOpen && (

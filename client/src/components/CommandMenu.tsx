@@ -23,6 +23,7 @@ import {
   Image as ImageIcon,
   BarChart3,
   Server,
+  BookOpen,
 } from 'lucide-react';
 import type { DiscoverResponse, ScoredAnime } from '../types';
 import type { NavTab } from './FloatingNav';
@@ -61,6 +62,7 @@ interface Props {
   onExportPng: () => void;
   onSyncPlex: () => void;
   onSyncJellyfin?: () => void;
+  onOpenTutorial?: () => void;
   onSearchAniList: (query: string) => void;
 }
 
@@ -85,6 +87,7 @@ export function CommandMenu({
   onExportPng,
   onSyncPlex,
   onSyncJellyfin,
+  onOpenTutorial,
   onSearchAniList,
 }: Props) {
   const reduce = useReducedMotion();
@@ -240,6 +243,21 @@ export function CommandMenu({
               run: () => {
                 onClose();
                 onSyncJellyfin();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenTutorial
+        ? [
+            {
+              id: 'act-tutorial',
+              section: 'Actions' as const,
+              label: 'Open Feature Tutorial',
+              subtitle: 'Interactive walkthrough covering all Moonlit Anime features',
+              icon: BookOpen,
+              run: () => {
+                onClose();
+                onOpenTutorial();
               },
             },
           ]

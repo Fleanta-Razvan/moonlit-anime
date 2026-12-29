@@ -1,4 +1,5 @@
 import db, { getAllAnimeForUser, safeJsonParse } from './db.js';
+import { normalizeProfileMeta } from './auth.js';
 import { computeUserAnalytics } from './analytics.js';
 import { getGoalsWithProgress } from './lists.js';
 
@@ -393,11 +394,11 @@ function computeTasteOverlap(viewerAnime, targetAnime) {
  * Strictly opt-in profile view.
  * NEVER exposes private diary entries, personal notes, watch history, or credentials.
  */
-export async function getPublicProfile(viewerId, username) {
+export async function getPublicProfile(viewerId, username, { previewAs = null } = {}) {
   const uname = String(username || '').trim().toLowerCase();
   const target = await db.get(
     `SELECT id, username, display_name, bio, avatar_path, avatar_updated_at,
-            profile_theme, accent_color, profile_visibility, public_sections_json, created_at
+            profile_theme, accent_color, profile_visibility, public_sections_json, profile_meta_json, created_at
      FROM users WHERE LOWER(username) = ?`,
     uname
   );
@@ -419,17 +420,48 @@ export async function getPublicProfile(viewerId, username) {
     }
   }
 
+  const activePreviewMode =
+    isSelf && (previewAs === 'friend' || previewAs === 'public') ? previewAs : null;
+
+  let wouldBeVisible = true;
+  let blockedReason = null;
+  if (activePreviewMode === 'friend') {
+    if (visibility === 'private') {
+      wouldBeVisible = false;
+      blockedReason = 'Your profile is currently Private. Friends cannot open it until you switch visibility to Friends or Public.';
+    }
+  } else if (activePreviewMode === 'public') {
+    if (visibility === 'private') {
+      wouldBeVisible = false;
+      blockedReason = 'Your profile is currently Private. Anyone opening your link will see a private-profile notice until you switch visibility to Public.';
+    } else if (visibility === 'friends') {
+      wouldBeVisible = false;
+      blockedReason = 'Your profile is set to Friends only. Accepted friends can view it, while non-friends opening your link will see a friends-only notice.';
+    }
+  }
+
   const sections = normalizePublicSections(target.public_sections_json);
-  const targetAnime =
-    sections.favorites || sections.tiers || sections.watchlist
-      ? await getAllAnimeForUser(target.id)
-      : [];
+  const profileMeta = normalizeProfileMeta(safeJsonParse(target.profile_meta_json, {}));
+  const needsAnimeList =
+    sections.favorites ||
+    sections.tiers ||
+    sections.watchlist ||
+    (profileMeta.banner_style === 'anime' && profileMeta.banner_anime_id) ||
+    profileMeta.pinned_anime_ids.length > 0;
+  const targetAnime = needsAnimeList ? await getAllAnimeForUser(target.id) : [];
+  const animeById = new Map(targetAnime.map((a) => [Number(a.id), a]));
+
+  const bannerAnime =
+    profileMeta.banner_style === 'anime' && profileMeta.banner_anime_id
+      ? animeById.get(Number(profileMeta.banner_anime_id)) || null
+      : null;
 
   const sanitizeAnimePublic = (a) => ({
     id: a.id,
     anilist_id: a.anilist_id,
     title: a.title,
     poster_url: a.poster_url,
+    banner_url: a.banner_url || null,
     format: a.format,
     release_year: a.release_year,
     genres: a.genres || [],
@@ -440,13 +472,31 @@ export async function getPublicProfile(viewerId, username) {
     episodes_total: a.episodes_total,
   });
 
+  const pinnedShowcase = profileMeta.pinned_anime_ids
+    .map((id) => animeById.get(Number(id)))
+    .filter(Boolean)
+    .slice(0, 6)
+    .map(sanitizeAnimePublic);
+
   const payload = {
     profile: {
       ...publicUserSummary(target),
       profile_theme: target.profile_theme || 'midnight',
       accent_color: target.accent_color || 'violet',
+      tagline: profileMeta.tagline,
+      status_badge: profileMeta.status_badge,
+      location: profileMeta.location,
+      banner_style: profileMeta.banner_style,
+      banner_anime_id: profileMeta.banner_anime_id,
+      banner_url: bannerAnime ? bannerAnime.banner_url || bannerAnime.poster_url || null : null,
+      favorite_genres: profileMeta.favorite_genres,
+      social_links: profileMeta.social_links,
     },
     is_self: isSelf,
+    preview_mode: activePreviewMode,
+    would_be_visible_to_viewer: wouldBeVisible,
+    blocked_reason: blockedReason,
+    share_path: `/?profile=${encodeURIComponent(target.username)}`,
     relationship: rel.status,
     enabled_sections: sections,
     sections: {},
@@ -454,6 +504,9 @@ export async function getPublicProfile(viewerId, username) {
   };
 
   if (sections.favorites) {
+    if (pinnedShowcase.length > 0) {
+      payload.sections.pinned_showcase = pinnedShowcase;
+    }
     payload.sections.favorites = targetAnime
       .filter((a) => a.tier === 'S' || Number(a.weighted_score ?? a.personal_rating ?? 0) >= 8.5)
       .sort((a, b) => Number(b.weighted_score ?? b.personal_rating ?? 0) - Number(a.weighted_score ?? a.personal_rating ?? 0))
@@ -482,7 +535,7 @@ export async function getPublicProfile(viewerId, username) {
       overview: {
         totalAnime: analytics.overview.totalAnime,
         completedCount: analytics.overview.completedCount,
-        episodesWatched: analytics.overview.episodesWatched,
+        episodesWatched: analytics.overview.totalEpisodesWatched ?? analytics.overview.episodesWatched ?? 0,
         estimatedHours: analytics.overview.estimatedHours,
         averageRating: analytics.overview.averageRating,
         completionRatePct: analytics.overview.completionRatePct,

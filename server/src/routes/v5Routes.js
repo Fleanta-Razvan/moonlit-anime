@@ -17,6 +17,7 @@ import {
   requireAuth,
   requireAdmin,
   hydrateUserProfile,
+  normalizeProfileMeta,
   listUserSessions,
   revokeSessionByPrefix,
   revokeOtherUserSessions,
@@ -208,6 +209,35 @@ export function registerV5Routes(app) {
           ? JSON.stringify(b.notification_prefs)
           : existing.notification_prefs || '{}';
 
+      let profileMetaJson = existing.profile_meta_json || '{}';
+      if (b.profile_meta !== undefined && typeof b.profile_meta === 'object' && b.profile_meta !== null) {
+        let existingMeta = {};
+        try {
+          existingMeta = JSON.parse(existing.profile_meta_json || '{}');
+        } catch {
+          existingMeta = {};
+        }
+        const merged = normalizeProfileMeta({ ...existingMeta, ...b.profile_meta });
+        // Enforce ownership on banner_anime_id & pinned_anime_ids so users cannot reference other users' anime rows
+        if (merged.banner_anime_id) {
+          const ownedBanner = await db.get(
+            'SELECT id FROM anime WHERE id = ? AND user_id = ?',
+            merged.banner_anime_id,
+            req.user.id
+          );
+          if (!ownedBanner) merged.banner_anime_id = null;
+        }
+        if (merged.pinned_anime_ids.length > 0) {
+          const ownedRows = await db.all(
+            `SELECT id FROM anime WHERE user_id = ?`,
+            req.user.id
+          );
+          const ownedSet = new Set(ownedRows.map((r) => Number(r.id)));
+          merged.pinned_anime_ids = merged.pinned_anime_ids.filter((id) => ownedSet.has(id));
+        }
+        profileMetaJson = JSON.stringify(merged);
+      }
+
       await db.run(
         `UPDATE users SET
            username = @username,
@@ -220,6 +250,7 @@ export function registerV5Routes(app) {
            display_prefs = @display_prefs,
            privacy_prefs = @privacy_prefs,
            notification_prefs = @notification_prefs,
+           profile_meta_json = @profile_meta_json,
            updated_at = datetime('now')
          WHERE id = @id`,
         {
@@ -234,6 +265,7 @@ export function registerV5Routes(app) {
           display_prefs: displayPrefs,
           privacy_prefs: privacyPrefs,
           notification_prefs: notificationPrefs,
+          profile_meta_json: profileMetaJson,
         }
       );
 

@@ -216,10 +216,10 @@ export function WatchlistPage({
   };
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 px-4 pb-16 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Minimal Streaming Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-baseline gap-3">
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
               Watchlist

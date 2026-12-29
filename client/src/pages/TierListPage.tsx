@@ -485,7 +485,7 @@ export function TierListPage({
       ];
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 px-4 pb-32 sm:space-y-6 sm:px-6 sm:pb-48">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-32 sm:space-y-6 sm:px-6 sm:pb-48">
       {/* Header & Power Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>

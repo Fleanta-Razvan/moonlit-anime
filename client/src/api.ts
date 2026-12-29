@@ -846,8 +846,10 @@ export const api = {
     ),
   searchSocialUsers: (q: string) =>
     request<{ users: SocialUserBadge[] }>(`/api/social/search?q=${encodeURIComponent(q)}`),
-  getPublicProfile: (username: string) =>
-    request<PublicProfileResponse>(`/api/social/profile/${encodeURIComponent(username)}`),
+  getPublicProfile: (username: string, previewAs?: 'friend' | 'public') =>
+    request<PublicProfileResponse>(
+      `/api/social/profile/${encodeURIComponent(username)}${previewAs ? `?preview=${previewAs}` : ''}`
+    ),
   sendFriendRequest: (username: string) =>
     request<{ ok: boolean; status: string }>('/api/social/friends/request', {
       method: 'POST',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   BarChart3,
   GitCompareArrows,
@@ -38,6 +38,15 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
   const [goalType, setGoalType] = useState<'anime_completed' | 'episodes_watched' | 'rewatches'>('anime_completed');
   const [goalTarget, setGoalTarget] = useState('24');
   const [creatingGoal, setCreatingGoal] = useState(false);
+  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Auto-scroll 365-day heatmap to the most recent weeks on mobile/PWA
+  useEffect(() => {
+    const el = heatmapScrollRef.current;
+    if (el && analytics?.heatmap?.length) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [analytics?.heatmap, tab]);
 
   // Compare state
   const [compareA, setCompareA] = useState<string>('');
@@ -154,10 +163,10 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
   const yearChoices = [currentYear, currentYear - 1, currentYear - 2, currentYear - 3];
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-24 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Editorial Header & Clean Segmented Control */}
       <div className="flex flex-col gap-4 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Insights
           </h1>
@@ -198,9 +207,9 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
 
       {/* ============================ ANALYTICS TAB ============================ */}
       {tab === 'analytics' && (
-        <div className="space-y-8">
+        <div className="min-w-0 space-y-6 sm:space-y-8">
           {/* Single-Row Scrollable Timeframe Strip */}
-          <div className="no-scrollbar -mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:px-0">
+          <div className="no-scrollbar flex w-full max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
             {(
               [
                 { id: 'all' as const, label: 'All time' },
@@ -219,10 +228,10 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                     setYearFilter(null);
                     setTimePreset(p.id);
                   }}
-                  className={`ac-press min-h-[34px] shrink-0 rounded-lg px-3 text-xs font-medium transition-colors ${
+                  className={`ac-press min-h-[34px] shrink-0 rounded-full px-3.5 text-xs font-medium transition-colors ${
                     active
-                      ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.16]'
-                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+                      ? 'bg-white/[0.14] text-white ring-1 ring-inset ring-white/[0.18]'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
                   }`}
                 >
                   {p.label}
@@ -237,10 +246,10 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   key={y}
                   type="button"
                   onClick={() => setYearFilter(y)}
-                  className={`ac-press min-h-[34px] shrink-0 rounded-lg px-3 text-xs font-medium tabular-nums transition-colors ${
+                  className={`ac-press min-h-[34px] shrink-0 rounded-full px-3.5 text-xs font-medium tabular-nums transition-colors ${
                     active
-                      ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.16]'
-                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-200'
+                      ? 'bg-white/[0.14] text-white ring-1 ring-inset ring-white/[0.18]'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
                   }`}
                 >
                   {y}
@@ -252,13 +261,13 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
           {loadingAnalytics && !analytics ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="ac-skeleton h-20 rounded-xl" />
+                <div key={i} className="ac-skeleton h-20 rounded-2xl" />
               ))}
             </div>
           ) : analytics ? (
             <>
               {/* Calm Editorial KPI Strip */}
-              <div className="grid grid-cols-2 divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0D1C] sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0">
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-3xl border border-white/[0.08] bg-white/[0.06] sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { label: 'Completed', value: analytics.overview.completedCount, sub: `${analytics.overview.totalAnime} in library` },
                   { label: 'Episodes', value: analytics.overview.totalEpisodesWatched.toLocaleString(), sub: `${analytics.overview.totalRewatches} rewatches` },
@@ -275,21 +284,21 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   { label: 'Completion', value: `${analytics.overview.completionRatePct}%`, sub: `${analytics.overview.dropRatePct}% dropped` },
                   { label: 'Watch streak', value: `${analytics.streaks.currentStreakDays}d`, sub: `Best ${analytics.streaks.longestStreakDays}d` },
                 ].map((kpi) => (
-                  <div key={kpi.label} className="p-4">
-                    <div className="text-xs text-slate-400">{kpi.label}</div>
+                  <div key={kpi.label} className="min-w-0 bg-[#0B0D1C] p-4">
+                    <div className="truncate text-xs text-slate-400">{kpi.label}</div>
                     <div className="mt-1.5 font-display text-2xl font-semibold text-white tabular-nums">
                       {kpi.value}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">{kpi.sub}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500 tabular-nums">{kpi.sub}</div>
                   </div>
                 ))}
               </div>
 
               {/* Hero Visualization: 365-Day Activity Heatmap + Evidence Observations */}
-              <div className="grid gap-6 lg:grid-cols-3">
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5 lg:col-span-2">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5 lg:col-span-2">
                   <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="font-display text-base font-semibold text-white">365-day activity</h2>
                       <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
                         {analytics.streaks.activeDaysTotal} active days · est.{' '}
@@ -299,50 +308,58 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                           : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                    <div className="flex shrink-0 items-center gap-1 text-[10px] text-slate-500">
                       <span>Less</span>
-                      <span className="h-2.5 w-2.5 rounded-[2px] bg-white/[0.05]" />
-                      <span className="h-2.5 w-2.5 rounded-[2px] bg-violet-500/30" />
-                      <span className="h-2.5 w-2.5 rounded-[2px] bg-violet-500/55" />
-                      <span className="h-2.5 w-2.5 rounded-[2px] bg-violet-400/80" />
-                      <span className="h-2.5 w-2.5 rounded-[2px] bg-violet-300" />
+                      <span className="h-2.5 w-2.5 rounded-[3px] bg-white/[0.05]" />
+                      <span className="h-2.5 w-2.5 rounded-[3px] bg-violet-500/30" />
+                      <span className="h-2.5 w-2.5 rounded-[3px] bg-violet-500/55" />
+                      <span className="h-2.5 w-2.5 rounded-[3px] bg-violet-400/80" />
+                      <span className="h-2.5 w-2.5 rounded-[3px] bg-violet-300" />
                       <span>More</span>
                     </div>
                   </div>
                   {analytics.heatmap && analytics.heatmap.length > 0 && (
-                    <div className="no-scrollbar overflow-x-auto pb-1">
-                      <div className="grid min-w-[540px] grid-flow-col grid-rows-7 gap-1">
-                        {analytics.heatmap.map((cell) => {
-                          const bg =
-                            cell.level === 0
-                              ? 'bg-white/[0.05]'
-                              : cell.level === 1
-                              ? 'bg-violet-500/30'
-                              : cell.level === 2
-                              ? 'bg-violet-500/55'
-                              : cell.level === 3
-                              ? 'bg-violet-400/80'
-                              : 'bg-violet-300';
-                          return (
-                            <div
-                              key={cell.date}
-                              title={`${cell.date}: ${cell.count} activity event${cell.count === 1 ? '' : 's'}`}
-                              className={`h-2.5 w-2.5 rounded-[2px] ${bg}`}
-                            />
-                          );
-                        })}
+                    <div className="min-w-0 space-y-1.5">
+                      <div
+                        ref={heatmapScrollRef}
+                        className="no-scrollbar w-full max-w-full overflow-x-auto pb-1"
+                      >
+                        <div className="grid w-max grid-flow-col grid-rows-7 gap-1">
+                          {analytics.heatmap.map((cell) => {
+                            const bg =
+                              cell.level === 0
+                                ? 'bg-white/[0.05]'
+                                : cell.level === 1
+                                ? 'bg-violet-500/30'
+                                : cell.level === 2
+                                ? 'bg-violet-500/55'
+                                : cell.level === 3
+                                ? 'bg-violet-400/80'
+                                : 'bg-violet-300';
+                            return (
+                              <div
+                                key={cell.date}
+                                title={`${cell.date}: ${cell.count} activity event${cell.count === 1 ? '' : 's'}`}
+                                className={`h-2.5 w-2.5 rounded-[3px] ${bg}`}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
+                      <p className="text-[10px] text-slate-500 sm:hidden">
+                        Showing most recent weeks · swipe left to view earlier months
+                      </p>
                     </div>
                   )}
                 </section>
 
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
                   <h2 className="mb-3 font-display text-base font-semibold text-white">Observations</h2>
                   {analytics.observations && analytics.observations.length > 0 ? (
                     <div className="divide-y divide-white/[0.06]">
                       {analytics.observations.map((obs) => (
-                        <div key={obs.id} className="py-2.5 first:pt-0 last:pb-0">
-                          <p className="text-xs leading-relaxed text-slate-200">{obs.text}</p>
+                        <div key={obs.id} className="min-w-0 py-2.5 first:pt-0 last:pb-0">
+                          <p className="break-words text-xs leading-relaxed text-slate-200">{obs.text}</p>
                           <div className="mt-1 font-mono text-[10px] text-slate-500">
                             {obs.period} · n={obs.sampleSize}
                           </div>
@@ -358,8 +375,8 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               </div>
 
               {/* Genres & Ratings Distribution */}
-              <div className="grid gap-6 lg:grid-cols-2">
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
                   <h2 className="mb-4 font-display text-base font-semibold text-white">Top genres</h2>
                   <div className="space-y-3">
                     {analytics.distributions.genres.slice(0, 8).map((g) => {
@@ -387,7 +404,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
                   <h2 className="mb-4 font-display text-base font-semibold text-white">Tiers & ratings</h2>
                   <div className="mb-5 grid grid-cols-3 gap-2 sm:grid-cols-6">
                     {analytics.distributions.tiers.map((t) => (
@@ -475,8 +492,8 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               )}
 
               {/* Completion Goals & Personal Records */}
-              <div className="grid gap-6 lg:grid-cols-2">
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
                   <div className="mb-4 flex items-center justify-between">
                     <h2 className="font-display text-base font-semibold text-white">Completion goals</h2>
                     <span className="font-mono text-xs text-slate-400 tabular-nums">{goals.length} active</span>
@@ -554,7 +571,7 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
                   </form>
                 </section>
 
-                <section className="rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5">
+                <section className="min-w-0 overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] p-4 sm:p-5">
                   <h2 className="mb-4 font-display text-base font-semibold text-white">Records & accuracy</h2>
                   <div className="divide-y divide-white/[0.06]">
                     {analytics.personalRecords.highestRated && (
@@ -717,14 +734,14 @@ export function InsightsPage({ libraryItems, onOpenAnime }: Props) {
               </section>
 
               {/* Side-by-Side Editorial Cards */}
-              <div className="grid divide-y divide-white/[0.07] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0D1C] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <div className="grid grid-cols-1 divide-y divide-white/[0.07] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0D1C] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                 {[comparison.animeA, comparison.animeB].map((item) => (
-                  <div key={item.id} className="flex gap-4 p-5">
+                  <div key={item.id} className="flex min-w-0 gap-4 p-4 sm:p-5">
                     {item.poster_url && (
                       <img
                         src={item.poster_url}
                         alt={item.title}
-                        className="h-32 w-22 shrink-0 rounded-xl object-cover"
+                        className="h-32 w-[84px] shrink-0 rounded-2xl object-cover"
                       />
                     )}
                     <div className="min-w-0 flex-1 space-y-1.5">

@@ -437,7 +437,7 @@ export function MediaCenterPage({ user, libraryItems, onOpenAnime, onChanged }: 
     : [];
 
   return (
-    <div className="pt-nav-safe mx-auto max-w-6xl space-y-5 px-3 pb-28 sm:px-6 sm:pb-16">
+    <div className="pt-nav-safe mx-auto max-w-6xl space-y-5 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

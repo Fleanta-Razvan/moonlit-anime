@@ -14,6 +14,7 @@ import {
   X,
   UserCircle2,
   Check,
+  BookOpen,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { EASE_OUT, SPRING_PILL } from '../motion/primitives';
@@ -67,6 +68,7 @@ interface Props {
   onToggleFilters: () => void;
   onOpenCommand: () => void;
   onOpenAccount: () => void;
+  onOpenTutorial?: () => void;
 }
 
 export function FloatingNav({
@@ -78,6 +80,7 @@ export function FloatingNav({
   onToggleFilters,
   onOpenCommand,
   onOpenAccount,
+  onOpenTutorial,
 }: Props) {
   const reduce = useReducedMotion();
   const [scrolled, setScrolled] = useState(false);
@@ -377,6 +380,24 @@ export function FloatingNav({
                           </button>
                         );
                       })}
+                      {onOpenTutorial && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDesktopHubOpen(false);
+                            onOpenTutorial();
+                          }}
+                          className="flex w-full items-center gap-3 rounded-2xl border-t border-white/[0.07] px-3 py-2.5 text-left text-slate-200 transition-colors hover:bg-white/[0.06]"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/18 text-violet-200">
+                            <BookOpen className="h-4 w-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-white">Feature Tutorial</div>
+                            <div className="truncate text-[11px] text-slate-400">Interactive guide to all features</div>
+                          </div>
+                        </button>
+                      )}
                     </div>
                   </m.div>
                 )}
@@ -467,6 +488,24 @@ export function FloatingNav({
                     </button>
                   );
                 })}
+                {onOpenTutorial && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileHubOpen(false);
+                      onOpenTutorial();
+                    }}
+                    className="ac-press flex min-h-[58px] w-full items-center gap-3.5 rounded-2xl bg-violet-500/[0.10] px-3 py-3 text-left text-slate-100 ring-1 ring-inset ring-violet-400/25 active:bg-violet-500/20"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-500/25 text-violet-200">
+                      <BookOpen className="h-[18px] w-[18px]" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[14px] font-semibold text-white">Feature Tutorial</div>
+                      <div className="truncate text-xs text-slate-300">Guided tour of all Moonlit features</div>
+                    </div>
+                  </button>
+                )}
               </div>
             </m.div>
           </div>

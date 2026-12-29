@@ -31,6 +31,23 @@ export interface PublicProfileSections {
   goals: boolean;
 }
 
+export type ProfileBannerStyle = 'nebula' | 'sunset' | 'cyber' | 'sakura' | 'emerald' | 'anime';
+
+export interface ProfileMeta {
+  tagline: string;
+  status_badge: string;
+  location: string;
+  banner_style: ProfileBannerStyle;
+  banner_anime_id: number | null;
+  favorite_genres: string[];
+  pinned_anime_ids: number[];
+  social_links: {
+    anilist: string;
+    mal: string;
+    website: string;
+  };
+}
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -46,6 +63,7 @@ export interface AuthUser {
   display_prefs?: Record<string, unknown>;
   privacy_prefs?: Record<string, unknown>;
   notification_prefs?: Record<string, unknown>;
+  profile_meta?: ProfileMeta;
   onboarding_completed?: boolean;
   profile_visibility?: 'private' | 'friends' | 'public';
   public_sections?: PublicProfileSections;
@@ -1389,15 +1407,48 @@ export interface SocialOverviewResponse {
   blockedUsers: { friendship_id: number; blocked_at: string; user: SocialUserBadge }[];
 }
 
+export interface PublicProfileAnimeItem {
+  id: number;
+  anilist_id?: number | null;
+  title: string;
+  poster_url?: string | null;
+  banner_url?: string | null;
+  format?: string;
+  release_year?: number | null;
+  genres?: string[];
+  watch_status?: string;
+  tier?: TierKey | null;
+  rating?: number | null;
+  episodes_watched?: number;
+  episodes_total?: number | null;
+}
+
 export interface PublicProfileResponse {
-  profile: SocialUserBadge & { profile_theme: string; accent_color: string };
+  profile: SocialUserBadge & {
+    profile_theme: string;
+    accent_color: string;
+    tagline?: string;
+    status_badge?: string;
+    location?: string;
+    banner_style?: ProfileBannerStyle;
+    banner_anime_id?: number | null;
+    banner_url?: string | null;
+    favorite_genres?: string[];
+    social_links?: { anilist?: string; mal?: string; website?: string };
+    created_at?: string;
+  };
   is_self: boolean;
+  preview_mode?: 'friend' | 'public' | null;
+  would_be_visible_to_viewer?: boolean;
+  blocked_reason?: string | null;
+  share_path?: string;
   relationship: string;
   enabled_sections: PublicProfileSections;
   sections: {
-    favorites?: Record<string, unknown>[];
-    tiers?: Record<string, Record<string, unknown>[]>;
-    watchlist?: Record<string, unknown>[];
+    pinned_showcase?: PublicProfileAnimeItem[];
+    favorites?: PublicProfileAnimeItem[];
+    tiers?: Record<string, PublicProfileAnimeItem[]>;
+    watchlist?: PublicProfileAnimeItem[];
     stats?: {
       overview: Record<string, number | null>;
       topGenres: { name: string; count: number; avgRating: number | null }[];

@@ -203,7 +203,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                         onClick={() => handleDismiss(cand, 'not_interested')}
                         aria-label="Not interested"
                         title="Not interested"
-                        className="ac-press inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/[0.05] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                        className="ac-press inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -211,7 +211,7 @@ export function DiscoverNewView({ onAddedToWatchlist }: Props) {
                         type="button"
                         disabled={busyId === cand.id || added}
                         onClick={() => handleAdd(cand)}
-                        className={`ac-press inline-flex min-h-[36px] items-center gap-1 rounded-lg px-3 text-[11px] font-bold transition ${
+                        className={`ac-press inline-flex min-h-[36px] items-center gap-1 rounded-full px-3.5 text-[11px] font-bold transition ${
                           added
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : 'bg-white text-[#07090D] hover:bg-slate-200'

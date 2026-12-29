@@ -42,6 +42,72 @@ export function parseCookies(cookieHeader) {
   return cookies;
 }
 
+const VALID_BANNER_STYLES = new Set(['nebula', 'sunset', 'cyber', 'sakura', 'emerald', 'anime']);
+
+export function normalizeProfileMeta(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const bannerStyle = VALID_BANNER_STYLES.has(src.banner_style) ? src.banner_style : 'nebula';
+  const bannerAnimeId =
+    Number.isInteger(Number(src.banner_anime_id)) && Number(src.banner_anime_id) > 0
+      ? Number(src.banner_anime_id)
+      : null;
+
+  const favoriteGenres = Array.isArray(src.favorite_genres)
+    ? Array.from(
+        new Set(
+          src.favorite_genres
+            .map((g) => String(g || '').trim().slice(0, 28))
+            .filter(Boolean)
+        )
+      ).slice(0, 6)
+    : [];
+
+  const pinnedAnimeIds = Array.isArray(src.pinned_anime_ids)
+    ? Array.from(
+        new Set(
+          src.pinned_anime_ids
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        )
+      ).slice(0, 6)
+    : [];
+
+  const linksSrc = src.social_links && typeof src.social_links === 'object' ? src.social_links : {};
+  const cleanHandle = (v) =>
+    String(v || '')
+      .trim()
+      .replace(/^@/, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '')
+      .slice(0, 40);
+  const rawWebsite = String(linksSrc.website || '').trim().slice(0, 160);
+  let safeWebsite = '';
+  if (rawWebsite) {
+    try {
+      const parsed = new URL(rawWebsite);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        safeWebsite = parsed.toString();
+      }
+    } catch {
+      safeWebsite = '';
+    }
+  }
+
+  return {
+    tagline: String(src.tagline || '').trim().slice(0, 100),
+    status_badge: String(src.status_badge || '').trim().slice(0, 36),
+    location: String(src.location || '').trim().slice(0, 60),
+    banner_style: bannerStyle,
+    banner_anime_id: bannerAnimeId,
+    favorite_genres: favoriteGenres,
+    pinned_anime_ids: pinnedAnimeIds,
+    social_links: {
+      anilist: cleanHandle(linksSrc.anilist),
+      mal: cleanHandle(linksSrc.mal),
+      website: safeWebsite,
+    },
+  };
+}
+
 export function hydrateUserProfile(row) {
   if (!row) return null;
   const defaultSections = {
@@ -66,6 +132,7 @@ export function hydrateUserProfile(row) {
     display_prefs: safeJsonParse(row.display_prefs, {}),
     privacy_prefs: safeJsonParse(row.privacy_prefs, {}),
     notification_prefs: safeJsonParse(row.notification_prefs, {}),
+    profile_meta: normalizeProfileMeta(safeJsonParse(row.profile_meta_json, {})),
     onboarding_completed: Boolean(row.onboarding_completed),
     profile_visibility: row.profile_visibility || 'private',
     public_sections: { ...defaultSections, ...safeJsonParse(row.public_sections_json, {}) },

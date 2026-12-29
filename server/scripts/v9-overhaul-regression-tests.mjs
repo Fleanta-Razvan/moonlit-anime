@@ -409,9 +409,90 @@ async function main() {
     assert.strictEqual(relOk.status, 200);
     assert.strictEqual(relOk.json.graph, undefined, 'Relations response must not contain removed graph payload');
 
-    rawDb.close();
     pass(5, 'All removed feature endpoints return 404 while Compare & Related Anime list remain operational');
-    console.log('\nALL 5/5 V9 OVERHAUL REGRESSION TESTS PASSED!\n');
+
+    // =========================================================================
+    // #06 RICH PROFILE CUSTOMIZATION, OWNERSHIP GUARD & LIVE FRIEND PREVIEW
+    // =========================================================================
+    const adminAnime = await admin.req('POST', '/api/anime', {
+      body: { title: 'Admin Secret Showcase Show', format: 'TV', watch_status: 'completed' },
+    });
+    assert.strictEqual(adminAnime.status, 201);
+
+    // User updates rich profile_meta including an attempted foreign anime ID (must be stripped!)
+    const profPatch = await user.req('PUT', '/api/profile', {
+      body: {
+        bio: 'Late-night atmospheric romance enjoyer.',
+        profile_meta: {
+          tagline: 'Always searching for the next 10/10 romance',
+          status_badge: 'Seasonal Watcher',
+          location: 'Bucharest',
+          banner_style: 'anime',
+          banner_anime_id: uCompleted.json.id,
+          favorite_genres: ['Romance', 'Slice of Life', 'Sci-Fi'],
+          pinned_anime_ids: [uCompleted.json.id, adminAnime.json.id],
+          social_links: {
+            anilist: 'v9user_al',
+            mal: 'v9user_mal',
+            website: 'javascript:alert(1)',
+          },
+        },
+      },
+    });
+    assert.strictEqual(profPatch.status, 200);
+    assert.strictEqual(profPatch.json.profile.profile_meta.tagline, 'Always searching for the next 10/10 romance');
+    assert.strictEqual(profPatch.json.profile.profile_meta.status_badge, 'Seasonal Watcher');
+    assert.deepStrictEqual(
+      profPatch.json.profile.profile_meta.pinned_anime_ids,
+      [uCompleted.json.id],
+      'Foreign anime IDs MUST be stripped from pinned_anime_ids'
+    );
+    assert.strictEqual(
+      profPatch.json.profile.profile_meta.social_links.website,
+      '',
+      'Unsafe javascript: URLs MUST be stripped from social_links.website'
+    );
+
+    // While profile is still private, friend preview must report would_be_visible_to_viewer === false
+    const privPreview = await user.req('GET', '/api/social/profile/v9member?preview=friend');
+    assert.strictEqual(privPreview.status, 200);
+    assert.strictEqual(privPreview.json.preview_mode, 'friend');
+    assert.strictEqual(privPreview.json.would_be_visible_to_viewer, false);
+    assert.ok(privPreview.json.blocked_reason && privPreview.json.blocked_reason.includes('Private'));
+
+    // Enable Friends visibility + favorites & stats, then verify live friend preview vs public preview
+    const socialSet = await user.req('PUT', '/api/social/settings', {
+      body: {
+        profile_visibility: 'friends',
+        public_sections: { favorites: true, stats: true, tiers: true, watchlist: false, goals: false },
+      },
+    });
+    assert.strictEqual(socialSet.status, 200);
+
+    const friendPrev = await user.req('GET', '/api/social/profile/v9member?preview=friend');
+    assert.strictEqual(friendPrev.status, 200);
+    assert.strictEqual(friendPrev.json.would_be_visible_to_viewer, true);
+    assert.strictEqual(friendPrev.json.blocked_reason, null);
+    assert.strictEqual(friendPrev.json.profile.tagline, 'Always searching for the next 10/10 romance');
+    assert.strictEqual(friendPrev.json.profile.status_badge, 'Seasonal Watcher');
+    assert.strictEqual(friendPrev.json.sections.pinned_showcase?.length, 1);
+    assert.strictEqual(friendPrev.json.sections.pinned_showcase[0].id, uCompleted.json.id);
+    assert.ok(
+      Number(friendPrev.json.sections.stats?.overview?.episodesWatched) >= 16,
+      'Public profile stats must populate real episodesWatched (not 0)'
+    );
+
+    const publicPrev = await user.req('GET', '/api/social/profile/v9member?preview=public');
+    assert.strictEqual(publicPrev.status, 200);
+    assert.strictEqual(publicPrev.json.would_be_visible_to_viewer, false, 'Friends-only profile must warn in public link preview');
+
+    // Non-friend admin trying to fetch friends-only profile MUST still receive 403
+    const deniedAdmin = await admin.req('GET', '/api/social/profile/v9member');
+    assert.strictEqual(deniedAdmin.status, 403);
+
+    rawDb.close();
+    pass(6, 'Rich profile_meta, cross-user pin ownership guard, safe URL validation & live friend/public preview verified');
+    console.log('\nALL 6/6 V9 OVERHAUL REGRESSION TESTS PASSED!\n');
   } finally {
     serverProc.kill('SIGTERM');
     mockSrv.close();

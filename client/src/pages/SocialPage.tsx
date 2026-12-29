@@ -13,15 +13,12 @@ import {
   Plus,
   Trash2,
   Eye,
-  Lock,
-  Globe,
-  UserCheck,
 } from 'lucide-react';
 import { api } from '../api';
 import { MoonlitSelect, type MoonlitSelectOption } from '../components/MoonlitSelect';
 import type {
+  AuthUser,
   PublicProfileResponse,
-  PublicProfileSections,
   ScoredAnime,
   SharedListDetailResponse,
   SharedListSummary,
@@ -29,15 +26,19 @@ import type {
   SocialUserBadge,
 } from '../types';
 import { SheetModal } from '../components/SheetModal';
+import { PublicProfileView } from '../components/PublicProfileView';
+import { ProfileStudioPanel } from '../components/ProfileStudioPanel';
 
 interface Props {
+  user: AuthUser;
   libraryItems: ScoredAnime[];
+  onUserUpdated: (user: AuthUser) => void;
   onRefreshLibrary: () => void;
 }
 
 type SocialSubTab = 'friends' | 'shared_lists' | 'privacy';
 
-export function SocialPage({ libraryItems }: Props) {
+export function SocialPage({ user, libraryItems, onUserUpdated }: Props) {
   const [subTab, setSubTab] = useState<SocialSubTab>('friends');
   const [overview, setOverview] = useState<SocialOverviewResponse | null>(null);
   const [sharedLists, setSharedLists] = useState<{
@@ -128,20 +129,6 @@ export function SocialPage({ libraryItems }: Props) {
     }
   };
 
-  const handleUpdatePrivacy = async (
-    visibility: 'private' | 'friends' | 'public',
-    sections: PublicProfileSections
-  ) => {
-    setStatusMsg(null);
-    try {
-      await api.updateSocialSettings({ profile_visibility: visibility, public_sections: sections });
-      setStatusMsg({ ok: true, text: 'Privacy preferences saved.' });
-      await loadAll();
-    } catch (err) {
-      setStatusMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to save privacy settings.' });
-    }
-  };
-
   const handleCreateSharedList = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newListName.trim()) return;
@@ -155,37 +142,28 @@ export function SocialPage({ libraryItems }: Props) {
     }
   };
 
-  const visibility = overview?.settings.profile_visibility || 'private';
-  const sections = overview?.settings.public_sections || {
-    favorites: false,
-    tiers: false,
-    stats: false,
-    watchlist: false,
-    goals: false,
-  };
-
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       <div className="flex flex-col gap-4 border-b border-white/[0.07] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Friends &amp; Lists
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Opt-in sharing. Profiles start private and personal diary notes are never exposed.
+            Opt-in profile sharing, friend preview, and collaborative watchlists. Personal notes are never exposed.
           </p>
         </div>
 
         <div
           role="tablist"
           aria-label="Social sections"
-          className="grid w-full grid-cols-3 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 sm:inline-flex sm:w-auto sm:rounded-full"
+          className="grid w-full grid-cols-3 rounded-full border border-white/[0.09] bg-white/[0.04] p-1 sm:inline-flex sm:w-auto"
         >
           {(
             [
               { id: 'friends' as const, label: 'Friends', icon: Users },
               { id: 'shared_lists' as const, label: 'Shared lists', icon: ListChecks },
-              { id: 'privacy' as const, label: 'Privacy', icon: Shield },
+              { id: 'privacy' as const, label: 'My Profile', icon: Shield },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -196,12 +174,12 @@ export function SocialPage({ libraryItems }: Props) {
                 role="tab"
                 aria-selected={subTab === t.id}
                 onClick={() => setSubTab(t.id)}
-                className={`ac-press inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors sm:rounded-full ${
-                  subTab === t.id ? 'bg-white text-[#060711]' : 'text-slate-400 hover:text-white'
+                className={`ac-press inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors sm:px-4 ${
+                  subTab === t.id ? 'bg-white text-[#060711] shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {t.label}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{t.label}</span>
               </button>
             );
           })}
@@ -759,71 +737,17 @@ export function SocialPage({ libraryItems }: Props) {
         </div>
       )}
 
-      {/* ==================== PRIVACY TAB ==================== */}
+      {/* ==================== MY PROFILE, PREVIEW & PRIVACY TAB ==================== */}
       {subTab === 'privacy' && (
-        <section className="max-w-2xl space-y-6 rounded-2xl border border-white/[0.08] bg-[#0B0D1C] p-5 sm:p-6">
-          <div>
-            <h2 className="font-display text-base font-semibold text-white">Profile visibility</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Your private anime diary, personal notes, watch timestamps, and media-server credentials are never shared in any visibility mode.
-            </p>
-          </div>
-
-          <div className="grid gap-2.5 sm:grid-cols-3">
-            {(
-              [
-                { id: 'private' as const, label: 'Private', desc: 'Only you can view your profile.', icon: Lock },
-                { id: 'friends' as const, label: 'Friends', desc: 'Accepted friends see enabled sections.', icon: UserCheck },
-                { id: 'public' as const, label: 'Public', desc: 'Signed-in members see enabled sections.', icon: Globe },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = visibility === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleUpdatePrivacy(opt.id, sections)}
-                  className={`ac-press flex flex-col items-start gap-1.5 rounded-xl border p-3.5 text-left transition-colors ${
-                    active
-                      ? 'border-violet-400/60 bg-violet-500/15 text-white'
-                      : 'border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 ${active ? 'text-violet-300' : 'text-slate-400'}`} />
-                  <div className="text-xs font-semibold text-white">{opt.label}</div>
-                  <p className="text-[11px] text-slate-400">{opt.desc}</p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="divide-y divide-white/[0.06] border-t border-white/[0.07] pt-4">
-            <div className="pb-2 text-xs font-medium text-slate-400">Sections shared when visible</div>
-            {(
-              [
-                ['favorites', 'Favorite anime (S-tier & top rated)'],
-                ['tiers', 'Tier list board'],
-                ['stats', 'Aggregate viewing statistics'],
-                ['watchlist', 'Watching & planned watchlist'],
-                ['goals', 'Annual completion goals'],
-              ] as const
-            ).map(([key, label]) => (
-              <label
-                key={key}
-                className="flex min-h-[44px] cursor-pointer items-center justify-between py-2 text-xs text-slate-200"
-              >
-                <span>{label}</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(sections[key])}
-                  onChange={(e) => handleUpdatePrivacy(visibility, { ...sections, [key]: e.target.checked })}
-                  className="h-4 w-4 accent-violet-500"
-                />
-              </label>
-            ))}
-          </div>
-        </section>
+        <ProfileStudioPanel
+          user={user}
+          libraryItems={libraryItems}
+          compactHeader
+          onUserUpdated={(updated) => {
+            onUserUpdated(updated);
+            loadAll();
+          }}
+        />
       )}
 
       {/* PUBLIC PROFILE SHEET */}
@@ -831,75 +755,20 @@ export function SocialPage({ libraryItems }: Props) {
         open={Boolean(profileModal)}
         onClose={() => setProfileModal(null)}
         ariaLabel="Friend Profile"
-        maxWidthClass="max-w-xl"
+        maxWidthClass="max-w-2xl"
+        showGrabHandle
       >
         {profileModal && (
-          <div className="ac-scroll-contain pb-safe flex-1 space-y-5 overflow-y-auto p-5">
-            <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
-              <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold text-white">{profileModal.profile.display_name}</h2>
-                <p className="text-xs text-slate-400">@{profileModal.profile.username}</p>
-                {profileModal.profile.bio && (
-                  <p className="mt-1.5 text-xs text-slate-300">{profileModal.profile.bio}</p>
-                )}
-              </div>
-              {profileModal.taste_compatibility && (
-                <div className="shrink-0 text-right">
-                  <div className="text-[11px] text-violet-300">Taste overlap</div>
-                  <div className="font-display text-2xl font-bold text-white tabular-nums">
-                    {profileModal.taste_compatibility.compatibilityPct}%
-                  </div>
-                  <div className="text-[11px] text-slate-400 tabular-nums">
-                    {profileModal.taste_compatibility.sharedAnimeCount} shared
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {profileModal.sections.stats && (
-              <div className="grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-3 text-center">
-                <div>
-                  <div className="text-[11px] text-slate-400">Completed</div>
-                  <div className="mt-0.5 font-display text-lg font-semibold text-white tabular-nums">
-                    {profileModal.sections.stats.overview.completedCount ?? 0}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-slate-400">Episodes</div>
-                  <div className="mt-0.5 font-display text-lg font-semibold text-white tabular-nums">
-                    {profileModal.sections.stats.overview.episodesWatched ?? 0}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-slate-400">Avg rating</div>
-                  <div className="mt-0.5 font-display text-lg font-semibold text-amber-300 tabular-nums">
-                    {profileModal.sections.stats.overview.averageRating ?? '—'}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {profileModal.sections.favorites && profileModal.sections.favorites.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-medium text-slate-400">Favorites</h3>
-                <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-white/[0.02]">
-                  {profileModal.sections.favorites.slice(0, 9).map((a, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                      <span className="truncate font-medium text-white">{String(a.title || '')}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
-                        {a.tier ? `Tier ${a.tier}` : ''} {a.rating ? `· ★ ${a.rating}` : ''}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {Object.keys(profileModal.sections).length === 0 && (
-              <p className="text-xs text-slate-400">
-                This user hasn&apos;t shared any profile sections yet.
-              </p>
-            )}
+          <div className="ac-scroll-contain pb-safe relative flex-1 overflow-y-auto p-4 sm:p-6">
+            <button
+              type="button"
+              onClick={() => setProfileModal(null)}
+              aria-label="Close profile"
+              className="ac-press absolute right-5 top-5 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-slate-200 ring-1 ring-white/15 backdrop-blur-md hover:bg-black/85 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <PublicProfileView data={profileModal} />
           </div>
         )}
       </SheetModal>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moonlit-anime-shell-v22-cinema-glass';
+const CACHE_NAME = 'moonlit-anime-shell-v23-cinema-glass';
 
 self.addEventListener('install', (event) => {
   // Never call self.skipWaiting() unconditionally here — wait for explicit user consent via SKIP_WAITING

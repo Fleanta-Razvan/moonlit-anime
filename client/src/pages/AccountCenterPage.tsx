@@ -20,14 +20,17 @@ import {
   Puzzle,
   Sparkles,
   Upload,
+  BookOpen,
 } from 'lucide-react';
 import { api } from '../api';
-import type { AuthUser, DealbreakerSettings, DealbreakerDef, UserSessionInfo } from '../types';
+import type { AuthUser, DealbreakerSettings, DealbreakerDef, ScoredAnime, UserSessionInfo } from '../types';
 import { IntegrationsPanel } from '../components/IntegrationsPanel';
 import { RatingTemplatesPanel } from '../components/settings/RatingTemplatesPanel';
 import { DataManagementPanel } from '../components/settings/DataManagementPanel';
 import { AiTastePanel } from '../components/settings/AiTastePanel';
 import { PluginManagerPanel } from '../components/settings/PluginManagerPanel';
+import { ProfileStudioPanel } from '../components/ProfileStudioPanel';
+import { MoonlitSelect } from '../components/MoonlitSelect';
 import {
   UserAvatar,
   SettingsPageHeader,
@@ -72,22 +75,26 @@ const NAV_ITEMS: { id: AccountSectionId; label: string; icon: React.ComponentTyp
 
 interface Props {
   user: AuthUser;
+  libraryItems: ScoredAnime[];
   onUserUpdated: (user: AuthUser) => void;
   onLogout: () => void;
   onChanged: () => void;
   onOpenTasteExport: () => void;
   onRestartOnboarding?: () => void;
+  onOpenTutorial?: () => void;
   onOpenMigrationWizard?: () => void;
   onBack: () => void;
 }
 
 export function AccountCenterPage({
   user,
+  libraryItems,
   onUserUpdated,
   onLogout,
   onChanged,
   onOpenTasteExport,
   onRestartOnboarding,
+  onOpenTutorial,
   onOpenMigrationWizard,
   onBack,
 }: Props) {
@@ -254,21 +261,21 @@ export function AccountCenterPage({
   }
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl px-4 pb-20 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       {/* Top Breadcrumb Bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="ac-press inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] text-slate-300 ring-1 ring-inset ring-white/[0.09] hover:bg-white/[0.12] hover:text-white"
+            className="ac-press inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-slate-300 ring-1 ring-inset ring-white/[0.09] hover:bg-white/[0.12] hover:text-white"
             aria-label="Back to app"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <div>
+          <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-violet-300">Account Center</p>
-            <h1 className="font-display text-xl font-extrabold text-white sm:text-2xl">
+            <h1 className="truncate font-display text-xl font-extrabold text-white sm:text-2xl">
               {profile.display_name} <span className="text-sm font-normal text-slate-400">@{profile.username}</span>
             </h1>
           </div>
@@ -276,18 +283,12 @@ export function AccountCenterPage({
 
         {/* Mobile Section Switcher */}
         <div className="w-full md:hidden">
-          <select
+          <MoonlitSelect
             value={section}
-            onChange={(e) => setSection(e.target.value as AccountSectionId)}
-            aria-label="Account Center section"
-            className={SELECT_CLS}
-          >
-            {NAV_ITEMS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setSection(v as AccountSectionId)}
+            ariaLabel="Account Center section"
+            options={NAV_ITEMS.map((item) => ({ value: item.id, label: item.label }))}
+          />
         </div>
       </div>
 
@@ -385,66 +386,48 @@ export function AccountCenterPage({
                   </div>
                 </div>
               </SettingsSection>
+              {(onOpenTutorial || onRestartOnboarding) && (
+                <SettingsSection
+                  title="Guided Walkthrough & Setup"
+                  description="Replay the interactive feature tutorial covering all Moonlit Anime features or recalibrate your taste onboarding."
+                  icon={BookOpen}
+                >
+                  <div className="flex flex-wrap gap-2.5">
+                    {onOpenTutorial && (
+                      <button
+                        type="button"
+                        onClick={onOpenTutorial}
+                        className="ac-press inline-flex min-h-[40px] items-center gap-2 rounded-full bg-violet-600 px-5 text-xs font-bold text-white shadow-lg hover:bg-violet-500"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        Launch Feature Tutorial
+                      </button>
+                    )}
+                    {onRestartOnboarding && (
+                      <button
+                        type="button"
+                        onClick={onRestartOnboarding}
+                        className="ac-press inline-flex min-h-[40px] items-center gap-2 rounded-full bg-white/[0.07] px-5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.12] hover:bg-white/[0.13] hover:text-white"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                        Restart Taste Onboarding
+                      </button>
+                    )}
+                  </div>
+                </SettingsSection>
+              )}
             </div>
           )}
 
           {section === 'profile' && (
-            <div className="space-y-6">
-              <SettingsPageHeader
-                title="Profile Customization"
-                description="Customize your profile picture, display name, username, and bio."
-                actions={
-                  <SettingsSaveButton
-                    saving={saving}
-                    onClick={() =>
-                      saveProfileFields({ display_name: displayName, username, bio }, 'Profile updated.')
-                    }
-                  />
-                }
-              />
-              <SettingsBanner status={banner} />
-
-              <SettingsSection
-                title="Profile Picture"
-                description="PNG, JPEG, WebP, or GIF up to 2 MB. Validated by file signature and stored persistently."
-                icon={Camera}
-              >
-                <div className="flex flex-wrap items-center gap-5">
-                  <UserAvatar user={profile} size="xl" />
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <label className="ac-press inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full bg-white px-4 text-xs font-bold text-[#060711] hover:bg-slate-200">
-                      <Camera className="h-3.5 w-3.5" />
-                      {profile.has_avatar ? 'Replace Picture' : 'Upload Picture'}
-                      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={handleAvatarUpload} disabled={saving} />
-                    </label>
-                    {profile.has_avatar && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={handleAvatarDelete}
-                        className="ac-press inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-rose-500/15 px-4 text-xs font-semibold text-rose-300 hover:bg-rose-500/25"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" /> Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </SettingsSection>
-
-              <SettingsSection title="Identity & Bio" icon={User}>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <SettingsField label="Display Name">
-                    <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={48} className={INPUT_CLS} />
-                  </SettingsField>
-                  <SettingsField label="Username" hint="3–32 characters (letters, numbers, ., _, -).">
-                    <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={32} className={INPUT_CLS} />
-                  </SettingsField>
-                </div>
-                <SettingsField label="Biography" hint={`${bio.length}/400 characters`}>
-                  <textarea rows={3} maxLength={400} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Share your anime taste or favorite studio..." className={TEXTAREA_CLS} />
-                </SettingsField>
-              </SettingsSection>
-            </div>
+            <ProfileStudioPanel
+              user={profile}
+              libraryItems={libraryItems}
+              onUserUpdated={(updated) => {
+                setProfile(updated);
+                onUserUpdated(updated);
+              }}
+            />
           )}
 
           {section === 'appearance' && (

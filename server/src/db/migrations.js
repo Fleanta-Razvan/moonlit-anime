@@ -1324,6 +1324,13 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 9,
+    name: 'v9_rich_profile_customization',
+    async up() {
+      await ensureColumn('users', 'profile_meta_json', "TEXT NOT NULL DEFAULT '{}'");
+    },
+  },
 ];
 
 export async function runMigrations() {

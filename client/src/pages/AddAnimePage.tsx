@@ -210,7 +210,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
   );
 
   return (
-    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+    <div className="ac-view-enter pt-nav-safe mx-auto max-w-6xl space-y-6 overflow-x-clip px-4 pb-28 sm:px-6 sm:pb-20">
       <div>
         <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
           Add &amp; Pre-Screen
@@ -252,7 +252,7 @@ export function AddAnimePage({ initialQuery = '', onAdded }: Props) {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.2fr]">
         {/* Search Results */}
-        <div className="space-y-2.5">
+        <div className="min-w-0 space-y-2.5">
           {results.length === 0 ? (
             <div className="rounded-[24px] border border-dashed border-white/[0.10] bg-[#0B0D1C]/50 p-12 text-center text-sm text-slate-500">
               {query.trim().length < 2
